@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use log::warn;
-use rustmas_animator::{AnimationFactory, AnimationFactoryError};
+use rustmas_animator::{AnimationFactory, AnimationFactoryError, ControllerError};
 use webapi_model::{Animation, Configuration, ListAnimationsResponse, ParameterValue};
 
 use crate::animations;
@@ -23,6 +23,28 @@ pub enum LogicError {
 
     #[error("no animation selected")]
     NoAnimationSelected,
+
+    #[error("the lights are reserved")]
+    LightsReserved,
+}
+
+impl From<ControllerError> for LogicError {
+    fn from(error: ControllerError) -> Self {
+        match error {
+            ControllerError::LightsReserved => LogicError::LightsReserved,
+            error => LogicError::InternalError(error.to_string()),
+        }
+    }
+}
+
+/// Fails early while the lights are reserved, so that the answer doesn't depend on whether the
+/// animation can be found and loaded. The controller checks again when changing the animation.
+fn ensure_lights_free(controller: &rustmas_animator::Controller) -> Result<(), LogicError> {
+    if controller.lights_reserved() {
+        Err(LogicError::LightsReserved)
+    } else {
+        Ok(())
+    }
 }
 
 pub struct Logic {
@@ -50,6 +72,7 @@ impl Logic {
         controller: &mut rustmas_animator::Controller,
         parameters: &parameters::Logic,
     ) -> Result<Configuration, LogicError> {
+        ensure_lights_free(controller)?;
         let animation_id = controller
             .current_animation_id()
             .await
@@ -66,6 +89,7 @@ impl Logic {
         controller: &mut rustmas_animator::Controller,
         parameters: &parameters::Logic,
     ) -> Result<Configuration, LogicError> {
+        ensure_lights_free(controller)?;
         let db_plugin = self
             .storage
             .fetch_by_id(animation_id)
@@ -78,10 +102,7 @@ impl Logic {
             .make_from_path(&db_plugin.path)
             .await?;
 
-        let configuration = controller
-            .switch_animation(plugin)
-            .await
-            .map_err(|e| LogicError::InternalError(e.to_string()))?;
+        let configuration = controller.switch_animation(plugin).await?;
 
         if let Some(values) = initial_parameters {
             let _ = controller.set_parameters(&values).await;
@@ -97,8 +118,11 @@ impl Logic {
         }
     }
 
-    pub async fn turn_off(&self, controller: &mut rustmas_animator::Controller) {
-        controller.turn_off().await;
+    pub async fn turn_off(
+        &self,
+        controller: &mut rustmas_animator::Controller,
+    ) -> Result<(), LogicError> {
+        Ok(controller.turn_off().await?)
     }
 
     pub async fn discover(

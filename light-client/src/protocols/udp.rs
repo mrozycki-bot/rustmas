@@ -8,6 +8,10 @@ use tokio::{net::UdpSocket, sync::Mutex};
 
 use super::ProtocolLightClient;
 
+/// Sends each frame as one UDP datagram.
+///
+/// UDP cannot confirm delivery. `Ok` only means the datagram was handed to the
+/// network stack; the lights may have missed it, and nothing is retransmitted.
 #[derive(Clone)]
 pub struct UdpLightClient {
     url: String,

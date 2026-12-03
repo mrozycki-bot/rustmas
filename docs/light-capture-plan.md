@@ -120,8 +120,14 @@ Bug fixes (the only intended behaviour changes):
   today's "any client" behaviour.
 - Fix `TtyLightClient` to report `ConnectionLost` after reopening the port.
 - Make `HttpLightClient` treat a non-2xx status as `ConnectionLost`. This also affects rendering.
-- UDP cannot confirm delivery: "confirmed" means "sent". Document it.
-- Capture frames have `max(session light count, active point count)` pixels, extra ones black.
+- UDP cannot confirm delivery: "confirmed" means "sent". Document it. The same holds for TCP in a
+  weaker way: success means handed to the operating system. A closed connection is noticed and
+  reopened; a hung or vanished controller is not noticed.
+- Confirmation attempts ignore the reconnect backoff and are paced about 500 ms apart.
+- Frames are padded with black to at least the active point count, and to the longest frame sent
+  since the backend started, so that no pixel past the end stays lit.
+- A frame that some endpoint did not accept is resent about once a second while no newer frame is
+  due (static animations and "off"), without rendering again.
 - Frames use the backend's byte order and gamma. White and gray are unaffected by byte order,
   and the gamma matches today's.
 
@@ -313,6 +319,14 @@ real CI run (x86_64 Ubuntu), `trunk` bundling and the WebUI in a browser, real c
 
 ### WP2: lights reservation and replaceable points
 
+Status 2026-12-03: implemented and reviewed. API: `Controller::reserve_lights()` gives a
+`LightsReservation` with `show(frame)`, `endpoint_count()` and `release()`;
+`Controller::set_point_count`; `AnimationFactory::set_points`;
+`Controller::without_event_generators` for tests. Added after review: the TCP, redirect, backoff,
+padding and resend behaviour in 4.2. Playback with healthy lights sent the same frames as before
+over mock HTTP, TCP and UDP lights. Not verified: Rust 1.90.0, Linux, CI, real lights, USB serial.
+Known and left alone: two UDP endpoints cannot work, because both bind source port 1234.
+
 - Implement 4.2 and the `animator` part of 4.3. Make `Controller` constructible in tests without
   audio or MIDI devices.
 - Map `LightsReserved` to 409 in the existing services.
@@ -328,6 +342,24 @@ real CI run (x86_64 Ubuntu), `trunk` bundling and the WebUI in a browser, real c
 - From the WP1 review: write view CSVs atomically and check their row count against `light_count`;
   show detected counts per view (two noise detections are enough to compute); run one detection at
   a time (peak memory about 130 to 175 MB for 12 to 17 megapixel pairs with debug stages).
+- From the WP2 review:
+  - Persist the step and `lights_ready: false` before awaiting `show`, and run accept, show and
+    persist in a spawned task: a connection reset drops the handler future mid-way. Serialize
+    requests per session.
+  - Never hold the controller mutex across `show` (up to 11 s; clients need longer timeouts).
+    Create the `show` future under the session lock and await it outside. `release(self)` takes
+    ownership.
+  - An older `show` that already succeeded can race a newer state change: keep a generation counter
+    before setting `lights_ready`. `Released` and `Superseded` map to 409, `NotConfirmed` and
+    `RenderTaskStopped` to 503 or `lights_ready: false`.
+  - Apply and centre hold the controller mutex across the whole sequence. To reload, read the id and
+    current values, and set them on the new plugin **before** `switch_animation` (not through
+    `Logic::switch`, which restores saved values). `/animations/remove/` stays allowed, so the reload
+    can fail.
+  - `AnimationFactory` is private in `animations::Logic`, and the visualizer's points are an
+    immutable `web::Data`.
+  - A controller with no endpoint and no observer stops its render task on the first frame: tests
+    with `lights: []` need an observer, as `main.rs` has.
 - Rejecting and restoring (4.4 to 4.6). Tests: a rejection gives the same result as setting that
   confidence to 0.0 in the view; restoring gives the original result back byte for byte;
   rejections survive a restart; a redo starts clean; one bad index changes nothing; works without

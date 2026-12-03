@@ -26,6 +26,9 @@ async fn reload(
         Err(e @ animations::LogicError::NoAnimationSelected) => {
             HttpResponse::BadRequest().json(json!({ "error": e.to_string() }))
         }
+        Err(e @ animations::LogicError::LightsReserved) => {
+            HttpResponse::Conflict().json(json!({ "error": e.to_string() }))
+        }
     }
 }
 
@@ -60,6 +63,9 @@ async fn switch(
             error!("Unexpected logic error in /switch/ call: {e}");
             HttpResponse::InternalServerError().json(json!({"error": "unexpected failure"}))
         }
+        Err(e @ animations::LogicError::LightsReserved) => {
+            HttpResponse::Conflict().json(json!({ "error": e.to_string() }))
+        }
     }
 }
 
@@ -69,8 +75,13 @@ async fn turn_off(
     controller: web::Data<AnimationController>,
 ) -> HttpResponse {
     let mut controller = controller.lock().await;
-    animations.turn_off(&mut controller).await;
-    HttpResponse::Ok().json(())
+    match animations.turn_off(&mut controller).await {
+        Ok(()) => HttpResponse::Ok().json(()),
+        Err(e @ animations::LogicError::LightsReserved) => {
+            HttpResponse::Conflict().json(json!({ "error": e.to_string() }))
+        }
+        Err(e) => HttpResponse::InternalServerError().json(json!({ "error": e.to_string() })),
+    }
 }
 
 #[post("/discover/")]

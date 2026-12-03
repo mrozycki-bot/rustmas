@@ -1,4 +1,5 @@
 use actix_web::{HttpResponse, Scope, get, post, web};
+use rustmas_animator::ControllerError;
 use serde_json::json;
 use webapi_model::{GetParametersResponse, SetAnimationParametersRequest};
 
@@ -21,6 +22,9 @@ async fn post(
 ) -> HttpResponse {
     match controller.lock().await.set_parameters(&params.values).await {
         Ok(_) => HttpResponse::Ok().json(()),
+        Err(e @ ControllerError::LightsReserved) => {
+            HttpResponse::Conflict().json(json!({"error": e.to_string()}))
+        }
         Err(e) => HttpResponse::InternalServerError().json(json!({"error": e.to_string()})),
     }
 }
@@ -38,6 +42,10 @@ async fn save(
         }
         Err(e @ parameters::LogicError::NoAnimationSelected) => {
             HttpResponse::PreconditionFailed().json(json!({ "error": e.to_string() }))
+        }
+        // Saving only reads from the controller, so this cannot happen.
+        Err(e @ parameters::LogicError::LightsReserved) => {
+            HttpResponse::Conflict().json(json!({ "error": e.to_string() }))
         }
     }
 }
@@ -57,6 +65,9 @@ async fn reset(
         }
         Err(e @ parameters::LogicError::NoAnimationSelected) => {
             HttpResponse::PreconditionFailed().json(json!({ "error": e.to_string() }))
+        }
+        Err(e @ parameters::LogicError::LightsReserved) => {
+            HttpResponse::Conflict().json(json!({ "error": e.to_string() }))
         }
     }
 }

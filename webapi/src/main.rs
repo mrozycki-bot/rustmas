@@ -3,6 +3,8 @@ mod config;
 mod db;
 mod events;
 mod parameters;
+#[cfg(test)]
+mod reservation_tests;
 mod visualizer;
 
 use ::config::Config;

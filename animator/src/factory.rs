@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::{Arc, RwLock},
     time::SystemTime,
 };
 
@@ -41,8 +42,11 @@ pub enum AnimationFactoryError {
 
 pub struct AnimationFactory {
     plugin_dir: PathBuf,
-    points: Vec<(f64, f64, f64)>,
+    points: RwLock<Points>,
 }
+
+/// Positions of the lights, which new plugins are created with.
+type Points = Arc<[(f64, f64, f64)]>;
 
 pub fn points_from_path(path: &Path) -> Result<Vec<(f64, f64, f64)>, AnimationFactoryError> {
     let points: Vec<_> = csv::ReaderBuilder::new()
@@ -79,7 +83,7 @@ impl AnimationFactory {
     pub fn from_config(config: &ControllerConfig) -> Result<Self, AnimationFactoryError> {
         Ok(Self {
             plugin_dir: config.plugin_path.clone(),
-            points: points_from_path(&config.points_path)?,
+            points: RwLock::new(points_from_path(&config.points_path)?.into()),
         })
     }
 
@@ -111,7 +115,7 @@ impl AnimationFactory {
         &self,
         path: &Path,
     ) -> Result<AnimationPlugin, AnimationFactoryError> {
-        Ok(AnimationPlugin::new(path, self.points.clone()).await?)
+        Ok(AnimationPlugin::new(path, self.points().to_vec()).await?)
     }
 
     pub async fn install(&self, path: &Path) -> Result<PluginConfig, AnimationFactoryError> {
@@ -144,8 +148,21 @@ impl AnimationFactory {
         })
     }
 
-    pub fn points(&self) -> &[(f64, f64, f64)] {
-        &self.points
+    pub fn points(&self) -> Arc<[(f64, f64, f64)]> {
+        // The lock only guards replacing the pointer, so it can't be left inconsistent.
+        self.points
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Replaces the points. Plugins created from now on get the new ones; existing plugins keep
+    /// theirs.
+    pub fn set_points(&self, points: Vec<(f64, f64, f64)>) {
+        *self
+            .points
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = points.into();
     }
 }
 
@@ -205,7 +222,7 @@ mod tests {
         let plugins = TestDir::new("install-plugins");
         let factory = AnimationFactory {
             plugin_dir: plugins.0.clone(),
-            points: Vec::new(),
+            points: RwLock::new(Arc::new([])),
         };
         let upload = source.0.join("upload.crab");
         write_plugin(&upload, "io.test.plugin", "Plugin");
@@ -225,7 +242,7 @@ mod tests {
         let dir = TestDir::new("discover");
         let factory = AnimationFactory {
             plugin_dir: dir.0.clone(),
-            points: Vec::new(),
+            points: RwLock::new(Arc::new([])),
         };
 
         // Try both file name orders, so that the result can't depend on them.
@@ -239,6 +256,28 @@ mod tests {
             assert_eq!(plugins.len(), 1);
             assert_eq!(plugins["io.test.plugin"].path, dir.0.join(newer));
         }
+    }
+
+    #[test]
+    fn points_are_replaced_through_a_shared_reference() {
+        let dir = TestDir::new("points");
+        let points_path = dir.0.join("lights.csv");
+        std::fs::write(&points_path, "1,2,3\n4,5,6\n").unwrap();
+        let factory = AnimationFactory::from_config(&ControllerConfig {
+            points_path,
+            lights: Vec::new(),
+            plugin_path: dir.0.clone(),
+        })
+        .unwrap();
+        let shared = &factory;
+        let before = shared.points();
+        assert_eq!(*before, [(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)]);
+
+        shared.set_points(vec![(7.0, 8.0, 9.0)]);
+
+        assert_eq!(*shared.points(), [(7.0, 8.0, 9.0)]);
+        // Whoever already has the old points keeps them unchanged.
+        assert_eq!(before.len(), 2);
     }
 
     #[test]
