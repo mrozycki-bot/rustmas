@@ -104,7 +104,8 @@ just opencv_features=opencv410 ci    # OpenCV older than 4.11 (what CI runs)
   `clippy --workspace --exclude rustmas-configurator` and
   `cargo test --workspace --exclude rustmas-configurator` pass. All bundled animations and the
   template built for `wasm32-wasip2`, loaded in the WebAPI, rendered, and accepted changes to
-  every parameter. The configurator was not built (no OpenCV).
+  every parameter. The configurator builds with Homebrew OpenCV 5.1.0 (`opencv` 0.102.0, no
+  `OPENCV_PKGCONFIG_NAME` needed; see `configurator/README.md`); its capture commands were not run.
 - After changing a `sqlx::query!` call, regenerate `.sqlx/` (`cargo sqlx prepare --workspace`).
   Parameter storage uses unchecked `sqlx::query`.
 - Do not edit or rename applied migrations (including the `intial-db` typo).

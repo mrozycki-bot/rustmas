@@ -3,13 +3,29 @@ Rustmas Configurator
 
 > [!IMPORTANT]
 > If you're using an OpenCV version older than 4.11, you need to enable the `opencv410`
-feature when building the configurator (or running it directly through cargo).
+feature when building the configurator (or running it directly through cargo). Do not enable it
+for OpenCV 4.11 or newer, or for OpenCV 5.
 
 Rustmas Configurator allows you to capture light positions on your Christmas tree. This is
 a necessary step if you want to run Rustmas on actual physical lights.
 
 This process takes a while and requires some technical knowledge, but it only needs to be done once,
 when the lights are first set up.
+
+Building
+--------
+
+The configurator needs OpenCV, and clang to generate the bindings. The `opencv` crate looks for
+OpenCV with pkg-config first, trying the package names `opencv5`, `opencv4` and `opencv` in that
+order (with CMake and vcpkg as fallbacks), so a standard install needs no environment variable:
+
+- macOS: `brew install opencv`.
+- Ubuntu 24.04 and similar: `sudo apt install libopencv-dev clang libclang-dev`. These ship
+  an OpenCV older than 4.11, so build with `--features opencv410`.
+
+Set `OPENCV_PKGCONFIG_NAME` to choose a version when several are installed (for example
+`OPENCV_PKGCONFIG_NAME=opencv4`), or if your package has another name. Set `PKG_CONFIG_PATH`
+if pkg-config cannot find the `.pc` file.
 
 Configuration process
 ---------------------

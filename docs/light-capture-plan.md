@@ -1,0 +1,341 @@
+# Plan: light capture in the web backend (step 1)
+
+Written 2026-12-03 for implementation agents. Base branch: `fix/known-issues`.
+
+## 1. Goal and scope
+
+Move light detection and light position computation from `rustmas-configurator` into the WebAPI,
+using native Rust image libraries. Clients send pictures over HTTP. The configurator becomes a
+thin client that takes pictures and uploads them.
+
+Out of scope: the iOS app, WebUI changes, multiple light configurations, detection improvements
+(perspective correction and the like), authentication.
+
+Later goals the design should not block:
+
+- An iOS app replaces the configurator. The HTTP API is its contract.
+- The web app will store several light configurations and switch between them.
+
+## 2. Decisions agreed with the owner
+
+| Topic | Decision |
+|---|---|
+| Camera | The configurator keeps OpenCV for camera capture and preview (iPhone via macOS Continuity Camera). The backend must not depend on OpenCV. |
+| Light control | The backend drives the lights, using the endpoints in `Rustmas.yaml`. |
+| Animations | A capture session takes over the lights. Animation and parameter changes are rejected. The previous animation resumes on release or timeout. One active session at a time. |
+| Pictures | An off/on pair per light. JPEG or PNG. Clients downscale to about 1920 px on the long edge. All pictures are always saved on the backend. |
+| Result | Review and download, then an explicit apply that backs up the old points file, writes the new one and reloads without a restart. Light count is set per session. A points file is still required at startup. |
+| Features | 3D capture, 2D capture, redo of one side and centering move to the backend. `merge` is covered by sessions. `difference` becomes optional saved debug images. Sessions persist on disk. |
+| Algorithm | Faithful port. Fix the known crash and indexing bugs. No other improvements. |
+| Hardware | Must run well on a Raspberry Pi 4 dedicated to Rustmas. |
+| Test data | The owner will hand historical captures to the implementation agents. |
+
+## 3. Facts checked while planning
+
+- The configurator does **not build** on the development Mac: Homebrew has OpenCV 5.1.0 and the
+  locked `opencv` crate 0.95.1 cannot compile against it, even with
+  `OPENCV_PKGCONFIG_NAME=opencv5` or with unused modules turned off. The upstream changelog says
+  newer releases support OpenCV 5; 0.102.0 supports 4.x and 5.x and needs Rust 1.88. Not yet tried.
+- OpenCV 5.1.0 `BGR2GRAY` equals `(R*9798 + G*19235 + B*3735 + 16384) >> 15` (no mismatch on 4
+  million random pixels). The `image` crate uses BT.709 weights (differences up to 33 levels), so
+  do **not** use `to_luma8`.
+- The default OpenCV erosion equals the minimum over the in-bounds 3x3 neighbourhood. From its
+  source, `imageproc::morphology::grayscale_erode` with `Mask::square(1)` does the same.
+- `minMaxLoc` returns the first maximum in row-major order; an all-zero image gives `(0,0)`, 0.
+- `statistical::standard_deviation` asserts at least two values.
+- `CombinedLightClient` succeeds if **any** client succeeds, and the visualizer feedback client is
+  one of them. With **zero** clients it returns `ProcessExited`.
+- `TtyLightClient` returns `Ok` after reopening a port without having sent the frame.
+- `HttpLightClient` treats any HTTP response, including 404 or 500, as success.
+- `image` 0.25.10 (Rust 1.88) has EXIF orientation support; `imageproc` 0.27.0 declares Rust 1.87
+  and needs `image` 0.25.8 or newer. The lock file has `image` 0.25.2. CI pins Rust 1.90.0.
+- Points are loaded once at startup and held in three places: `webapi/src/main.rs` (visualizer),
+  `AnimationFactory` and the `Controller` render task.
+
+## 4. Design
+
+### 4.1 New crate `light-detection` (`rustmas-light-detection`)
+
+Pure functions, no HTTP, no hardware.
+
+Dependencies: `image` (no default features; `jpeg`, `png`), `imageproc` (no default features),
+`nalgebra` 0.31, `itertools` 0.10, `statistical`, `csv`, `serde`, `thiserror`. The older versions
+match the configurator so that the math ports unchanged. If `imageproc` or its dependency tree
+does not build on Rust 1.90.0, write the erosion and circle drawing by hand and drop it.
+
+Image side:
+
+1. Decode JPEG or PNG, chosen by content, with size limits (max 4096 px per side). Apply EXIF
+   orientation. Convert to RGB8.
+2. Grayscale with the OpenCV formula in section 3.
+3. Absolute difference of off and on pictures.
+4. One 3x3 erosion.
+5. First maximum in row-major order. `confidence = max / 255`.
+6. Marking: circle of radius 20, 2 px thick, green if `confidence > 0.3`, otherwise red.
+7. Debug stages, same names as today: `1_base_grayscale`, `2_led_grayscale`, `3_diff`,
+   `4_eroded`, `5_eroded_marked`.
+
+Math side: port `WithConfidence`, `mark_outliers_by_distance`, `normalize`, `merge_point`,
+`merge_perspectives`, `interpolate_gaps`, `extrapolate_ends` and the CSV functions from
+`configurator/src/capture.rs`, keeping thresholds, integer arithmetic and order of operations.
+
+- 3D: per view `outliers(pixel distance) -> normalize`; then
+  `merge -> interpolate -> outliers(3D) -> interpolate -> extrapolate`.
+- 2D: `outliers -> normalize`; then `(x, -y, 0) -> interpolate -> extrapolate`.
+- Points CSV: `x,y,z`, no header, `-1,-1,-1` for unconfident points.
+- View CSV: `x,y,confidence` in pixels, no header, row i is light i.
+- Centering: subtract `(x, y, z)` from every point.
+
+Bug fixes (the only intended behaviour changes):
+
+| Bug | Fix |
+|---|---|
+| A light that fails to turn on is skipped and shifts later indices. | Every index has a row. A skipped light is `(0, 0, 0.0)`. |
+| Outlier marking panics with fewer than two distances between confident neighbours. | Return the points unchanged. |
+| `normalize` returns an empty list (later panic) with fewer than two confident lights, or divides by zero if all share a pixel. | Typed error naming the view. |
+| Extrapolation panics without two consecutive confident points. | Typed error. |
+| `difference` writes to the parent of the output directory. | Gone with the command; debug images go inside the session. |
+
+### 4.2 Taking over the lights (`animator`, `light-client`)
+
+- The render task stays the **only writer** to the lights. Reservation and capture frames reach it
+  as commands over a channel, so an animation frame can never overwrite a capture frame.
+- API shape: `Controller::reserve_lights()` returns a handle that does not need the WebAPI's
+  controller mutex. `handle.show(frame)` resolves when the frame is confirmed. Releasing or
+  dropping the handle resumes rendering; the animation must not see the paused time.
+- While reserved: no animation rendering; incoming events are dropped;
+  `switch_animation`, `turn_off` and `set_parameters` return a new
+  `ControllerError::LightsReserved` (`turn_off` must now return a `Result`).
+- Confirmation: keep physical clients separate from the feedback client. A capture frame is
+  confirmed only if **every** configured physical endpoint accepts it; it also goes to the
+  visualizer. With no physical endpoints it is confirmed immediately (handle explicitly, see
+  section 3). Retry for up to 10 s, which outlasts the 8 s HTTP backoff. Normal rendering keeps
+  today's "any client" behaviour.
+- Fix `TtyLightClient` to report `ConnectionLost` after reopening the port.
+- Make `HttpLightClient` treat a non-2xx status as `ConnectionLost`. This also affects rendering.
+- UDP cannot confirm delivery: "confirmed" means "sent". Document it.
+- Capture frames have `max(session light count, active point count)` pixels, extra ones black.
+- Frames use the backend's byte order and gamma. White and gray are unaffected by byte order,
+  and the gamma matches today's.
+
+### 4.3 Replacing points at runtime
+
+- New `PointsStore` in `webapi`: the points path plus the current points. It is the only code that
+  writes the active configuration, which is the seam for multiple configurations later.
+- Make the point count in `Controller` and the points in `AnimationFactory` replaceable.
+- Replace sequence: copy the old file to `<capture path>/backups/lights-<timestamp>.csv`; write a
+  temporary file and rename it over the points file; if rename fails (Docker bind-mounts the single
+  file), overwrite in place; update memory; re-instantiate the running animation with its
+  **current** parameter values. If that fails, turn the animation off and say so in the response.
+- The browser visualizer needs a page reload to show new positions (it already tolerates a
+  changed frame length).
+
+### 4.4 Sessions and storage (`webapi/src/capture/`: `service.rs`, `logic.rs`, `storage.rs`)
+
+New optional config section, so existing `Rustmas.yaml` files keep working:
+`capture: { path: captures, idle_timeout_seconds: 600 }`.
+
+```
+captures/
+  backups/lights-<timestamp>.csv
+  sessions/<id>/session.json
+  sessions/<id>/<view>/attempt-<n>/
+    img/off/000.jpg  img/on/000.jpg  img/marked/000.jpg  debug/000/<stage>.jpg
+    reference_raw.jpg  reference.jpg  <view>.csv
+```
+
+- Files, not SQLite: no migration and no `.sqlx` changes. Write `session.json` atomically.
+- Store uploaded bytes unchanged (`.jpg` or `.png`). Marked pictures may be written after the
+  response, but all must exist before the view is reported complete.
+- A redo creates a new attempt. The result uses the latest **completed** attempt of each view.
+  Nothing is deleted except by deleting the session.
+- Generate session IDs (timestamp based, no colons) and validate them before building paths.
+- "Active" and "lights ready" are not persisted. After a restart or timeout, a session has to be
+  activated again.
+- The idle timeout releases the lights, never the data. Each session request restarts it.
+- Run decoding and detection with `spawn_blocking`.
+
+### 4.5 Capture protocol
+
+A view (`front`, `right`, `back`, `left`; 2D uses only `front`) expects one step at a time:
+`light {index, off|on}`, then `reference` (all lights on), then `complete`.
+
+1. `aim`: all lights gray(128) so the camera can be positioned.
+2. `start`: new attempt; the backend sets the lights for step `light 0 off`.
+3. The client waits for the settle delay, takes a picture and uploads it for the expected step.
+   - `off` accepted: save, light that LED, expect `on`.
+   - `on` accepted: save, detect, turn all off, expect the next `off` (or turn all on and expect
+     `reference`).
+   - `reference` accepted: save raw and marked reference and the view CSV; view complete.
+4. Every upload that is accepted returns 200, even if setting the next lights failed; the response
+   then has `lights_ready: false`. Uploads are refused until `sync` succeeds.
+5. `skip`: record the current light as not detected and move on.
+
+An upload is accepted only if the session is active, the view is the current one, the step matches
+and the lights are ready. Otherwise 409, and the client reads the session status and continues from
+there. This also covers lost responses. `aim` and `activate` clear `lights ready`. `skip` and
+`sync` need an active session and the current view, but not ready lights. The current view and its
+expected step are persisted. Deleting an active session releases the lights first.
+
+### 4.6 HTTP API
+
+JSON, errors as `{"error": "..."}`, trailing slashes like the rest of the API. Types go in a new
+`webapi-model` module. Success bodies must not have a field called `error`
+(`ApiResponse` is untagged).
+
+| Method and path | Purpose |
+|---|---|
+| `GET /capture/sessions/` | List sessions with state and size on disk. |
+| `POST /capture/sessions/` | `{kind: "3d"\|"2d", light_count, debug_images}`; creates and activates. |
+| `GET /capture/sessions/{id}/` | Status: active, lights ready, number of physical endpoints, current view, per view step and detected/skipped counts. |
+| `POST /capture/sessions/{id}/activate/` | Take the lights again. Idempotent. |
+| `POST /capture/sessions/{id}/release/` | Give the lights back. |
+| `POST /capture/sessions/{id}/delete/` | Delete the session and its pictures. |
+| `POST /capture/sessions/{id}/views/{view}/aim/` | All lights on. |
+| `POST /capture/sessions/{id}/views/{view}/start/` | Start or redo a view. |
+| `POST /capture/sessions/{id}/views/{view}/sync/` | Set the lights for the expected step again. |
+| `POST /capture/sessions/{id}/views/{view}/lights/{index}/off/` and `.../on/` | Upload a picture (raw body). |
+| `POST /capture/sessions/{id}/views/{view}/lights/{index}/skip/` | Skip a light. |
+| `POST /capture/sessions/{id}/views/{view}/reference/` | Upload the reference picture. |
+| `GET` on the picture paths, plus `.../lights/{index}/marked/` and `.../debug/{stage}/` | Fetch saved pictures of the latest attempt. |
+| `GET /capture/sessions/{id}/views/{view}/csv/` | View measurements. |
+| `GET /capture/sessions/{id}/result/` and `.../result/csv/` | Compute from completed views and return points (JSON or CSV). |
+| `POST /capture/sessions/{id}/apply/` | Release this session's lights if held, then replace the active points. 409 if another session is active. |
+| `POST /points/center/` | `{x, y, z}`; centre the **active** points (backup, write, reload). 409 while a session is active. |
+
+Step responses: `{step, lights_ready, light_error?, detection?: {index, x, y, confidence}}`.
+
+Status codes: 400 invalid input; 404 unknown session or picture; 409 wrong step, inactive,
+another session active, or lights reserved (also from the existing `/animations/{switch,reload,turn_off}/`
+and `/params/`, `/params/reset/`); 413 body too large; 415 not JPEG or PNG; 422 undecodable
+picture, dimensions differing from the first picture of the attempt, missing view, or too few
+detections; 503 lights not reachable in `start`, `sync` or `aim` (state unchanged).
+
+Limits: body up to 15 MB (set `PayloadConfig`; the actix default is 256 KB). `light_count` from 1
+to 21845 (the protocol length is a `u16` byte count).
+
+### 4.7 Configurator
+
+```
+capture    [--server URL] [-c CAMERA] [-n 500] [--session ID] [--redo VIEW]... [-o lights.csv]
+           [--apply] [--settle-ms 100] [--debug-images]
+capture2d  same, default -o lights_2d.csv
+center     [--server URL] [-x] [-y] [-z]
+apply      --session ID
+sessions   list | delete ID
+```
+
+- `--server` defaults to `http://localhost:8081/`.
+- Per view: `activate`, `aim`, preview until Enter, `activate` again (the preview may outlast the
+  timeout), `start`, then the loop in 4.5. `--session` skips completed views unless `--redo`.
+- Keep `Camera` (with the grabber task), `Display` and the progress bar. Retry both captures of a
+  pair. Downscale if the long edge exceeds 1920 px. Encode JPEG at quality 95.
+- `lights_ready: false`: call `sync`. For an `on` step that keeps failing, warn and `skip`. For
+  other steps, ask the user to check the lights and press Enter, as today.
+- On 409, read the status, activate and sync if needed, then take a new picture.
+- Warn if the backend reports no physical endpoints.
+- Releases the session at the end and on Ctrl-C.
+- Removed: `-l`, `-s`, `--left/--right/--front/--back`, `--override`, `merge`, `difference`, and
+  the input/output options of `center`. No import of old view CSVs.
+- Client calls go in `webapi-client` (new `capture` feature). Remove dependencies the configurator
+  no longer needs (`rustmas-light-client`, `lightfx`, `nalgebra`, `statistical`, `csv`).
+
+## 5. Work packages
+
+Each ends with `just skip_configurator=true ci` passing; WP0 and WP4 also need a full `just ci`.
+Also check with Rust 1.90.0 (not installed on the Mac: ask before installing it, or rely on CI).
+
+WP0, WP1 and WP2 are independent. WP3 needs WP1 and WP2. WP4 needs WP0 and WP3. WP5 and WP6 follow.
+WP0, WP1 and WP3 all touch `Cargo.lock`.
+
+### WP0: configurator builds again
+
+Status 2026-12-03: implemented and reviewed. `opencv` 0.102.0 builds against
+OpenCV 5.1.0 without `OPENCV_PKGCONFIG_NAME`, and `just ci` passes on the Mac (so the build
+failure noted in section 3 is resolved). Also checked in an arm64 Debian 12 container with OpenCV
+4.6.0 and Rust 1.90.0: format, workspace and WebUI clippy with `opencv410`, and tests pass;
+`difference` agreed with OpenCV 5.1.0 on 30 synthetic PNG pairs. **Not yet verified:** the real CI
+run (x86_64 Ubuntu), camera capture and the preview window.
+
+- Upgrade `opencv` to a release supporting OpenCV 4 and 5 (try 0.102.0) with only the needed
+  modules (`imgproc`, `imgcodecs`, `videoio`, `highgui`, plus `clang-runtime`). Check whether
+  `OPENCV_PKGCONFIG_NAME=opencv5` is needed and document it.
+- If that fails, stop and ask the owner about installing OpenCV 4 instead.
+- Done when: the current configurator builds on the Mac and CI (Ubuntu, OpenCV 4) passes.
+
+### WP1: `light-detection`
+
+- Create the crate as in 4.1; add it to the workspace.
+- Tests: small PNG fixtures whose expected grayscale, erosion and maximum come from OpenCV
+  (generate with Python `cv2`, commit pictures and numbers); ties, all-black and border cases; EXIF
+  orientation; every row of the bug table; merge, interpolation and extrapolation on hand-computed
+  inputs.
+- Done when: tests pass and results on lossless input match OpenCV exactly.
+
+### WP2: lights reservation and replaceable points
+
+- Implement 4.2 and the `animator` part of 4.3. Make `Controller` constructible in tests without
+  audio or MIDI devices.
+- Map `LightsReserved` to 409 in the existing services.
+- Tests: no animation frame while reserved; resume without a time jump; events dropped; changes
+  rejected; confirmation with zero, one and two endpoints, one failing (local mock servers); HTTP
+  500 is a failure; point count change.
+- Done when: behaviour without a session is unchanged apart from the two light client fixes.
+
+### WP3: capture API
+
+- Implement 4.3 to 4.6; register services in `main.rs`; add the config section and show it in
+  `Rustmas.example.yaml`.
+- Write `webapi/CAPTURE_API.md` for the iOS app: protocol, endpoints, examples, picture rules.
+- Integration tests with synthetic pictures: full 3D and 2D runs, redo, skip, wrong step, restart,
+  timeout, second session rejected, path traversal, oversized and corrupt uploads, apply with
+  backup and animation reload, centering, rename fallback.
+- Done when: a full session can be driven with only HTTP calls, with `lights: []`.
+
+### WP4: configurator rewrite
+
+- Implement 4.7. Delete `capture.rs` math and `cv.rs` detection.
+- Remove the `opencv410` feature, `opencv_features` in the `justfile` and the CI argument (the
+  version-dependent `cvt_color` call is gone). `skip_configurator` stays.
+- Done when: it builds on Mac and CI, and runs against a local backend with a camera or video file.
+
+### WP5: deployment and documentation
+
+- `webapi/deployment/nginx.example`: `client_max_body_size 15m` for `/api/` (nginx default is 1 MB).
+- `docker/compose.yaml`: volume for the captures directory. `docker/backend.dockerfile`: pin the
+  builder to an explicit Rust version of at least 1.88 (`rust:alpine3.20` is no longer in the
+  official image list); verify with `docker/build.sh`.
+- Update the root, configurator, webapi and docker READMEs, `DEPLOYMENT.md` (disk space, captures
+  path) and `CLAUDE.md` (layout, HTTP API, checks, open issues).
+
+### WP6: verification with real data
+
+Historical captures are private pictures of the owner's home: **never commit or upload them**.
+Pass their location in an environment variable; keep these tests `#[ignore]`.
+
+1. Math parity: old view CSVs through the new 3D computation must reproduce the matching old
+   `lights.csv` within 1e-9 (only if that file was not centred or edited afterwards).
+2. Detection parity: run each saved off/on pair through the new code and, as a reference, through
+   a Python `cv2` version of the old pipeline on the same files. Proposed bar: for at least 99% of
+   lights the confident/unconfident verdict agrees, and confident positions are within 3 px. Differences
+   are expected only from the JPEG decoders; investigate and report every outlier.
+3. Compare with the old view CSVs for information only: they were computed before the pictures
+   were saved as JPEG, and the indexing bug may have left rows missing. Check row counts first.
+4. Replay a complete historical capture through the HTTP API.
+5. Report picture sizes and disk use per session.
+6. Provide a release-mode benchmark of one off/on upload at 1920x1080 for the owner to run on the
+   Pi 4. Target: under 500 ms of backend processing per upload.
+
+Owner only (agents cannot do these): a full capture with real lights and the iPhone over
+Continuity Camera; USB serial if used; the Pi 4 benchmark; centering with `Testing: Manual Sweep`.
+
+## 6. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Newer `opencv` crate still fails with OpenCV 5.1.0 | WP0 runs first and stops to ask. |
+| Dependencies exceed Rust 1.90.0 | Check early; pin older versions or drop `imageproc`. |
+| Disk fills on the Pi (rough estimate 2 to 4 GB per 3D session of 500 lights) | Show size per session, delete endpoint, clear write errors; measure in WP6. |
+| Camera lag longer than the settle delay | `--settle-ms`; same 100 ms default as today. |
+| WebUI actions fail during a session with only a console message | Accepted for this step (no WebUI changes). |
+| Unauthenticated uploads on all interfaces | Accepted; size limits and strict path handling. |

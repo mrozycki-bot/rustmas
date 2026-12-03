@@ -4,7 +4,7 @@ mod cv;
 use std::{error::Error, path::PathBuf};
 
 use capture::{Capturer, WithConfidence};
-use clap::{Parser, Subcommand, arg};
+use clap::{Parser, Subcommand};
 use cv::Camera;
 use itertools::Itertools;
 use log::{debug, info};
