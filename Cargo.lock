@@ -6900,7 +6900,6 @@ dependencies = [
  "chrono",
  "csv",
  "events",
- "glob",
  "itertools 0.13.0",
  "lightfx 0.1.0",
  "log",

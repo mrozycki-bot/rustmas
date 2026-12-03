@@ -98,11 +98,9 @@ cargo test -p lightfx
   After changing the guest-facing API (`animation-api`, `animation-utils`, `lightfx`, the
   guest bindings), bump that rev to a published commit and update the template to match.
 - Status on 2026-12-03 (macOS, Rust 1.100.1, not CI's 1.90.0): `fmt`, `test -p lightfx`, WebUI
-  clippy, `clippy --workspace --exclude rustmas-configurator` (without `-Dwarnings`; cargo
-  warns that `glob` is unused in `animator`) and
-  `cargo test --workspace --exclude rustmas-configurator` pass. CI runs only the `lightfx`
-  tests, so run the workspace tests yourself. The configurator was not built (no OpenCV).
-  WASM plugins were not built (target not installed).
+  clippy, `clippy --workspace --exclude rustmas-configurator` and
+  `cargo test --workspace --exclude rustmas-configurator` pass. The configurator was not built
+  (no OpenCV). WASM plugins were not built (target not installed).
 - After changing a `sqlx::query!` call, regenerate `.sqlx/` (`cargo sqlx prepare --workspace`).
   Parameter storage uses unchecked `sqlx::query`.
 - Do not edit or rename applied migrations (including the `intial-db` typo).
