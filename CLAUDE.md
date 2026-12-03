@@ -85,18 +85,17 @@ its own URL (the nginx setup).
 
 ## Checks
 
-CI (`.github/workflows/rust.yml`) runs with `RUSTFLAGS=-Dwarnings`:
+The checks are recipes in the `justfile`, which CI (`.github/workflows/rust.yml`) also uses, so
+add or change checks there. Warnings are errors.
 
 ```
-cargo fmt --check
-cargo clippy --features opencv410
-cargo clippy -p rustmas-webui --features visualizer
-cargo test --workspace --exclude rustmas-configurator --exclude rustmas-visualizer --exclude rustmas-webui
+just ci                              # fmt-check, clippy, clippy-webui, test
+just skip_configurator=true ci       # without OpenCV
+just opencv_features=opencv410 ci    # OpenCV older than 4.11 (what CI runs)
 ```
 
 - The pre-commit hook (`git config core.hooksPath .githooks`) only checks formatting.
 - A full build needs system libraries (OpenCV, ALSA, udev, X11; see the CI workflow).
-  Omit `--features opencv410` if OpenCV is 4.11 or newer.
 - `animation-template` is a workspace member that depends on this repository on GitHub at
   rev `1d54de9`, so resolving the workspace needs that checkout (a cold `--offline` build fails).
   After changing the guest-facing API (`animation-api`, `animation-utils`, `lightfx`, the

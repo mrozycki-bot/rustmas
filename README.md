@@ -31,6 +31,26 @@ If you are using physical lights, you need to connect them to a Raspberry Pi Pic
 positions using [our configurator](configurator/README.md). This will produce a CSV file with light
 positions. Alternatively you can use the visualizer for testing with the [example CSV file](lights.csv.example).
 
+### Running checks
+
+The checks run by CI are defined in the [`justfile`](justfile), so you can run them
+locally with [just](https://github.com/casey/just). After installing it (for example
+with `cargo install just`), run all of them with:
+
+```
+just ci
+```
+
+Run `just` without arguments to list the individual checks. Linting everything
+requires the system libraries listed in the [CI workflow](.github/workflows/rust.yml),
+including OpenCV. If your OpenCV version is older than 4.11, or you don't have it
+at all, use one of these respectively:
+
+```
+just opencv_features=opencv410 ci
+just skip_configurator=true ci
+```
+
 ### Git hooks
 
 This repository has git hooks prepared that check simple conditions that might otherwise trip up
