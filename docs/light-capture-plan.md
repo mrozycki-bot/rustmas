@@ -274,8 +274,10 @@ Status 2026-12-03: implemented and reviewed. Deviations from section 4.1: `image
 (0.27.0 forces a newer `wasm-bindgen` than `docker/frontend.dockerfile` pins) and is used for the
 erosion only; the marking ring is drawn by hand. Beyond the bug table, these are errors now: views
 of different lengths, pixel coordinates above 65535, blank lines inside a CSV file, a view file
-whose last row has no line break, and a truncated JPEG. Not yet verified: Rust 1.90.0, CI, the
-WebUI's WASM build with `image` 0.25.10, real captures and the Pi.
+whose last row has no line break, and a truncated JPEG. Commit `e34c619` was checked in an arm64
+Debian 12 container with OpenCV 4.6.0 and Rust 1.90.0: format, workspace and WebUI clippy, tests
+and a `wasm32-unknown-unknown` build of the WebUI with the visualizer pass. Not yet verified: the
+real CI run (x86_64 Ubuntu), `trunk` bundling and the WebUI in a browser, real captures and the Pi.
 
 - Create the crate as in 4.1; add it to the workspace.
 - Tests: small PNG fixtures whose expected grayscale, erosion and maximum come from OpenCV
