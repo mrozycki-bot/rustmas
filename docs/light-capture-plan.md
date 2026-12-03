@@ -15,6 +15,7 @@ Later goals the design should not block:
 
 - An iOS app replaces the configurator. The HTTP API is its contract.
 - The web app will store several light configurations and switch between them.
+- The web UI and the phone app will offer reviewing detections and rejecting wrong ones (4.5).
 - Authentication will likely be added before the next Christmas deployment.
 
 Threat model (owner, 2026-12-03): access to the machine is already heavily restricted, which is why
@@ -32,6 +33,7 @@ software or give wrong results; don't spend much effort on deliberately maliciou
 | Result | Review and download, then an explicit apply that backs up the old points file, writes the new one and reloads without a restart. Light count is set per session. A points file is still required at startup. |
 | Features | 3D capture, 2D capture, redo of one side and centering move to the backend. `merge` is covered by sessions. `difference` becomes optional saved debug images. Sessions persist on disk. |
 | Algorithm | Faithful port. Fix the known crash and indexing bugs. No other improvements. |
+| Rejecting detections | Added 2026-12-03. After capture, a wrong detection can be rejected and later restored, through the HTTP API. The web UI and the phone app will offer it later; the OpenCV configurator does **not** get this feature. The measurement is kept. It replaces the owner's habit of setting confidence to 0 in view CSVs by hand. |
 | Hardware | Must run well on a Raspberry Pi 4 dedicated to Rustmas. |
 | Test data | The owner will hand historical captures to the implementation agents. |
 
@@ -154,6 +156,8 @@ captures/
   response, but all must exist before the view is reported complete.
 - A redo creates a new attempt. The result uses the latest **completed** attempt of each view.
   Nothing is deleted except by deleting the session.
+- Rejected light indices are stored in `session.json`, per attempt. They never change the pictures,
+  the measurements or the view CSV. A new attempt starts with none.
 - Generate session IDs (timestamp based, no colons) and validate them before building paths.
 - "Active" and "lights ready" are not persisted. After a restart or timeout, a session has to be
   activated again.
@@ -182,6 +186,19 @@ there. This also covers lost responses. `aim` and `activate` clear `lights ready
 `sync` need an active session and the current view, but not ready lights. The current view and its
 expected step are persisted. Deleting an active session releases the lights first.
 
+**Reviewing detections.** Wrong detections (a reflection, something moving) are easiest to see as
+marks far from the tree on the reference picture. Any light of a view's latest completed attempt
+can be rejected or restored through the API. There is no client for this yet: the web UI and the
+phone app will add it later, and the API must give them everything they need.
+
+- When computing the result, a rejected light gets confidence 0.0 **before** the pipeline in 4.1,
+  so it affects neither the bounding box nor outlier marking, and its position is filled in from
+  the other views or by interpolation. This is exactly what editing the view CSV by hand did.
+- It is a data operation: no active session is needed, the lights are not touched, and it works
+  while another session is active.
+- Results are computed on request, so a change shows at once. Points already applied stay as they
+  are until `apply` is called again.
+
 ### 4.6 HTTP API
 
 JSON, errors as `{"error": "..."}`, trailing slashes like the rest of the API. Types go in a new
@@ -192,7 +209,7 @@ JSON, errors as `{"error": "..."}`, trailing slashes like the rest of the API. T
 |---|---|
 | `GET /capture/sessions/` | List sessions with state and size on disk. |
 | `POST /capture/sessions/` | `{kind: "3d"\|"2d", light_count, debug_images}`; creates and activates. |
-| `GET /capture/sessions/{id}/` | Status: active, lights ready, number of physical endpoints, current view, per view step and detected/skipped counts. |
+| `GET /capture/sessions/{id}/` | Status: active, lights ready, number of physical endpoints, current view, per view step and detected/skipped/rejected counts. |
 | `POST /capture/sessions/{id}/activate/` | Take the lights again. Idempotent. |
 | `POST /capture/sessions/{id}/release/` | Give the lights back. |
 | `POST /capture/sessions/{id}/delete/` | Delete the session and its pictures. |
@@ -203,12 +220,19 @@ JSON, errors as `{"error": "..."}`, trailing slashes like the rest of the API. T
 | `POST /capture/sessions/{id}/views/{view}/lights/{index}/skip/` | Skip a light. |
 | `POST /capture/sessions/{id}/views/{view}/reference/` | Upload the reference picture. |
 | `GET` on the picture paths, plus `.../lights/{index}/marked/` and `.../debug/{stage}/` | Fetch saved pictures of the latest attempt. |
-| `GET /capture/sessions/{id}/views/{view}/csv/` | View measurements. |
+| `GET /capture/sessions/{id}/views/{view}/csv/` | View measurements, as measured (rejections not applied). |
+| `GET /capture/sessions/{id}/views/{view}/detections/` | `{width, height, detections}` of the latest completed attempt, per light `{index, x, y, confidence, detected, skipped, rejected}`. |
+| `POST /capture/sessions/{id}/views/{view}/reject/` and `.../restore/` | `{lights: [index, ...]}`. Idempotent, all or nothing. Returns the detections. |
+| `GET /capture/sessions/{id}/views/{view}/reference/raw/` | Reference picture without marks, for a client to draw on. |
 | `GET /capture/sessions/{id}/result/` and `.../result/csv/` | Compute from completed views and return points (JSON or CSV). |
 | `POST /capture/sessions/{id}/apply/` | Release this session's lights if held, then replace the active points. 409 if another session is active. |
 | `POST /points/center/` | `{x, y, z}`; centre the **active** points (backup, write, reload). 409 while a session is active. |
 
 Step responses: `{step, lights_ready, light_error?, detection?: {index, x, y, confidence}}`.
+
+`detected` means confidence above 0.3. `x`, `y`, `width` and `height` are pixels of the picture
+with its EXIF orientation applied. `reject` and `restore` give 400 for an index outside the light
+count (nothing changes); they and `detections` give 422 for a view without a completed attempt.
 
 Status codes: 400 invalid input; 404 unknown session or picture; 409 wrong step, inactive,
 another session active, or lights reserved (also from the existing `/animations/{switch,reload,turn_off}/`
@@ -239,7 +263,8 @@ sessions   list | delete ID
   other steps, ask the user to check the lights and press Enter, as today.
 - On 409, read the status, activate and sync if needed, then take a new picture.
 - Warn if the backend reports no physical endpoints.
-- Releases the session at the end and on Ctrl-C.
+- Releases the session at the end and on Ctrl-C, and prints the session ID.
+- No reviewing or rejecting of detections: that is for the web UI and the phone app (4.5).
 - Removed: `-l`, `-s`, `--left/--right/--front/--back`, `--override`, `merge`, `difference`, and
   the input/output options of `center`. No import of old view CSVs.
 - Client calls go in `webapi-client` (new `capture` feature). Remove dependencies the configurator
@@ -303,7 +328,12 @@ real CI run (x86_64 Ubuntu), `trunk` bundling and the WebUI in a browser, real c
 - From the WP1 review: write view CSVs atomically and check their row count against `light_count`;
   show detected counts per view (two noise detections are enough to compute); run one detection at
   a time (peak memory about 130 to 175 MB for 12 to 17 megapixel pairs with debug stages).
-- Write `webapi/CAPTURE_API.md` for the iOS app: protocol, endpoints, examples, picture rules.
+- Rejecting and restoring (4.4 to 4.6). Tests: a rejection gives the same result as setting that
+  confidence to 0.0 in the view; restoring gives the original result back byte for byte;
+  rejections survive a restart; a redo starts clean; one bad index changes nothing; works without
+  an active session; rejecting too many lights gives 422 on the result, not a crash.
+- Write `webapi/CAPTURE_API.md` for the iOS app and the web UI: protocol, endpoints, picture rules
+  and examples, including `curl` calls for reviewing and rejecting (there is no client for it yet).
 - Integration tests with synthetic pictures: full 3D and 2D runs, redo, skip, wrong step, restart,
   timeout, second session rejected, path traversal, oversized and corrupt uploads, apply with
   backup and animation reload, centering, rename fallback.
@@ -331,6 +361,22 @@ real CI run (x86_64 Ubuntu), `trunk` bundling and the WebUI in a browser, real c
 Historical captures are private pictures of the owner's home: **never commit or upload them**.
 Pass their location in an environment variable; keep these tests `#[ignore]`.
 
+Status 2026-12-03: items 1 and 2 done by hand on all four sides of a 350-light capture (1400
+pairs). No historical `lights.csv` exists; references were regenerated from the saved JPEGs with
+the pre-migration code (commit `91a2ca2`, OpenCV 4.14.0) into `captures/reference-opencv4/` (see
+its `README.txt`).
+
+- Detection, Rust against that code: same verdict for all 1400 lights; 1207 of 1210 confident
+  positions within 3 px (99.75%), maximum 5.8 px; confidence within one level.
+- Current configurator (`opencv` 0.102.0) against that code, both on OpenCV 4.14.0: identical.
+- Positions: `compute_3d` output is byte identical to the old `merge` on the same view files.
+- The original view CSVs differ from the regenerated ones because they were computed before the
+  pictures were saved as JPEG, and they contain hand edits (below). Not an exact reference.
+
+The owner set 32 wrong detections to confidence 0 by hand in these view CSVs; the rows are listed
+in the `README.txt` of the reference folder. Without those edits, positions change by up to 0.15
+units (94 of 350 lights by more than 0.05), which is why detections can be rejected (4.5).
+
 1. Math parity: old view CSVs through the new 3D computation must reproduce the matching old
    `lights.csv` within 1e-9 (only if that file was not centred or edited afterwards, and all four
    view files have the same number of rows: unequal views are now an error).
@@ -343,7 +389,9 @@ Pass their location in an environment variable; keep these tests `#[ignore]`.
    confidence differed by at most one level and no verdict changed.
 3. Compare with the old view CSVs for information only: they were computed before the pictures
    were saved as JPEG, and the indexing bug may have left rows missing. Check row counts first.
-4. Replay a complete historical capture through the HTTP API.
+4. Replay a complete historical capture through the HTTP API, then reject the hand-edited rows
+   through the API. The result must stay within 0.01 units per light of
+   `lights-with-hand-edits.csv` (0.006 measured with the new detection and math, outside the API).
 5. Report picture sizes and disk use per session.
 6. Provide a release-mode benchmark of one off/on upload at 1920x1080 for the owner to run on the
    Pi 4. Target: under 500 ms of backend processing per upload.
