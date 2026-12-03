@@ -123,7 +123,20 @@ impl AnimationFactory {
         }
 
         let new_path = self.plugin_dir.join(format!("{}.crab", manifest.id));
-        tokio::fs::rename(path, &new_path).await?;
+        // The source can be on a different filesystem, where it can't be renamed
+        // from. Copy it next to the destination first, so that the final rename
+        // replaces any previous version atomically.
+        let staging_path = self
+            .plugin_dir
+            .join(format!("{}.crab.partial", manifest.id));
+        let result = match tokio::fs::copy(path, &staging_path).await {
+            Ok(_) => tokio::fs::rename(&staging_path, &new_path).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = result {
+            let _ = tokio::fs::remove_file(&staging_path).await;
+            return Err(e.into());
+        }
 
         Ok(PluginConfig {
             manifest,
@@ -184,6 +197,27 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() - age)
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn installs_a_copy_of_the_plugin() {
+        let source = TestDir::new("install-source");
+        let plugins = TestDir::new("install-plugins");
+        let factory = AnimationFactory {
+            plugin_dir: plugins.0.clone(),
+            points: Vec::new(),
+        };
+        let upload = source.0.join("upload.crab");
+        write_plugin(&upload, "io.test.plugin", "Plugin");
+
+        let installed = factory.install(&upload).await.unwrap();
+
+        assert_eq!(installed.path, plugins.0.join("io.test.plugin.crab"));
+        assert_eq!(
+            std::fs::read(&installed.path).unwrap(),
+            std::fs::read(&upload).unwrap()
+        );
+        assert_eq!(std::fs::read_dir(&plugins.0).unwrap().count(), 1);
     }
 
     #[test]
