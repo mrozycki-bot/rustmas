@@ -1,9 +1,11 @@
 use std::collections::HashMap;
 
+#[cfg(feature = "js")]
 use gloo_net::http::Request;
 use serde::{Serialize, de::DeserializeOwned};
 use url::Url;
 
+#[cfg(feature = "js")]
 use web_sys::FormData;
 pub use webapi_model::{
     Animation, Configuration, GetEventGeneratorSchemaResponse, GetParametersResponse,
