@@ -105,16 +105,14 @@ cargo test --workspace --exclude rustmas-configurator --exclude rustmas-visualiz
   Parameter storage uses unchecked `sqlx::query`.
 - Do not edit or rename applied migrations (including the `intial-db` typo).
 
-## Known problems
+## Open issues and unverified areas
 
-As of 2026-12-03. **[reproduced]** was observed by running it; the rest comes from reading code.
-
-Docs, scripts and examples:
-
-- USB serial output (`tty:`) has not been exercised against real hardware by an agent.
-
-Bugs:
+As of 2026-12-03.
 
 - Several `.crab` files can share an id (the newest by modification time wins on discovery).
   Removing the animation deletes only the registered file, so a later refresh brings back an
   older one. Rows whose file has disappeared are never pruned.
+- The web API has no authentication, listens on all interfaces and accepts plugin uploads.
+- Never exercised by an agent: USB serial output on real hardware, building plugins (including
+  the template) for `wasm32-wasip2`, the WebUI in a browser, the configurator, and the
+  deployment guide on a Raspberry Pi or other Linux.
