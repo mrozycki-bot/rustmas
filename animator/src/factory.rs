@@ -22,6 +22,12 @@ pub enum AnimationFactoryError {
     #[error("problem with plugin configuration: {0}")]
     InvalidPlugin(#[from] PluginConfigError),
 
+    #[error(
+        "invalid plugin ID {0:?}: only ASCII letters, digits, '.', '_' and '-' are allowed, \
+         and it cannot start with '.'"
+    )]
+    InvalidPluginId(String),
+
     #[error("animation failed to start: {0}")]
     AnimationFailedToStart(#[from] std::io::Error),
 
@@ -50,6 +56,16 @@ pub fn points_from_path(path: &Path) -> Result<Vec<(f64, f64, f64)>, AnimationFa
         path.to_string_lossy()
     );
     Ok(points)
+}
+
+/// Plugin IDs come from uploaded manifests and are used as file names, so they
+/// must not be able to point outside of the plugin directory.
+fn is_valid_plugin_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('.')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 impl AnimationFactory {
@@ -87,6 +103,10 @@ impl AnimationFactory {
         let manifest = unwrap::unwrap_plugin(path)
             .map_err(|e| AnimationFactoryError::InvalidPlugin(PluginConfigError::InvalidCrab(e)))?;
 
+        if !is_valid_plugin_id(&manifest.id) {
+            return Err(AnimationFactoryError::InvalidPluginId(manifest.id));
+        }
+
         let new_path = self.plugin_dir.join(format!("{}.crab", manifest.id));
         tokio::fs::rename(path, &new_path).await?;
 
@@ -98,5 +118,38 @@ impl AnimationFactory {
 
     pub fn points(&self) -> &[(f64, f64, f64)] {
         &self.points
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_reverse_domain_plugin_ids() {
+        for id in [
+            "io.rustmas.classic",
+            "io.rustmas.test.manual_sweep",
+            "a-B_9",
+        ] {
+            assert!(is_valid_plugin_id(id), "{id:?} should be valid");
+        }
+    }
+
+    #[test]
+    fn rejects_plugin_ids_unsafe_as_file_names() {
+        for id in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "../escaped",
+            "nested/plugin",
+            "/absolute/path",
+            "back\\slash",
+            "nul\0byte",
+        ] {
+            assert!(!is_valid_plugin_id(id), "{id:?} should be invalid");
+        }
     }
 }
