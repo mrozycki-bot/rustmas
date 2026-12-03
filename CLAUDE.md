@@ -135,5 +135,3 @@ Bugs:
 - `Controller` reads FPS only when switching animations, so changing speed (or restoring saved
   parameters) does not change the frame rate.
 - `webui/src/controls/parameter_control_list.rs`: the debouncer condition looks inverted.
-- `animation-wasm-bindings/src/host.rs` uses `unwrap` on instantiation and schema parsing, so
-  some bad plugins would panic (unparseable WASM does return a clean error **[reproduced]**).

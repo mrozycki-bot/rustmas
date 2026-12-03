@@ -45,6 +45,9 @@ pub enum AnimationPluginError {
 
     #[error("bundle error: {0}")]
     BundleError(#[from] PluginUnwrapError),
+
+    #[error("plugin returned invalid data: {0}")]
+    InvalidData(#[from] serde_json::Error),
 }
 type Result<T> = std::result::Result<T, AnimationPluginError>;
 
@@ -79,19 +82,14 @@ impl AnimationPlugin {
             },
         );
 
-        let bindings = Animation::instantiate_async(&mut store, &component, &linker)
-            .await
-            .unwrap();
+        let bindings = Animation::instantiate_async(&mut store, &component, &linker).await?;
         let guest = bindings.guest_animation_plugin();
         let animation = guest.animation();
         let points = points
             .into_iter()
             .map(|(x, y, z)| Position { x, y, z })
             .collect_vec();
-        let handle = animation
-            .call_constructor(&mut store, &points)
-            .await
-            .unwrap();
+        let handle = animation.call_constructor(&mut store, &points).await?;
 
         Ok(Self {
             store: Mutex::new(store),
@@ -149,7 +147,7 @@ impl AnimationPlugin {
             .call_get_schema(store.as_context_mut(), self.handle)
             .await?;
 
-        Ok(serde_json::from_str(&schema).unwrap())
+        Ok(serde_json::from_str(&schema)?)
     }
 
     pub async fn set_parameters(
@@ -199,5 +197,40 @@ impl AnimationPlugin {
             .call_on_event(store.as_context_mut(), self.handle, &event)
             .await
             .map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use animation_wrapper::wrap;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn component_without_animation_interface_is_an_error() {
+        /// The smallest valid component: just the header, with no exports.
+        const EMPTY_COMPONENT: &[u8] = b"\0asm\x0d\0\x01\0";
+
+        let dir = std::env::temp_dir().join(format!("rustmas-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("manifest.json");
+        let wasm = dir.join("plugin.wasm");
+        let crab = dir.join("plugin.crab");
+        std::fs::write(
+            &manifest,
+            r#"{"id":"io.test.empty","display_name":"Empty","author":"test",
+                "api_version":"0.9","version":"1.0","tags":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(&wasm, EMPTY_COMPONENT).unwrap();
+        wrap::wrap_plugin(&crab, &wasm, &manifest).unwrap();
+
+        let result = AnimationPlugin::new(&crab, Vec::new()).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(matches!(
+            result,
+            Err(AnimationPluginError::WasmtimeError(_))
+        ));
     }
 }
