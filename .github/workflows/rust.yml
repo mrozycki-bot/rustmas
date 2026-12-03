@@ -38,4 +38,4 @@ jobs:
       - name: Clippy WebUI with visualizer enabled
         run: cargo clippy -p rustmas-webui --features visualizer
       - name: Test
-        run: cargo test -p lightfx
+        run: cargo test --workspace --exclude rustmas-configurator --exclude rustmas-visualizer --exclude rustmas-webui

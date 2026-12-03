@@ -13,7 +13,7 @@ Cargo workspace (edition 2024, resolver 3). CI pins Rust 1.90.0.
 
 | Path | Package | Role |
 |---|---|---|
-| `lightfx` | `lightfx` | `Color`, `Frame`, `Gradient`. Has the only tests CI runs. |
+| `lightfx` | `lightfx` | `Color`, `Frame`, `Gradient`. |
 | `animation-api` | `animation-api` | `Animation` trait, `Event`, parameter schema types, `PluginManifest`. |
 | `animation-macros` | `animation-macros` | `#[wasm_plugin]`, `#[derive(Schema)]`, `#[derive(EnumSchema)]`. |
 | `animation-utils` | `animation-utils` | Re-exports the macros; `SpeedControlled`, `BrightnessControlled`, `OffSwitch` decorators; geometry helpers. |
@@ -87,7 +87,7 @@ CI (`.github/workflows/rust.yml`) runs with `RUSTFLAGS=-Dwarnings`:
 cargo fmt --check
 cargo clippy --features opencv410
 cargo clippy -p rustmas-webui --features visualizer
-cargo test -p lightfx
+cargo test --workspace --exclude rustmas-configurator --exclude rustmas-visualizer --exclude rustmas-webui
 ```
 
 - The pre-commit hook (`git config core.hooksPath .githooks`) only checks formatting.
@@ -97,8 +97,8 @@ cargo test -p lightfx
   rev `1d54de9`, so resolving the workspace needs that checkout (a cold `--offline` build fails).
   After changing the guest-facing API (`animation-api`, `animation-utils`, `lightfx`, the
   guest bindings), bump that rev to a published commit and update the template to match.
-- Status on 2026-12-03 (macOS, Rust 1.100.1, not CI's 1.90.0): `fmt`, `test -p lightfx`, WebUI
-  clippy, `clippy --workspace --exclude rustmas-configurator` and
+- Status on 2026-12-03 (macOS, Rust 1.100.1, not CI's 1.90.0): `fmt`, WebUI clippy,
+  `clippy --workspace --exclude rustmas-configurator` and
   `cargo test --workspace --exclude rustmas-configurator` pass. The configurator was not built
   (no OpenCV). WASM plugins were not built (target not installed).
 - After changing a `sqlx::query!` call, regenerate `.sqlx/` (`cargo sqlx prepare --workspace`).
