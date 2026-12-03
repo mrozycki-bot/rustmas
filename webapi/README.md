@@ -90,9 +90,10 @@ plugin directory set in the example configuration file. See the
 [animations directory](../animations/README.md) for more, including how to
 create your own.
 
-If you add more animations while the app is running, you can re-run animation
-discovery using the *Refresh list* button on the *Animations* page of the WebUI
-settings. If you rebuild an animation that is already on the list and running,
+WebAPI does not scan the plugin directory on its own, so on the first run the list
+of animations is empty. Once the app is running, press the *Refresh list* button
+on the *Animations* page of the WebUI settings. Do the same whenever you add more
+animations to the directory. If you rebuild an animation that is already on the list and running,
 you can load the new version by clicking the *Reload* button at the bottom
 of the parameters list on the right.
 

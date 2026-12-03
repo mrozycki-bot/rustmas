@@ -57,8 +57,7 @@ Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `doc
   `webapi/src/visualizer` broadcasts on a websocket (client replies `[1]` to get the next frame).
 - **Plugin registry**: the list comes from the `animation_plugins` table, not from the directory.
   It is managed explicitly by design: nothing is discovered at startup, so on a fresh database
-  use Settings → Animations → Refresh list (`POST /animations/discover/`). The docs do not
-  say this yet.
+  use Settings → Animations → Refresh list (`POST /animations/discover/`).
 - **HTTP API** (trailing slashes matter): `/animations/{list,switch,reload,turn_off,discover,install,remove}/`,
   `/params/`, `/params/{save,reset}/`, `/events/{schema,values,send,restart}/`,
   `/visualizer/{frames,points}/`. No authentication; CORS is permissive.

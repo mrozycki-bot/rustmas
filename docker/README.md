@@ -52,3 +52,6 @@ and Rustmas Web UI (`localhost:rustmas-frontend`) will be built
     Optionally you can use the `-d` flag to run it in the background. 
     
 * The app will be running on [`localhost:8080`](http://localhost:8080)
+
+* On the first run the list of animations is empty. To fill it, go to Settings,
+Animations, and press *Refresh list*.

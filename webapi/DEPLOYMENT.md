@@ -178,4 +178,5 @@ sudo systemctl restart nginx
 ```
 
 All done! You can now navigate to your machine's address (as specified in the nginx configuration)
-and see if it's working.
+and see if it's working. On the first run the list of animations is empty. To fill it, go to
+Settings, Animations, and press *Refresh list*.
