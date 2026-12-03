@@ -131,4 +131,3 @@ Bugs:
 - Several `.crab` files can share an id (the newest by modification time wins on discovery).
   Removing the animation deletes only the registered file, so a later refresh brings back an
   older one. Rows whose file has disappeared are never pruned.
-- `webui/src/controls/parameter_control_list.rs`: the debouncer condition looks inverted.
