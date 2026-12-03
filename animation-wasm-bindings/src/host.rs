@@ -62,6 +62,30 @@ fn linker(engine: &Engine) -> Result<Linker<State>> {
     Ok(linker)
 }
 
+/// Encodes parameter values the way plugins expect them. Plugins can have
+/// integer parameters, which can't be deserialized from numbers like `3.0`, so
+/// whole numbers are encoded without a fractional part.
+fn encode_parameters(
+    values: &HashMap<String, schema::ParameterValue>,
+) -> serde_json::Result<String> {
+    /// The largest range in which every integer has an exact `f64` value.
+    const EXACT: f64 = (1u64 << f64::MANTISSA_DIGITS) as f64;
+
+    values
+        .iter()
+        .map(|(id, value)| {
+            let value = match value {
+                schema::ParameterValue::Number(n) if n.fract() == 0.0 && n.abs() <= EXACT => {
+                    serde_json::Value::from(*n as i64)
+                }
+                value => serde_json::to_value(value)?,
+            };
+            Ok((id.as_str(), value))
+        })
+        .collect::<serde_json::Result<HashMap<_, _>>>()
+        .and_then(|values| serde_json::to_string(&values))
+}
+
 pub struct AnimationPlugin {
     store: Mutex<Store<State>>,
     bindings: Animation,
@@ -165,7 +189,7 @@ impl AnimationPlugin {
         values: &HashMap<String, schema::ParameterValue>,
     ) -> Result<()> {
         let mut store = self.store.lock().await;
-        let values = serde_json::to_string(values).unwrap();
+        let values = encode_parameters(values)?;
 
         self.bindings
             .guest_animation_plugin()
@@ -215,6 +239,42 @@ mod tests {
     use animation_wrapper::wrap;
 
     use super::*;
+
+    #[test]
+    fn encoded_parameters_fit_integer_and_float_fields() {
+        #[derive(serde::Deserialize)]
+        struct Inner {
+            count: usize,
+            offset: i32,
+        }
+
+        // Flattening is how decorators add their parameters.
+        #[derive(serde::Deserialize)]
+        struct Parameters {
+            speed: f64,
+            ratio: f64,
+            #[serde(flatten)]
+            inner: Inner,
+        }
+
+        let values = HashMap::from(
+            [
+                ("speed", 2.0),
+                ("ratio", 0.5),
+                ("count", 3.0),
+                ("offset", -4.0),
+            ]
+            .map(|(id, n)| (id.to_owned(), schema::ParameterValue::Number(n))),
+        );
+
+        let parameters: Parameters =
+            serde_json::from_str(&encode_parameters(&values).unwrap()).unwrap();
+
+        assert_eq!(parameters.speed, 2.0);
+        assert_eq!(parameters.ratio, 0.5);
+        assert_eq!(parameters.inner.count, 3);
+        assert_eq!(parameters.inner.offset, -4);
+    }
 
     #[test]
     fn plugins_can_import_exit_with_code() {
