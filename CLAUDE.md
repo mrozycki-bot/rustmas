@@ -114,9 +114,6 @@ As of 2026-12-03. **[reproduced]** was observed by running it; the rest comes fr
 
 Docs, scripts and examples:
 
-- `webapi/README.md`: `cargo build --release -p animations` names no package **[reproduced]**,
-  and the described `plugin` directory with manifests and symlinks does not exist. Follow
-  `animations/README.md`. The "Refresh list" button is under Settings → Animations.
 - USB serial output (`tty:`) has not been exercised against real hardware by an agent.
 - `webapi/DEPLOYMENT.md` omits the `wasm32-wasip2` target and audio/MIDI system libraries,
   mentions a lights URL in `service.example` (there is none), and says `ServerName` where the
