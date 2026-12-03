@@ -19,7 +19,7 @@ Cargo workspace (edition 2024, resolver 3). CI pins Rust 1.90.0.
 | `animation-utils` | `animation-utils` | Re-exports the macros; `SpeedControlled`, `BrightnessControlled`, `OffSwitch` decorators; geometry helpers. |
 | `animation-wasm-bindings` | same | WIT interface (`wit/animation.wit`), `guest` side and `wasmtime` `host` side (features). |
 | `animation-wrapper` | same | `.crab` bundle format and the `crabwrap` CLI. |
-| `animation-template` | same | Starting point for third-party plugins. **Stale, needs updating** (see below). |
+| `animation-template` | same | Starting point for third-party plugins. Depends on the published API through a pinned git rev. |
 | `animations/*` | `rustmas-animation-*` | 31 bundled plugins. `test-*` ones are for calibration/debugging. |
 | `animator` | `rustmas-animator` | `Controller` (render loop, event loop) and `AnimationFactory` (plugin discovery/loading, points CSV). |
 | `events` | `events` | Event generators: beat and FFT (feature `audio`), MIDI (feature `midi`). |
@@ -95,7 +95,9 @@ cargo test -p lightfx
 - A full build needs system libraries (OpenCV, ALSA, udev, X11; see the CI workflow).
   Omit `--features opencv410` if OpenCV is 4.11 or newer.
 - `animation-template` is a workspace member that depends on this repository on GitHub at
-  rev `835ad9e`, so resolving the workspace needs that checkout (a cold `--offline` build fails).
+  rev `1d54de9`, so resolving the workspace needs that checkout (a cold `--offline` build fails).
+  After changing the guest-facing API (`animation-api`, `animation-utils`, `lightfx`, the
+  guest bindings), bump that rev to a published commit and update the template to match.
 - Status on 2026-12-03 (macOS, Rust 1.100.1, not CI's 1.90.0): `fmt`, `test -p lightfx`, WebUI
   clippy, `clippy --workspace --exclude rustmas-configurator` (without `-Dwarnings`; cargo
   warns that `glob` is unused in `animator`) and
@@ -112,8 +114,6 @@ As of 2026-12-03. **[reproduced]** was observed by running it; the rest comes fr
 
 Docs, scripts and examples:
 
-- `animation-template` is stale: it pins the Dec 2024 API (`835ad9e`) and lacks
-  `type CustomTriggers`. It should be updated to the current API.
 - `webapi/README.md`: `cargo build --release -p animations` names no package **[reproduced]**,
   and the described `plugin` directory with manifests and symlinks does not exist. Follow
   `animations/README.md`. The "Refresh list" button is under Settings → Animations.

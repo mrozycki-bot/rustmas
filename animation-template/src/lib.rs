@@ -28,6 +28,8 @@ pub struct MyAnimation {
 
 impl Animation for MyAnimation {
     type Parameters = Parameters;
+    // TODO: Replace with an enum deriving `EnumSchema` to add buttons to the UI
+    type CustomTriggers = ();
     type Wrapped = SpeedControlled<BrightnessControlled<Self>>;
 
     fn new(points: Vec<(f64, f64, f64)>) -> Self {
@@ -69,7 +71,7 @@ impl Animation for MyAnimation {
                     lightfx::Color::black()
                 }
             })
-            .into()
+            .collect()
     }
 
     fn get_fps(&self) -> f64 {

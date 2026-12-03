@@ -509,9 +509,9 @@ dependencies = [
 [[package]]
 name = "animation-api"
 version = "0.1.0"
-source = "git+https://github.com/mrozycki/rustmas?rev=835ad9e#835ad9e28198a9ce19d818fb7b5b0c7abbf0616a"
+source = "git+https://github.com/mrozycki/rustmas?rev=1d54de9#1d54de9a122d3f38750b94f3969b97a6def9b0b2"
 dependencies = [
- "lightfx 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
+ "lightfx 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
  "midi-msg",
  "serde",
  "serde_json",
@@ -531,7 +531,7 @@ dependencies = [
 [[package]]
 name = "animation-macros"
 version = "0.1.0"
-source = "git+https://github.com/mrozycki/rustmas?rev=835ad9e#835ad9e28198a9ce19d818fb7b5b0c7abbf0616a"
+source = "git+https://github.com/mrozycki/rustmas?rev=1d54de9#1d54de9a122d3f38750b94f3969b97a6def9b0b2"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -543,10 +543,10 @@ dependencies = [
 name = "animation-template"
 version = "0.1.0"
 dependencies = [
- "animation-api 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
- "animation-utils 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
- "animation-wasm-bindings 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
- "lightfx 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
+ "animation-api 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
+ "animation-utils 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
+ "animation-wasm-bindings 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
+ "lightfx 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
  "serde",
  "serde_json",
 ]
@@ -567,13 +567,13 @@ dependencies = [
 [[package]]
 name = "animation-utils"
 version = "0.1.0"
-source = "git+https://github.com/mrozycki/rustmas?rev=835ad9e#835ad9e28198a9ce19d818fb7b5b0c7abbf0616a"
+source = "git+https://github.com/mrozycki/rustmas?rev=1d54de9#1d54de9a122d3f38750b94f3969b97a6def9b0b2"
 dependencies = [
- "animation-api 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
- "animation-macros 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
- "lightfx 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
+ "animation-api 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
+ "animation-macros 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
+ "lightfx 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
  "nalgebra 0.31.4",
- "rand 0.8.5",
+ "rand 0.9.2",
  "serde",
  "serde_json",
 ]
@@ -583,7 +583,7 @@ name = "animation-wasm-bindings"
 version = "0.1.0"
 dependencies = [
  "animation-api 0.1.0",
- "animation-wrapper",
+ "animation-wrapper 0.1.0",
  "itertools 0.13.0",
  "lightfx 0.1.0",
  "log",
@@ -599,17 +599,17 @@ dependencies = [
 [[package]]
 name = "animation-wasm-bindings"
 version = "0.1.0"
-source = "git+https://github.com/mrozycki/rustmas?rev=835ad9e#835ad9e28198a9ce19d818fb7b5b0c7abbf0616a"
+source = "git+https://github.com/mrozycki/rustmas?rev=1d54de9#1d54de9a122d3f38750b94f3969b97a6def9b0b2"
 dependencies = [
- "animation-api 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
- "animation-utils 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
+ "animation-api 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
+ "animation-wrapper 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
  "itertools 0.13.0",
- "lightfx 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=835ad9e)",
+ "lightfx 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
  "log",
  "serde",
  "serde_json",
  "thiserror 2.0.12",
- "wit-bindgen 0.35.0",
+ "wit-bindgen 0.43.0",
 ]
 
 [[package]]
@@ -617,6 +617,19 @@ name = "animation-wrapper"
 version = "0.1.0"
 dependencies = [
  "animation-api 0.1.0",
+ "serde",
+ "serde_json",
+ "tar",
+ "thiserror 2.0.12",
+ "toml",
+]
+
+[[package]]
+name = "animation-wrapper"
+version = "0.1.0"
+source = "git+https://github.com/mrozycki/rustmas?rev=1d54de9#1d54de9a122d3f38750b94f3969b97a6def9b0b2"
+dependencies = [
+ "animation-api 0.1.0 (git+https://github.com/mrozycki/rustmas?rev=1d54de9)",
  "serde",
  "serde_json",
  "tar",
@@ -4580,10 +4593,9 @@ dependencies = [
 [[package]]
 name = "lightfx"
 version = "0.1.0"
-source = "git+https://github.com/mrozycki/rustmas?rev=835ad9e#835ad9e28198a9ce19d818fb7b5b0c7abbf0616a"
+source = "git+https://github.com/mrozycki/rustmas?rev=1d54de9#1d54de9a122d3f38750b94f3969b97a6def9b0b2"
 dependencies = [
  "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -6883,7 +6895,7 @@ version = "0.1.0"
 dependencies = [
  "animation-api 0.1.0",
  "animation-wasm-bindings 0.1.0",
- "animation-wrapper",
+ "animation-wrapper 0.1.0",
  "async-trait",
  "chrono",
  "csv",
@@ -6969,7 +6981,7 @@ dependencies = [
  "actix-web",
  "actix-web-actors",
  "animation-api 0.1.0",
- "animation-wrapper",
+ "animation-wrapper 0.1.0",
  "anyhow",
  "async-stream",
  "config",
@@ -7359,15 +7371,6 @@ checksum = "233504af464074f9d066d7b5416c5f9b894a5862a6506e306f7b816cdd6f1807"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "spdx"
-version = "0.10.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bae30cc7bfe3656d60ee99bf6836f472b0c53dddcbf335e253329abb16e535a2"
-dependencies = [
- "smallvec",
 ]
 
 [[package]]
@@ -8415,16 +8418,6 @@ checksum = "c62a0a307cb4a311d3a07867860911ca130c3494e8c2719593806c08bc5d0484"
 
 [[package]]
 name = "wasm-encoder"
-version = "0.220.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebf48234b389415b226a4daef6562933d38c7b28a8b8f64c5c4130dad1561ab7"
-dependencies = [
- "leb128",
- "wasmparser 0.220.0",
-]
-
-[[package]]
-name = "wasm-encoder"
 version = "0.233.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9679ae3cf7cfa2ca3a327f7fab97f27f3294d402fd1a76ca8ab514e17973e4d3"
@@ -8456,22 +8449,6 @@ dependencies = [
 
 [[package]]
 name = "wasm-metadata"
-version = "0.220.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f3e5f5920c5abfc45573c89b07b38efdaae1515ef86f83dad12d60e50ecd62b"
-dependencies = [
- "anyhow",
- "indexmap 2.10.0",
- "serde",
- "serde_derive",
- "serde_json",
- "spdx",
- "wasm-encoder 0.220.0",
- "wasmparser 0.220.0",
-]
-
-[[package]]
-name = "wasm-metadata"
 version = "0.235.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b055604ba04189d54b8c0ab2c2fc98848f208e103882d5c0b984f045d5ea4d20"
@@ -8480,19 +8457,6 @@ dependencies = [
  "indexmap 2.10.0",
  "wasm-encoder 0.235.0",
  "wasmparser 0.235.0",
-]
-
-[[package]]
-name = "wasmparser"
-version = "0.220.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e246c2772ce3ebc83f89a2d4487ac5794cad6c309b2071818a88c7db7c36d87b"
-dependencies = [
- "ahash",
- "bitflags 2.6.0",
- "hashbrown 0.14.5",
- "indexmap 2.10.0",
- "semver",
 ]
 
 [[package]]
@@ -9645,22 +9609,12 @@ dependencies = [
 
 [[package]]
 name = "wit-bindgen"
-version = "0.35.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c966692b6d8c4bb3c1aee3313e0930f44457a5763cfffb666f814506124e4691"
-dependencies = [
- "wit-bindgen-rt 0.35.0",
- "wit-bindgen-rust-macro 0.35.0",
-]
-
-[[package]]
-name = "wit-bindgen"
 version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9a18712ff1ec5bd09da500fe1e91dec11256b310da0ff33f8b4ec92b927cf0c6"
 dependencies = [
- "wit-bindgen-rt 0.43.0",
- "wit-bindgen-rust-macro 0.43.0",
+ "wit-bindgen-rt",
+ "wit-bindgen-rust-macro",
 ]
 
 [[package]]
@@ -9671,17 +9625,6 @@ checksum = "f17a85883d4e6d00e8a97c586de764dabcc06133f7f1d55dce5cdc070ad7fe59"
 
 [[package]]
 name = "wit-bindgen-core"
-version = "0.35.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "19857cff2a480fece56ea43f9199322ee5014688a3539ebf8d29ae62d75a3a1f"
-dependencies = [
- "anyhow",
- "heck",
- "wit-parser 0.220.0",
-]
-
-[[package]]
-name = "wit-bindgen-core"
 version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2c53468e077362201de11999c85c07c36e12048a990a3e0d69da2bd61da355d0"
@@ -9689,15 +9632,6 @@ dependencies = [
  "anyhow",
  "heck",
  "wit-parser 0.235.0",
-]
-
-[[package]]
-name = "wit-bindgen-rt"
-version = "0.35.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "605d5562e971a823cf5a550a9d69cb7144e9b4969a810043127175517a4e1865"
-dependencies = [
- "bitflags 2.6.0",
 ]
 
 [[package]]
@@ -9713,22 +9647,6 @@ dependencies = [
 
 [[package]]
 name = "wit-bindgen-rust"
-version = "0.35.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d894e599c161d71acb6a78e8ec8a609a09c2bb227de50829f5afbd03b844a69"
-dependencies = [
- "anyhow",
- "heck",
- "indexmap 2.10.0",
- "prettyplease",
- "syn 2.0.89",
- "wasm-metadata 0.220.0",
- "wit-bindgen-core 0.35.0",
- "wit-component 0.220.0",
-]
-
-[[package]]
-name = "wit-bindgen-rust"
 version = "0.43.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "531ebfcec48e56473805285febdb450e270fa75b2dacb92816861d0473b4c15f"
@@ -9738,24 +9656,9 @@ dependencies = [
  "indexmap 2.10.0",
  "prettyplease",
  "syn 2.0.89",
- "wasm-metadata 0.235.0",
- "wit-bindgen-core 0.43.0",
- "wit-component 0.235.0",
-]
-
-[[package]]
-name = "wit-bindgen-rust-macro"
-version = "0.35.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a723cf943bba3bf34f437eb101e5a78180971e25dfb0085d80dbe4e73afb2854"
-dependencies = [
- "anyhow",
- "prettyplease",
- "proc-macro2",
- "quote",
- "syn 2.0.89",
- "wit-bindgen-core 0.35.0",
- "wit-bindgen-rust 0.35.0",
+ "wasm-metadata",
+ "wit-bindgen-core",
+ "wit-component",
 ]
 
 [[package]]
@@ -9769,27 +9672,8 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.89",
- "wit-bindgen-core 0.43.0",
- "wit-bindgen-rust 0.43.0",
-]
-
-[[package]]
-name = "wit-component"
-version = "0.220.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73ccedf54cc65f287da268d64d2bf4f7530d2cfb2296ffbe3ad5f65567e4cf53"
-dependencies = [
- "anyhow",
- "bitflags 2.6.0",
- "indexmap 2.10.0",
- "log",
- "serde",
- "serde_derive",
- "serde_json",
- "wasm-encoder 0.220.0",
- "wasm-metadata 0.220.0",
- "wasmparser 0.220.0",
- "wit-parser 0.220.0",
+ "wit-bindgen-core",
+ "wit-bindgen-rust",
 ]
 
 [[package]]
@@ -9806,27 +9690,9 @@ dependencies = [
  "serde_derive",
  "serde_json",
  "wasm-encoder 0.235.0",
- "wasm-metadata 0.235.0",
+ "wasm-metadata",
  "wasmparser 0.235.0",
  "wit-parser 0.235.0",
-]
-
-[[package]]
-name = "wit-parser"
-version = "0.220.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b7117ce3adc0b4354b46dc1cf3190b00b333e65243d244c613ffcc58bdec84d"
-dependencies = [
- "anyhow",
- "id-arena",
- "indexmap 2.10.0",
- "log",
- "semver",
- "serde",
- "serde_derive",
- "serde_json",
- "unicode-xid",
- "wasmparser 0.220.0",
 ]
 
 [[package]]
