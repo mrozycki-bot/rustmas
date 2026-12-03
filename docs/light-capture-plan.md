@@ -15,6 +15,11 @@ Later goals the design should not block:
 
 - An iOS app replaces the configurator. The HTTP API is its contract.
 - The web app will store several light configurations and switch between them.
+- Authentication will likely be added before the next Christmas deployment.
+
+Threat model (owner, 2026-12-03): access to the machine is already heavily restricted, which is why
+there is no authentication. Review and test for **accidentally** broken data that could crash the
+software or give wrong results; don't spend much effort on deliberately malicious input.
 
 ## 2. Decisions agreed with the owner
 
@@ -265,6 +270,13 @@ run (x86_64 Ubuntu), camera capture and the preview window.
 
 ### WP1: `light-detection`
 
+Status 2026-12-03: implemented and reviewed. Deviations from section 4.1: `imageproc` is 0.25.1
+(0.27.0 forces a newer `wasm-bindgen` than `docker/frontend.dockerfile` pins) and is used for the
+erosion only; the marking ring is drawn by hand. Beyond the bug table, these are errors now: views
+of different lengths, pixel coordinates above 65535, blank lines inside a CSV file, a view file
+whose last row has no line break, and a truncated JPEG. Not yet verified: Rust 1.90.0, CI, the
+WebUI's WASM build with `image` 0.25.10, real captures and the Pi.
+
 - Create the crate as in 4.1; add it to the workspace.
 - Tests: small PNG fixtures whose expected grayscale, erosion and maximum come from OpenCV
   (generate with Python `cv2`, commit pictures and numbers); ties, all-black and border cases; EXIF
@@ -286,6 +298,9 @@ run (x86_64 Ubuntu), camera capture and the preview window.
 
 - Implement 4.3 to 4.6; register services in `main.rs`; add the config section and show it in
   `Rustmas.example.yaml`.
+- From the WP1 review: write view CSVs atomically and check their row count against `light_count`;
+  show detected counts per view (two noise detections are enough to compute); run one detection at
+  a time (peak memory about 130 to 175 MB for 12 to 17 megapixel pairs with debug stages).
 - Write `webapi/CAPTURE_API.md` for the iOS app: protocol, endpoints, examples, picture rules.
 - Integration tests with synthetic pictures: full 3D and 2D runs, redo, skip, wrong step, restart,
   timeout, second session rejected, path traversal, oversized and corrupt uploads, apply with
@@ -302,9 +317,10 @@ run (x86_64 Ubuntu), camera capture and the preview window.
 ### WP5: deployment and documentation
 
 - `webapi/deployment/nginx.example`: `client_max_body_size 15m` for `/api/` (nginx default is 1 MB).
-- `docker/compose.yaml`: volume for the captures directory. `docker/backend.dockerfile`: pin the
-  builder to an explicit Rust version of at least 1.88 (`rust:alpine3.20` is no longer in the
-  official image list); verify with `docker/build.sh`.
+- `docker/compose.yaml`: volume for the captures directory. Both dockerfiles: pin the builder to an
+  explicit Rust version of at least 1.88 (`image` 0.25.10 needs it). `rust:alpine3.20` is no longer
+  in the official image list but ships Rust 1.94.1 (Docker Hub, 2026-12-03), so this is not
+  urgent. Verify with `docker/build.sh`.
 - Update the root, configurator, webapi and docker READMEs, `DEPLOYMENT.md` (disk space, captures
   path) and `CLAUDE.md` (layout, HTTP API, checks, open issues).
 
@@ -314,11 +330,15 @@ Historical captures are private pictures of the owner's home: **never commit or 
 Pass their location in an environment variable; keep these tests `#[ignore]`.
 
 1. Math parity: old view CSVs through the new 3D computation must reproduce the matching old
-   `lights.csv` within 1e-9 (only if that file was not centred or edited afterwards).
+   `lights.csv` within 1e-9 (only if that file was not centred or edited afterwards, and all four
+   view files have the same number of rows: unequal views are now an error).
 2. Detection parity: run each saved off/on pair through the new code and, as a reference, through
    a Python `cv2` version of the old pipeline on the same files. Proposed bar: for at least 99% of
    lights the confident/unconfident verdict agrees, and confident positions are within 3 px. Differences
-   are expected only from the JPEG decoders; investigate and report every outlier.
+   are expected only from the JPEG decoders; investigate and report every outlier. The bar may
+   fail without any bug: on synthetic 1080p pairs with large clipped glows, a one-level decoder
+   difference moved the first maximum by more than 3 px in 8 of 150 cases (up to 52 px), while
+   confidence differed by at most one level and no verdict changed.
 3. Compare with the old view CSVs for information only: they were computed before the pictures
    were saved as JPEG, and the indexing bug may have left rows missing. Check row counts first.
 4. Replay a complete historical capture through the HTTP API.
@@ -338,4 +358,4 @@ Continuity Camera; USB serial if used; the Pi 4 benchmark; centering with `Testi
 | Disk fills on the Pi (rough estimate 2 to 4 GB per 3D session of 500 lights) | Show size per session, delete endpoint, clear write errors; measure in WP6. |
 | Camera lag longer than the settle delay | `--settle-ms`; same 100 ms default as today. |
 | WebUI actions fail during a session with only a console message | Accepted for this step (no WebUI changes). |
-| Unauthenticated uploads on all interfaces | Accepted; size limits and strict path handling. |
+| Unauthenticated uploads on all interfaces | Accepted (see the threat model in section 1); size limits and strict path handling. Keep the design open to adding authentication. |

@@ -24,6 +24,7 @@ Cargo workspace (edition 2024, resolver 3). CI pins Rust 1.90.0.
 | `animator` | `rustmas-animator` | `Controller` (render loop, event loop) and `AnimationFactory` (plugin discovery/loading, points CSV). |
 | `events` | `events` | Event generators: beat and FFT (feature `audio`), MIDI (feature `midi`). |
 | `light-client` | `rustmas-light-client` | HTTP/TCP/UDP/USB-serial output, byte order, gamma correction, reconnect backoff. |
+| `light-detection` | `rustmas-light-detection` | Native port of the configurator's picture detection and position math (see `docs/light-capture-plan.md`). Not used by anything yet. |
 | `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081`, SQLite via sqlx. |
 | `webapi-model` | `webapi-model` | Request/response types shared by backend and clients. |
 | `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer. |
