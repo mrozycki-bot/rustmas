@@ -114,9 +114,6 @@ As of 2026-12-03. **[reproduced]** was observed by running it; the rest comes fr
 Docs, scripts and examples:
 
 - USB serial output (`tty:`) has not been exercised against real hardware by an agent.
-- `webapi/DEPLOYMENT.md` omits the `wasm32-wasip2` target and audio/MIDI system libraries,
-  mentions a lights URL in `service.example` (there is none), and says `ServerName` where the
-  nginx file has `server_name`.
 - `visualizer/README.md` controls differ from the code: right drag orbits, middle drag pans,
   scroll zooms, left button sends mouse events to the animation.
 - `configurator/README.md` says nothing intermediate is saved without `-s`; the per-side CSV and

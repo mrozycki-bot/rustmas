@@ -8,6 +8,7 @@ and modified in place even while Web API is running. We recommend that you
 build the starting plugins using the provided script:
 
 ```
+rustup target add wasm32-wasip2
 cargo install --path animation-wrapper
 cd animations
 ./build_all.sh

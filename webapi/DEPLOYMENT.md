@@ -20,7 +20,7 @@ Getting and building the code
 
 * Install tools and dependencies:
   ```
-  sudo apt install git libssl-dev
+  sudo apt install git build-essential pkg-config libssl-dev libudev-dev libasound2-dev
   ```
 
 * Clone the repository:
@@ -52,6 +52,7 @@ to the plugins directory. Instructions can be found in the [animations directory
 In short, you can build the animations with:
 
 ```
+rustup target add wasm32-wasip2
 cargo install --path animation-wrapper
 cd animations
 ./build_all.sh
@@ -71,8 +72,7 @@ sudo cp webapi/deployment/service.example /etc/systemd/system/rustmas.service
 
 Make sure all the settings in that file are correct. If you're running the application on
 a Raspberry PI, you will likely only need to modify the WorkingDirectory and ExecStart paths to
-point to the right place (the example file assumes the repository is located at `/home/pi/rustmas`)
-and lights URL.
+point to the right place (the example file assumes the repository is located at `/home/pi/rustmas`).
 
 Create a `Rustmas.yaml` file in the working directory specified in the service configuration file.
 You can copy the [`Rustmas.example.yaml`](../Rustmas.example.yaml) file and adjust it as needed.
@@ -80,6 +80,9 @@ You can copy the [`Rustmas.example.yaml`](../Rustmas.example.yaml) file and adju
 ```
 cp Rustmas.example.yaml Rustmas.yaml
 ```
+
+The example does not configure any physical lights, so make sure to add yours to the
+`lights` list.
 
 > [!NOTE]
 > In previous versions of Rustmas we suggested providing the configuration in a TOML file,
@@ -155,7 +158,7 @@ sudo apt install nginx
 
 In order to configure the proxy, copy the [`nginx.example`](deployment/nginx.example) file to
 `/etc/nginx/sites-available/rustmaspi.local`. You will need to modify the line starting with
-`ServerName` to include your server's local IP address and (optionally) its hostname.
+`server_name` to include your server's local IP address and (optionally) its hostname.
 
 After that, you will need to enable the configuration with:
 
