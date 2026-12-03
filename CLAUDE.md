@@ -41,6 +41,10 @@ Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `doc
   JSON strings; points and pixels are typed WIT records. Install accepts only IDs made of ASCII
   letters, digits, `.`, `_` and `-` that do not start with `.`, because the ID becomes the file
   name (`animator/src/factory.rs`).
+- **Host compatibility** (`animation-wasm-bindings/src/host.rs`): the linker enables the unstable
+  WASI `exit-with-code`, which newer Rust toolchains import, and whole parameter numbers are sent
+  without a fraction so that integer fields accept them. After a toolchain or `wasmtime` update,
+  build a plugin and load it: unit tests and CI do not build plugins.
 - **Writing an animation**: implement `Animation` (`Parameters`, `CustomTriggers`, `Wrapped`,
   `new`, `render`), annotate the state struct with `#[animation_utils::wasm_plugin]`, and choose
   decorators through `type Wrapped = SpeedControlled<BrightnessControlled<Self>>`. Use `()` for
@@ -48,7 +52,7 @@ Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `doc
   A new crate under `animations/` needs `Cargo.toml` (`cdylib`), `.cargo/config.toml`,
   `manifest.json`, `src/lib.rs`. The `.crab` file is named after the directory.
 - **Parameters**: `set_parameters` in the guest silently ignores JSON that does not deserialize,
-  so send the full set. Saved values live in SQLite (`animation_parameters`) and are reconciled
+  so send the full set. Enum values travel as strings, so the field must deserialize from one. Saved values live in SQLite (`animation_parameters`) and are reconciled
   against the current schema on switch (`webapi/src/parameters/logic.rs`). `EnumSchema` values
   are the variant identifiers, so renaming variants or serde-renaming them breaks matching.
 - **Frame flow**: `Controller` calls `update` and `render` at the plugin's FPS (re-read after
@@ -99,8 +103,9 @@ cargo test --workspace --exclude rustmas-configurator --exclude rustmas-visualiz
   guest bindings), bump that rev to a published commit and update the template to match.
 - Status on 2026-12-03 (macOS, Rust 1.100.1, not CI's 1.90.0): `fmt`, WebUI clippy,
   `clippy --workspace --exclude rustmas-configurator` and
-  `cargo test --workspace --exclude rustmas-configurator` pass. The configurator was not built
-  (no OpenCV). WASM plugins were not built (target not installed).
+  `cargo test --workspace --exclude rustmas-configurator` pass. All bundled animations and the
+  template built for `wasm32-wasip2`, loaded in the WebAPI, rendered, and accepted changes to
+  every parameter. The configurator was not built (no OpenCV).
 - After changing a `sqlx::query!` call, regenerate `.sqlx/` (`cargo sqlx prepare --workspace`).
   Parameter storage uses unchecked `sqlx::query`.
 - Do not edit or rename applied migrations (including the `intial-db` typo).
@@ -113,6 +118,9 @@ As of 2026-12-03.
   Removing the animation deletes only the registered file, so a later refresh brings back an
   older one. Rows whose file has disappeared are never pruned.
 - The web API has no authentication, listens on all interfaces and accepts plugin uploads.
-- Never exercised by an agent: USB serial output on real hardware, building plugins (including
-  the template) for `wasm32-wasip2`, the WebUI in a browser, the configurator, and the
-  deployment guide on a Raspberry Pi or other Linux.
+- The Moon animation's default `noise_amplitude` (1.0) is outside its schema range (0 to 0.5),
+  so selecting it a second time restores a clamped 0.5 and it looks different. Whether the
+  default or the range is wrong is the owner's call.
+- A plugin that rejects parameters does so silently; the WIT interface cannot report it.
+- Never exercised by an agent: USB serial output on real hardware, the WebUI in a browser, the
+  configurator, and the deployment guide or `build_all.sh` on a Raspberry Pi or other Linux.
