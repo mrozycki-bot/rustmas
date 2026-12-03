@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use animation_api::plugin_config::PluginConfig;
@@ -58,6 +59,12 @@ pub fn points_from_path(path: &Path) -> Result<Vec<(f64, f64, f64)>, AnimationFa
     Ok(points)
 }
 
+fn modified_at(path: &Path) -> SystemTime {
+    std::fs::metadata(path)
+        .and_then(|metadata| metadata.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+}
+
 /// Plugin IDs come from uploaded manifests and are used as file names, so they
 /// must not be able to point outside of the plugin directory.
 fn is_valid_plugin_id(id: &str) -> bool {
@@ -76,8 +83,10 @@ impl AnimationFactory {
         })
     }
 
+    /// Finds the plugins in the plugin directory. If several files contain a
+    /// plugin with the same ID, the most recently modified one is returned.
     pub fn discover(&self) -> Result<HashMap<String, PluginConfig>, AnimationFactoryError> {
-        let plugins = self
+        let mut plugins: Vec<_> = self
             .plugin_dir
             .read_dir()
             .map_err(|e| AnimationFactoryError::InternalError {
@@ -86,10 +95,16 @@ impl AnimationFactory {
             .filter_map(|d| d.ok())
             .filter(|d| d.file_name().to_str().is_some_and(|d| d.ends_with(".crab")))
             .filter_map(|d| Some(d.path().to_owned()).zip(unwrap::unwrap_plugin(d.path()).ok()))
-            .map(|(path, manifest)| (manifest.id.clone(), PluginConfig { manifest, path }))
+            .map(|(path, manifest)| (modified_at(&path), PluginConfig { manifest, path }))
             .collect();
 
-        Ok(plugins)
+        // Later entries replace earlier ones with the same ID.
+        plugins.sort_by(|(a_time, a), (b_time, b)| (a_time, &a.path).cmp(&(b_time, &b.path)));
+
+        Ok(plugins
+            .into_iter()
+            .map(|(_, config)| (config.manifest.id.clone(), config))
+            .collect())
     }
 
     pub async fn make_from_path(
@@ -123,7 +138,74 @@ impl AnimationFactory {
 
 #[cfg(test)]
 mod tests {
+    use std::{fs::File, time::Duration};
+
+    use animation_wrapper::wrap;
+
     use super::*;
+
+    /// A fresh directory which is removed when dropped.
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("rustmas-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_plugin(path: &Path, id: &str, display_name: &str) {
+        let manifest = path.with_extension("json");
+        let wasm = path.with_extension("wasm");
+        std::fs::write(
+            &manifest,
+            format!(
+                r#"{{"id":"{id}","display_name":"{display_name}","author":"test",
+                    "api_version":"0.9","version":"1.0","tags":[]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(&wasm, "not really wasm").unwrap();
+        wrap::wrap_plugin(path, &wasm, &manifest).unwrap();
+    }
+
+    fn set_age(path: &Path, age: Duration) {
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(SystemTime::now() - age)
+            .unwrap();
+    }
+
+    #[test]
+    fn discovers_newest_of_plugins_sharing_an_id() {
+        let dir = TestDir::new("discover");
+        let factory = AnimationFactory {
+            plugin_dir: dir.0.clone(),
+            points: Vec::new(),
+        };
+
+        // Try both file name orders, so that the result can't depend on them.
+        for (newer, older) in [("a.crab", "b.crab"), ("b.crab", "a.crab")] {
+            write_plugin(&dir.0.join(newer), "io.test.plugin", "Newer");
+            write_plugin(&dir.0.join(older), "io.test.plugin", "Older");
+            set_age(&dir.0.join(older), Duration::from_secs(60));
+
+            let plugins = factory.discover().unwrap();
+
+            assert_eq!(plugins.len(), 1);
+            assert_eq!(plugins["io.test.plugin"].path, dir.0.join(newer));
+        }
+    }
 
     #[test]
     fn accepts_reverse_domain_plugin_ids() {

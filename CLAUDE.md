@@ -129,9 +129,9 @@ Docs, scripts and examples:
 
 Bugs:
 
-- Installing or rediscovering an existing id does not update its database row
-  (`ON CONFLICT DO NOTHING`), so name and path stay stale; install can leave two `.crab`
-  files with the same id **[reproduced]**.
+- Several `.crab` files can share an id (the newest by modification time wins on discovery).
+  Removing the animation deletes only the registered file, so a later refresh brings back an
+  older one. Rows whose file has disappeared are never pruned.
 - `/animations/install/` moves the upload with `rename`, which fails if the temp directory is on
   another filesystem.
 - `Controller` reads FPS only when switching animations, so changing speed (or restoring saved

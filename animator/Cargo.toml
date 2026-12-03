@@ -29,6 +29,11 @@ path = "../animation-wasm-bindings"
 default-features = false
 features = ["host"]
 
+[dev-dependencies]
+animation-wrapper = { path = "../animation-wrapper", default-features = false, features = [
+    "wrap",
+] }
+
 [features]
 default = ["midi", "audio"]
 audio = ["events/audio"]
