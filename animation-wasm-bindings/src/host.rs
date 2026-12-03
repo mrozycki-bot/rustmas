@@ -11,7 +11,7 @@ use wasmtime::{
 };
 use wasmtime_wasi::{
     ResourceTable,
-    p2::{IoView, WasiCtx, WasiCtxBuilder, WasiView},
+    p2::{IoView, WasiCtx, WasiCtxBuilder, WasiView, bindings::LinkOptions},
 };
 
 bindgen!({
@@ -51,6 +51,17 @@ pub enum AnimationPluginError {
 }
 type Result<T> = std::result::Result<T, AnimationPluginError>;
 
+/// Creates a linker providing the host functions that plugins can import.
+fn linker(engine: &Engine) -> Result<Linker<State>> {
+    let mut options = LinkOptions::default();
+    // Imported by the standard library of recent Rust versions.
+    options.cli_exit_with_code(true);
+
+    let mut linker = Linker::new(engine);
+    wasmtime_wasi::p2::add_to_linker_with_options_async(&mut linker, &options)?;
+    Ok(linker)
+}
+
 pub struct AnimationPlugin {
     store: Mutex<Store<State>>,
     bindings: Animation,
@@ -71,8 +82,7 @@ impl AnimationPlugin {
         let engine = Engine::new(&config)?;
         let component = Component::from_binary(&engine, &data)?;
 
-        let mut linker = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+        let linker = linker(&engine)?;
 
         let mut store = Store::new(
             &engine,
@@ -205,6 +215,25 @@ mod tests {
     use animation_wrapper::wrap;
 
     use super::*;
+
+    #[test]
+    fn plugins_can_import_exit_with_code() {
+        let mut config = Config::new();
+        config.async_support(true);
+        let engine = Engine::new(&config).unwrap();
+        let component = Component::new(
+            &engine,
+            r#"(component
+                (import "wasi:cli/exit@0.2.4" (instance
+                    (export "exit-with-code" (func (param "status-code" u8))))))"#,
+        )
+        .unwrap();
+
+        linker(&engine)
+            .unwrap()
+            .instantiate_pre(&component)
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn component_without_animation_interface_is_an_error() {
