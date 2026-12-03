@@ -1,4 +1,4 @@
-use std::error::Error;
+use std::{error::Error, path::Path};
 
 use async_trait::async_trait;
 use futures_util::future::join_all;
@@ -87,7 +87,9 @@ impl CombinedLightClientBuilder {
                 LightsEndpoint::Tty(TtyLightsConfig::Detect) => {
                     self = self.local_lights(config.byte_order)?
                 }
-                LightsEndpoint::Tty(TtyLightsConfig::Path(_path)) => unimplemented!(),
+                LightsEndpoint::Tty(TtyLightsConfig::Path(path)) => {
+                    self = self.local_lights_at(path, config.byte_order)?
+                }
             }
         }
         Ok(self)
@@ -121,12 +123,21 @@ impl CombinedLightClientBuilder {
     }
 
     pub fn local_lights(self, byte_order: ByteOrder) -> Result<Self, Box<dyn Error>> {
-        info!("Using tty lights client");
-        Ok(self.with(
-            TtyLightClient::new()?
-                .with_byte_order(byte_order)
-                .with_default_backoff(),
-        ))
+        info!("Using tty lights client with autodetected port");
+        Ok(self.tty_lights(TtyLightClient::detect()?, byte_order))
+    }
+
+    pub fn local_lights_at(
+        self,
+        path: &Path,
+        byte_order: ByteOrder,
+    ) -> Result<Self, Box<dyn Error>> {
+        info!("Using tty lights client with port {}", path.display());
+        Ok(self.tty_lights(TtyLightClient::from_path(path)?, byte_order))
+    }
+
+    fn tty_lights(self, client: TtyLightClient, byte_order: ByteOrder) -> Self {
+        self.with(client.with_byte_order(byte_order).with_default_backoff())
     }
 
     pub fn build(mut self) -> Box<dyn LightClient + Send + Sync> {
@@ -137,5 +148,25 @@ impl CombinedLightClientBuilder {
                 clients: self.clients,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_serial_port_is_an_error() {
+        let config = LightsConfig {
+            endpoint: LightsEndpoint::Tty(TtyLightsConfig::Path("/nonexistent/tty".into())),
+            byte_order: ByteOrder::Rgb,
+        };
+
+        let error = CombinedLightClient::builder()
+            .with_config(&[config])
+            .err()
+            .expect("opening a missing port to fail");
+
+        assert!(error.to_string().contains("/nonexistent/tty"), "{error}");
     }
 }

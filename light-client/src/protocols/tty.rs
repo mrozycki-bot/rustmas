@@ -1,4 +1,9 @@
-use std::{error::Error, io::Write, time::Duration};
+use std::{
+    error::Error,
+    io::Write,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -12,19 +17,39 @@ use super::ProtocolLightClient;
 
 pub struct TtyLightClient {
     tty: Mutex<Box<dyn SerialPort>>,
+    /// Configured port, or `None` if the port should be autodetected.
+    path: Option<PathBuf>,
 }
 
 impl TtyLightClient {
-    pub fn new() -> Result<Self, Box<dyn Error>> {
-        let port_name = get_port()?;
+    /// Connects to an autodetected USB light controller.
+    pub fn detect() -> Result<Self, Box<dyn Error>> {
+        Self::connect(None)
+    }
+
+    /// Connects to the light controller on the given serial port.
+    pub fn from_path(path: &Path) -> Result<Self, Box<dyn Error>> {
+        Self::connect(Some(path.to_owned()))
+    }
+
+    fn connect(path: Option<PathBuf>) -> Result<Self, Box<dyn Error>> {
         Ok(Self {
-            tty: Mutex::new(
-                serialport::new(port_name, 921_600)
-                    .timeout(Duration::from_millis(100))
-                    .open()?,
-            ),
+            tty: Mutex::new(open_port(path.as_deref())?),
+            path,
         })
     }
+}
+
+fn open_port(path: Option<&Path>) -> Result<Box<dyn SerialPort>, Box<dyn Error>> {
+    let port_name = match path {
+        Some(path) => path.to_string_lossy().into_owned(),
+        None => get_port()?,
+    };
+
+    serialport::new(&port_name, 921_600)
+        .timeout(Duration::from_millis(100))
+        .open()
+        .map_err(|e| format!("Cannot open serial port {port_name}: {e}").into())
 }
 
 fn get_port() -> Result<String, Box<dyn Error>> {
@@ -51,12 +76,7 @@ impl ProtocolLightClient for TtyLightClient {
             tty.write_all(&pixels)
                 .map_err(|_| LightClientError::ProcessExited)
         } else {
-            let port_name = get_port().map_err(|_| LightClientError::ProcessExited)?;
-
-            *tty = serialport::new(port_name, 921_600)
-                .timeout(Duration::from_millis(100))
-                .open()
-                .map_err(|_| LightClientError::ProcessExited)?;
+            *tty = open_port(self.path.as_deref()).map_err(|_| LightClientError::ProcessExited)?;
             Ok(())
         }
     }

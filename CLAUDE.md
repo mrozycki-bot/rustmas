@@ -117,9 +117,9 @@ Docs, scripts and examples:
 - `webapi/README.md`: `cargo build --release -p animations` names no package **[reproduced]**,
   and the described `plugin` directory with manifests and symlinks does not exist. Follow
   `animations/README.md`. The "Refresh list" button is under Settings → Animations.
-- `Rustmas.example.yaml` as shipped enables every light output. `tty: detect` without the
-  device panics at startup, and an explicit `tty: <path>` hits `unimplemented!()`
-  **[both reproduced]**.
+- `Rustmas.example.yaml` as shipped enables every light output, and startup fails if the
+  USB lights are missing **[reproduced]**.
+- USB serial output (`tty:`) has not been exercised against real hardware by an agent.
 - `webapi/DEPLOYMENT.md` omits the `wasm32-wasip2` target and audio/MIDI system libraries,
   mentions a lights URL in `service.example` (there is none), and says `ServerName` where the
   nginx file has `server_name`.

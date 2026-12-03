@@ -10,7 +10,7 @@ use actix_cors::Cors;
 use config::RustmasConfig;
 use db::SharedDbConnection;
 use itertools::Itertools;
-use log::info;
+use log::{error, info};
 use rustmas_animator::points_from_path;
 use std::error::Error;
 use tokio::sync::{Mutex, mpsc};
@@ -54,7 +54,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Some(sender),
             points.len(),
         )
-        .expect("Could not start animations controller");
+        .inspect_err(|e| error!("Could not start animations controller: {e}"))?;
 
         web::Data::new(Mutex::new(controller))
     };
