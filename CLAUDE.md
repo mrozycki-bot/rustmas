@@ -67,7 +67,7 @@ Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `doc
 
 ```
 cp db.sqlite.example db.sqlite          # must exist; it is not created automatically
-cp Rustmas.example.yaml Rustmas.yaml    # then set `lights: []` unless you have hardware
+cp Rustmas.example.yaml Rustmas.yaml    # no physical lights are configured by default
 cp lights.csv.example lights.csv        # 500 points
 rustup target add wasm32-wasip2 wasm32-unknown-unknown
 cargo install --path animation-wrapper  # provides crabwrap
@@ -117,8 +117,6 @@ Docs, scripts and examples:
 - `webapi/README.md`: `cargo build --release -p animations` names no package **[reproduced]**,
   and the described `plugin` directory with manifests and symlinks does not exist. Follow
   `animations/README.md`. The "Refresh list" button is under Settings → Animations.
-- `Rustmas.example.yaml` as shipped enables every light output, and startup fails if the
-  USB lights are missing **[reproduced]**.
 - USB serial output (`tty:`) has not been exercised against real hardware by an agent.
 - `webapi/DEPLOYMENT.md` omits the `wasm32-wasip2` target and audio/MIDI system libraries,
   mentions a lights URL in `service.example` (there is none), and says `ServerName` where the
