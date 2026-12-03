@@ -114,8 +114,6 @@ As of 2026-12-03. **[reproduced]** was observed by running it; the rest comes fr
 Docs, scripts and examples:
 
 - USB serial output (`tty:`) has not been exercised against real hardware by an agent.
-- `configurator/README.md` says nothing intermediate is saved without `-s`; the per-side CSV and
-  reference image are always written, `-s` adds the per-light pictures.
 
 Bugs:
 

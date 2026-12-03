@@ -71,14 +71,14 @@ and avoid any movement in the background of the shot during capture.
 
 ### Resuming a stopped process/redoing capture of one or more sides
 
-By default, the configurator will not save any intermediate results, but we recommend enabling it by
-adding the `-s` option. This will cause the configurator to store intermediate results, which can
-then be used in case the process fails for any reason, or any of the sides need to be re-done.
-
 The intermediate results will be stored in the `captures` directory. Each side will be stored in
-a separate directory, named with the date and time of the start of the capture. The directory will
-contain images for single lights detected, as well as a reference image with all the lights marked,
-and a CSV file with measurements made from that side.
+a separate directory, named with the date and time of the start of the capture. Once a side has
+been captured, the directory will contain a CSV file with measurements made from that side and
+a reference image with all the lights marked. These can be used in case the process fails later on,
+or any of the sides need to be re-done.
+
+If you add the `-s` option, the pictures taken for every single light will be saved there as well,
+which can help with finding the cause of bad measurements.
 
 If you would like to resume a failed capture process or redo one or mode sides, you can skip
 capturing the sides that have been successful by providing paths to the CSV files for that side,
