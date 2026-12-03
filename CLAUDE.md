@@ -51,7 +51,8 @@ Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `doc
   so send the full set. Saved values live in SQLite (`animation_parameters`) and are reconciled
   against the current schema on switch (`webapi/src/parameters/logic.rs`). `EnumSchema` values
   are the variant identifiers, so renaming variants or serde-renaming them breaks matching.
-- **Frame flow**: `Controller` calls `update` and `render` at the plugin's FPS, then the combined
+- **Frame flow**: `Controller` calls `update` and `render` at the plugin's FPS (re-read after
+  every parameter change; 0 means render only on changes), then the combined
   light client sends the frame to each configured output plus a feedback channel that
   `webapi/src/visualizer` broadcasts on a websocket (client replies `[1]` to get the next frame).
 - **Plugin registry**: the list comes from the `animation_plugins` table, not from the directory.
@@ -132,6 +133,4 @@ Bugs:
 - Several `.crab` files can share an id (the newest by modification time wins on discovery).
   Removing the animation deletes only the registered file, so a later refresh brings back an
   older one. Rows whose file has disappeared are never pruned.
-- `Controller` reads FPS only when switching animations, so changing speed (or restoring saved
-  parameters) does not change the frame rate.
 - `webui/src/controls/parameter_control_list.rs`: the debouncer condition looks inverted.

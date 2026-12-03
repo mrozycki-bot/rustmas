@@ -63,6 +63,17 @@ impl ControllerState {
         self.animation = animation;
         Ok(())
     }
+
+    /// Applies a new frame rate and schedules the next frame right away.
+    fn reschedule(&mut self, fps: f64) {
+        let now = Utc::now();
+        // The animation was paused, so it shouldn't see that time passing.
+        if self.fps == 0.0 {
+            self.last_frame = now;
+        }
+        self.fps = fps;
+        self.next_frame = now;
+    }
 }
 
 pub struct Controller {
@@ -328,7 +339,8 @@ impl Controller {
         if let Some(ref mut animation) = state.animation {
             animation.set_parameters(parameters).await?;
             let configuration = animation.configuration().await?;
-            state.next_frame = Utc::now();
+            let fps = animation.get_fps().await?;
+            state.reschedule(fps);
             Ok(configuration)
         } else {
             Err(ControllerError::NoAnimationSelected)
@@ -349,5 +361,42 @@ impl Controller {
             })?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(fps: f64, last_frame: DateTime<Utc>) -> ControllerState {
+        ControllerState {
+            animation: None,
+            last_frame,
+            next_frame: last_frame + Duration::days(1),
+            fps,
+            event_generators: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn rescheduling_applies_frame_rate_immediately() {
+        let last_frame = Utc::now() - Duration::seconds(10);
+        let mut state = state(30.0, last_frame);
+
+        state.reschedule(15.0);
+
+        assert_eq!(state.fps, 15.0);
+        assert!(state.next_frame <= Utc::now());
+        assert_eq!(state.last_frame, last_frame);
+    }
+
+    #[test]
+    fn time_spent_paused_is_skipped() {
+        let last_frame = Utc::now() - Duration::seconds(10);
+        let mut state = state(0.0, last_frame);
+
+        state.reschedule(30.0);
+
+        assert!(state.last_frame > last_frame);
     }
 }
