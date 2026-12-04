@@ -274,13 +274,39 @@ fn a_picture_which_has_been_cut_off_is_not_decoded() {
     }
 }
 
+fn fourcc(name: &[u8; 4]) -> f64 {
+    f64::from(u32::from_le_bytes(*name))
+}
+
 #[test]
 fn codecs_are_named() {
-    let fourcc = |name: &[u8; 4]| f64::from(u32::from_le_bytes(*name));
     assert_eq!(codec_name(fourcc(b"MJPG")), "MJPG");
     assert_eq!(codec_name(fourcc(b"h264")), "h264");
     assert_eq!(codec_name(0.0), "unknown");
     assert_eq!(codec_name(-1.0), "unknown");
+}
+
+#[test]
+fn only_mjpeg_is_taken_for_mjpeg() {
+    // The last one is what OpenCV 4.6 gives for MJPEG over HTTP.
+    for name in [b"MJPG", b"mjpg", b"mjpe"] {
+        assert!(names_mjpeg(&codec_name(fourcc(name))), "{name:?}");
+    }
+    // `jpeg` is also how OpenCV 4.6 names JPEG-LS (`jpegls`), whose pictures start and end like
+    // JPEG ones.
+    for name in [
+        b"h264", b"avc1", b"hevc", b"mp4v", b"FMP4", b"mpeg", b"I420", b"jpeg", b"mjpa", b"mjpb",
+        b"MJPE", b"mjp ",
+    ] {
+        assert!(!names_mjpeg(&codec_name(fourcc(name))), "{name:?}");
+    }
+    // Such as the type of H.264 in an MPEG transport stream, or none at all.
+    for value in [27.0, 0.0, -1.0] {
+        assert!(!names_mjpeg(&codec_name(value)), "{value}");
+    }
+    // How a packet of `mjpegb`, which `mjpe` could also stand for, begins. It is not taken for a
+    // picture.
+    assert!(!is_whole_jpeg(b"\0\0\0\0mjpg\0\0\0\x10\xff\xd9"));
 }
 
 #[tokio::test]

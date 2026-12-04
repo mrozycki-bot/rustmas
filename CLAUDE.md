@@ -55,7 +55,8 @@ the owner's private pictures: never commit or upload anything from it.
   decorators through `type Wrapped = SpeedControlled<BrightnessControlled<Self>>`. Use `()` for
   no custom triggers. Override `get_parameters`/`set_parameters` if you have parameters.
   A new crate under `animations/` needs `Cargo.toml` (`cdylib`), `.cargo/config.toml`,
-  `manifest.json`, `src/lib.rs`. The `.crab` file is named after the directory.
+  `manifest.json`, `src/lib.rs`. The `.crab` file `crabwrap` writes is named after the directory,
+  with `_` for `-` (`animations/audio-boom` gives `audio_boom.crab`), not after the manifest `id`.
 - **Parameters**: `set_parameters` in the guest silently ignores JSON that does not deserialize,
   so send the full set. Enum values travel as strings, so the field must deserialize from one. Saved values live in SQLite (`animation_parameters`) and are reconciled
   against the current schema on switch (`webapi/src/parameters/logic.rs`). `EnumSchema` values
@@ -148,7 +149,12 @@ just skip_configurator=true ci       # without OpenCV
   images build, the 31 bundled animations are in the backend image and could be switched to, and a
   capture with synthetic pictures was applied and survived recreating the container. A real
   350-light capture replayed through the API gave the positions of the old code within 0.006 units
-  (with the same detections rejected). On 2026-12-03
+  (with the same detections rejected). On Linux, only
+  in containers on the Mac (Debian 12 arm64, OpenCV 4.6.0, Rust 1.90.0): `just ci` passes with
+  `CARGO_BUILD_JOBS=1` (with the default, the linker was killed for lack of memory in Docker's
+  7.75 GiB), and the configurator has run end to end against a `--no-default-features` backend with
+  a simulated camera, a mock light and its preview window on a virtual X server. OpenCV 4.6.0 names
+  an MJPEG stream over HTTP `mjpe`, later versions `MJPG`. On 2026-12-03
   all bundled animations and the template built for `wasm32-wasip2`, loaded in the WebAPI, rendered,
   and accepted changes to every parameter.
 - After changing a `sqlx::query!` call, regenerate `.sqlx/` (`cargo sqlx prepare --workspace`).
@@ -176,6 +182,7 @@ As of 2026-12-04.
 - Docker mounts the points file by itself: it is overwritten in place, and replacing it on the host
   needs a restart of the backend.
 - Never exercised by an agent: USB serial output on real hardware, real lights, the configurator with
-  a real camera or its preview window, the WebUI in a browser, the Docker images on x86_64 or a
-  Linux host, the deployment guide or `build_all.sh` on a Raspberry Pi or other Linux, capturing on
-  a Pi 4, the upload benchmark on a Pi 4 (the owner's to run), and CI on the capture work.
+  a real camera, its preview window on a real screen, the WebUI in a browser, anything on x86_64 or
+  a Linux host (containers only), the deployment guide or `build_all.sh` on a Raspberry Pi or other
+  Linux, capturing on a Pi 4, the upload benchmark on a Pi 4 (the owner's to run), the replay of the
+  historical captures on Linux, and CI on the capture work.

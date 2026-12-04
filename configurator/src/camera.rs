@@ -159,7 +159,7 @@ impl Video {
 /// Has an MJPEG stream deliver its pictures as they arrive.
 fn read_undecoded(capture: &mut VideoCapture) -> Result<(), String> {
     let codec = codec_name(capture.get(videoio::CAP_PROP_FOURCC).unwrap_or(0.0));
-    if !codec.eq_ignore_ascii_case("MJPG") {
+    if !names_mjpeg(&codec) {
         return Err(format!(
             "the stream is not MJPEG (its codec is {codec}). Pictures of other streams can be \
              delayed in a way which cannot be noticed, which would put lights in wrong places. \
@@ -175,6 +175,16 @@ fn read_undecoded(capture: &mut VideoCapture) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Whether OpenCV names MJPEG with these characters.
+///
+/// For a stream without a codec tag, as received over HTTP, OpenCV 4.6 gives the first four letters
+/// of FFmpeg's name of the codec: `mjpe` for `mjpeg`. Later versions give `MJPG`. FFmpeg's `mjpegb`
+/// begins with the same letters, but its packets are not JPEG pictures, so [`decode_jpeg`] refuses
+/// every one of them.
+fn names_mjpeg(codec: &str) -> bool {
+    codec.eq_ignore_ascii_case("MJPG") || codec == "mjpe"
 }
 
 /// The four characters which name a codec.

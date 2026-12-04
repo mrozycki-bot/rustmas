@@ -419,8 +419,20 @@ redo, failing lights, a backend restart or long outage, a short idle timeout, lo
 answers, 413 from a proxy, broken, stalled, jittery (also with large noisy pictures, with both
 OpenCV versions), too fast and non-MJPEG streams, and a camera which comes back with another size.
 **Not verified:** a real camera (including Continuity Camera and how fresh its frames are), an MJPEG
-application on a real phone, the look and focus of the preview window, real lights, Linux and CI.
-The choices left open by this plan are in section 7.
+application on a real phone, the look and focus of the preview window, real lights, x86_64, a Linux
+host and CI. The choices left open by this plan are in section 7.
+
+Linux, 2026-12-04, in a Debian 12 arm64 container (OpenCV 4.6.0+dfsg-12, FFmpeg 5.1.9, Rust
+1.90.0): MJPEG streams over HTTP were refused as not MJPEG (codec `mjpe`), which the test
+`a_stalling_mjpeg_stream_never_gives_an_old_picture` showed; fixed (section 7). Verified there with
+the fix: `just ci`; the configurator tests more than ten times; and end to end, all inside the
+container, with the release configurator (its preview window on a virtual X server, Return given on
+standard input), a release `--no-default-features` backend, a mock HTTP light and a simulated
+camera: everything listed above for macOS, with 48 of 48 pairs right in the noisy jitter scenario (51 bursts
+of up to 49 held back frames), and also MJPEG parts without `Content-Length`. Refused: raw video
+(y4m), raw H.264, H.264 in an MPEG transport stream, MPEG-4 in AVI and raw MPEG-4. As a control, a
+configurator changed to decode inside the grab got 46 of those 48 pairs wrong, and failed the
+stalling stream test.
 
 - Implement 4.7. Delete `capture.rs` math and `cv.rs` detection.
 - Remove the `opencv410` feature, `opencv_features` in the `justfile` and the CI argument (the
@@ -520,7 +532,8 @@ and in `CLAUDE.md`. Results are below. Measured on macOS (M1 Pro, Rust 1.100.1, 
 there: `just ci` and `just skip_configurator=true ci`, which skip the two tests and need no
 captures; with Rust 1.90.0, clippy on all targets and the tests of `webapi` and `light-detection`
 (`--no-default-features`). **Not verified:** the benchmark on a Pi 4 (the owner's to run, so the
-500 ms target is open), running the two tests on Linux or with Rust 1.90.0, and CI.
+500 ms target is open), running the replay on Linux or with Rust 1.90.0, and CI. The benchmark has
+since run on Linux (below).
 
 Both tests write into `target/private-capture-run`, which only the user can read, and remove it at
 the end. An interrupted run leaves it, in the case of the replay with copies of the pictures, until
@@ -578,6 +591,22 @@ replay removed it. A fresh release build of the tests takes another 1.5 GB there
 Owner only (agents cannot do these): a full capture with real lights and the iPhone over
 Continuity Camera; USB serial if used; the Pi 4 benchmark; centering with `Testing: Manual Sweep`.
 
+### Linux checks, 2026-12-04
+
+The final checks, all in Docker on the Mac (arm64), so on neither a Linux host nor x86_64:
+
+- Debian 12 with OpenCV 4.6.0 and Rust 1.90.0: `just ci` passes with `CARGO_BUILD_JOBS=1` (with the
+  default number of jobs the linker was killed for lack of memory in Docker's 7.75 GiB), as do
+  clippy on all targets of the capture crates and a wasm32 build of the WebUI. The configurator
+  needed a fix for MJPEG streams (WP4 and section 7).
+- The upload benchmark of WP6 with synthetic pictures, in a container: off about 17 ms, on 86 ms,
+  on with debug images 152 ms; the reference upload of a view of 500 lights 1.0 to 1.8 s. **These
+  are not Pi numbers.**
+- `docker/build.sh` rebuilt both images; the backend image listed all 31 animations and switched to
+  each.
+
+CI itself has not run on the capture work.
+
 ## 6. Risks
 
 | Risk | Mitigation |
@@ -631,6 +660,18 @@ Choices made during implementation which this plan left open.
   camera failure. Other codecs are refused rather than warned about, as delayed pictures (H.264
   frame threading) cannot be noticed and would give wrong positions without any sign. Anything that
   isn't an existing regular file or a `file:` URL counts as a camera or stream.
+- A stream is MJPEG if OpenCV names its codec `MJPG` (in either case) or `mjpe`. The latter was
+  found on Linux: OpenCV 4.6.0 (Debian 12; Ubuntu 24.04 has the same
+  `modules/videoio/src/cap_ffmpeg_impl.hpp`) answers `CAP_PROP_FOURCC` with the codec tag of the
+  container, and without one, as over HTTP, with the first four letters of FFmpeg's name of the
+  codec, here `mjpeg`. For such a stream 4.7.0 and later give `MJPG`, as they look up a tag for a
+  name which isn't four characters long (read in the sources of 4.7.0 to 4.11.0, 4.14.0 and 5.0.0).
+  Of the codecs of FFmpeg 5.1.9, only `mjpegb` has another name which begins with `mjpe`. A stream
+  of it without a tag would be accepted, and then each of its packets refused as a broken picture,
+  as they don't start like JPEG (read in FFmpeg's decoder; no such stream was tried). `jpeg`, which
+  4.6.0 gives for JPEG-LS, whose pictures start and end like JPEG ones, stays refused. With 4.6.0
+  `CAP_PROP_FORMAT=-1` works: the packets of a stream over HTTP were byte for byte the pictures
+  which had been sent.
 - No picture is taken during the first second after the camera has been opened.
 - Camera failures are retried; after three in a row the camera is opened again (three failed
   openings ask the user), the lights are turned gray, and the preview is shown until Return, which
