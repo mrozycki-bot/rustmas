@@ -250,13 +250,18 @@ captures/
 
 For every light and view a session keeps three pictures: the uploaded off and on pictures, unchanged,
 and the on picture with the detection marked, which WebAPI writes as a JPEG. Each view adds the two
-reference pictures. A 3D session of 500 lights therefore has about 6000 pictures. **As an estimate**
-(from synthetic pictures, not measured on real captures): with the configurator's JPEG pictures of
-at most 1920 pixels on the long edge, at about 0.3 to 0.7 MB each, count on **2 to 4 GB per 3D
-session of 500 lights**, and a quarter of that for a 2D one. It grows with the number of lights, and
-depends on how much detail and noise the pictures have. `--debug-images` (five more pictures for
-every light and view) nearly doubles it, and clients which upload PNG pictures need several times as
-much. Redoing a view keeps the earlier attempt.
+reference pictures. A 3D session of 500 lights therefore has about 6000 pictures.
+
+Measured with a real 3D capture of 350 lights in 1920x1080 pictures, saved as JPEG with the settings
+which the configurator uses, and uploaded again: the off and on pictures were 0.44 MB each on average,
+the marked ones 0.49 MB, and the session took 1.9 GB (5.5 MB per light). Scaled to 500 lights, **allow
+about 3 GB per 3D session** (2.7 GB), and a quarter of that for a 2D one. `--debug-images` (five more
+pictures for every light and view) nearly doubles it: 3.6 GB measured, 5.2 GB for 500 lights.
+
+The size grows with the number of lights, and depends on what the client uploads: the configurator
+encodes the pictures itself, as JPEG of quality 95 and at most 1920 pixels on the long edge, and how
+large they get depends on the camera and on how much detail and noise they have. Clients which upload
+PNG pictures need several times as much (not measured). Redoing a view keeps the earlier attempt.
 
 Nothing is removed automatically. Check the free space with `df -h` before capturing, and delete
 sessions you no longer need. The list shows the size of each:
@@ -268,3 +273,34 @@ cargo run --release --bin rustmas-configurator -- --server http://rustmaspi.loca
 
 Backups of the points file are small and are never removed. If the disk fills up during a capture,
 requests fail with a message saying what couldn't be written.
+
+### Processing speed
+
+To see how long WebAPI takes for the pictures on your computer, run this benchmark in the root of the
+repository, on that computer. It compiles in release mode first, which takes a while.
+
+```
+cargo test --release -p rustmas-webapi --no-default-features benchmarks_uploads \
+    -- --ignored --nocapture
+```
+
+It starts a backend of its own on a free local port, without lights, and uploads synthetic 1920x1080
+pictures to it, with and without debug images. It prints the median and the worst time of an off and
+of an on upload, compared with the target of under 500 ms. It also captures a whole view of 500
+lights and prints how long the reference picture takes which completes it. That upload takes much
+longer than the others, as WebAPI then waits until all pictures of the view are on disk; the target
+isn't about it. With real light controllers every off and on upload also takes as long as setting the
+lights for the next picture. The benchmark touches neither the lights nor a running WebAPI, but if
+that is rendering an animation at the same time, the times get longer.
+
+It writes into `target/private-capture-run`, about 1 GB at most, and removes it at the end. The
+release build of the tests needs disk space too: 1.5 GB for a fresh one, measured on macOS. Every
+upload waits until the session file is on disk, so if your captures are on another disk, set
+`LIGHT_CAPTURES_WORK_DIR` to the absolute path of an existing directory on that one; the benchmark
+then writes into `private-capture-run` there. If you interrupt it, that directory stays: the next run
+removes it, or delete it yourself, for example with `rm -rf target/private-capture-run`.
+
+To time a pair of real pictures too, set `LIGHT_CAPTURES_DIR` to the absolute path of a directory of
+historical captures, as described in [the test](src/capture/tests/historical.rs). Copies of them are
+then in that directory while the benchmark runs, which only your user can read. If it cannot be made
+so, as on filesystems without permissions, nothing is copied and the benchmark fails.

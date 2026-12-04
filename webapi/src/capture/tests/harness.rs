@@ -38,11 +38,15 @@ pub struct TestDir(pub PathBuf);
 impl TestDir {
     pub fn new() -> Self {
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
+        Self::at(std::env::temp_dir().join(format!(
             "rustmas-capture-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::SeqCst)
-        ));
+        )))
+    }
+
+    /// As [`TestDir::new`], in a given place.
+    pub fn at(path: PathBuf) -> Self {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(path.join("plugins")).unwrap();
         std::fs::write(path.join("lights.csv"), ORIGINAL_POINTS).unwrap();
@@ -356,8 +360,9 @@ impl Backend {
     }
 
     async fn json(request: reqwest::RequestBuilder) -> (u16, Value) {
+        // As long as the configurator waits for its slowest requests.
         let response = request
-            .timeout(Duration::from_secs(120))
+            .timeout(Duration::from_secs(300))
             .send()
             .await
             .unwrap();

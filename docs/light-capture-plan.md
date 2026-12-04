@@ -482,8 +482,9 @@ pairs). No historical `lights.csv` exists; references were regenerated from the 
 the pre-migration code (commit `91a2ca2`, OpenCV 4.14.0) into `captures/reference-opencv4/` (see
 its `README.txt`).
 
-- Detection, Rust against that code: same verdict for all 1400 lights; 1207 of 1210 confident
-  positions within 3 px (99.75%), maximum 5.8 px; confidence within one level.
+- Detection, Rust against that code: same verdict for all 1400 detections (350 lights, 4 views);
+  1207 of 1210 confident positions within 3 px (99.75%), maximum 5.8 px; confidence within one
+  level.
 - The configurator of that day (`opencv` 0.102.0, before WP4) against that code, both on OpenCV
   4.14.0: identical.
 - Positions: `compute_3d` output is byte identical to the old `merge` on the same view files.
@@ -513,6 +514,67 @@ units (94 of 350 lights by more than 0.05), which is why detections can be rejec
 6. Provide a release-mode benchmark of one off/on upload at 1920x1080 for the owner to run on the
    Pi 4. Target: under 500 ms of backend processing per upload.
 
+Status 2026-12-04: items 3 to 6 implemented, as two ignored tests in `webapi/src/capture/tests/`:
+`replay.rs` (items 3 to 5) and `benchmark.rs` (item 6); the commands are in their module comments
+and in `CLAUDE.md`. Results are below. Measured on macOS (M1 Pro, Rust 1.100.1, release). Verified
+there: `just ci` and `just skip_configurator=true ci`, which skip the two tests and need no
+captures; with Rust 1.90.0, clippy on all targets and the tests of `webapi` and `light-detection`
+(`--no-default-features`). **Not verified:** the benchmark on a Pi 4 (the owner's to run, so the
+500 ms target is open), running the two tests on Linux or with Rust 1.90.0, and CI.
+
+Both tests write into `target/private-capture-run`, which only the user can read, and remove it at
+the end. An interrupted run leaves it, in the case of the replay with copies of the pictures, until
+the next run of either removes it. Checked on the Mac by interrupting a replay with `SIGINT`: the
+directory stayed (mode 0700), a benchmark started meanwhile waited without touching it, and the next
+replay removed it. A fresh release build of the tests takes another 1.5 GB there.
+
+- Item 3: all four original view CSVs have 350 rows, so none is missing. Against the measurements
+  of the replay (1400 detections: 350 lights in 4 views): 1174 detections found by both and 189 by
+  neither, 1 only in the original and 36 only now, 32 of which are the hand edits. Of those found by
+  both, 1113 are within 3 px (median 0, maximum 35.4 px); confidence differs by up to 8 levels of
+  255, hand edits aside.
+  Positions with the hand edits rejected differ from `lights-from-original-csvs.csv` by up to 0.155
+  units (median 0.011, 195 of 350 lights by more than 0.01). The old code alone differs as much
+  between that file and `lights-with-hand-edits.csv` (0.154, 0.011, 197), so this comes from the
+  measurements (camera frames then, saved pictures now), not from the new code.
+- Item 4: met. After rejecting the 32 rows through the API, the positions are within 0.0059 units
+  of `lights-with-hand-edits.csv` (median 0.00014, no light above 0.01). The measurements agree
+  with the reference views as in item 2 (same verdict for all 1400, 1207 of 1210 within 3 px,
+  maximum 5.8 px, confidence within one level). Without rejections the positions differ from
+  `lights.csv` by up to 0.050 units (median 0.0002, 2 of 350 lights above 0.01). Both of those have
+  the same pixel positions as the reference in every view: with the 3 detections which are more
+  than 3 px apart taken from the reference views instead, the maximum is 0.0058 and no light is
+  above 0.01 (checked once with temporary code). So a few pixels in one light can move others,
+  presumably through the outlier limits, which are computed from all lights. A replay of 2800
+  uploads and 4 reference pictures takes under 2 minutes without debug images, 3 with them.
+- Item 5, 1920x1080 pictures, sizes in MB of 10^6 bytes:
+
+  | Pictures of the 350-light session | Count | Mean size |
+  |---|---|---|
+  | off, on (uploaded, 4:2:0 JPEG of quality 95) | 1400 each | 0.44 each |
+  | marked (written by the backend, 4:4:4) | 1400 | 0.49 |
+  | reference as uploaded, and marked | 4 each | 0.61, 0.79 |
+  | debug stages 1 to 5, if on | 1400 each | 0.39, 0.39, 0.23, 0.08, 0.12 |
+
+  The session takes 1.91 GB (5.5 MB per light), with debug images 3.62 GB (10.3 MB per light);
+  scaled to 500 lights 2.7 GB and 5.2 GB, a quarter of that for 2D. The view CSVs and
+  `session.json` are negligible. The replay uploads the saved JPEGs. The configurator encodes its
+  own from the camera frames (scaled down to 1920 px on the long edge, OpenCV, quality 95), which
+  are the settings the saved ones have; other cameras and scenes give other sizes.
+  `DEPLOYMENT.md` now gives the measured figures instead of the estimate.
+- Item 6, **on the Mac, not Pi numbers**: milliseconds from sending an upload to its answer, over
+  loopback, without lights, median / worst of 20:
+
+  | Pictures | off | on | off, debug images | on, debug images |
+  |---|---|---|---|---|
+  | synthetic, 432 KB each | 18 / 20 | 54 / 55 | 19 / 20 | 96 / 99 |
+  | one real pair, about 0.4 MB each | 17 / 18 | 52 / 59 | 17 / 24 | 105 / 107 |
+
+  All are far below 500 ms here, which says little about a Pi 4. The reference upload, which syncs
+  all files of the view and which the target isn't about, is the slowest: completing a view of 500
+  synthetic lights took 1.9 and 2.4 s (0.65 GB on disk), with debug images 3.6 and 2.2 s (1.03 GB),
+  in two runs. The exact command is in `DEPLOYMENT.md` (Processing speed).
+
 Owner only (agents cannot do these): a full capture with real lights and the iPhone over
 Continuity Camera; USB serial if used; the Pi 4 benchmark; centering with `Testing: Manual Sweep`.
 
@@ -522,7 +584,7 @@ Continuity Camera; USB serial if used; the Pi 4 benchmark; centering with `Testi
 |---|---|
 | Newer `opencv` crate still fails with OpenCV 5.1.0 | WP0 runs first and stops to ask. |
 | Dependencies exceed Rust 1.90.0 | Check early; pin older versions or drop `imageproc`. |
-| Disk fills on the Pi (rough estimate 2 to 4 GB per 3D session of 500 lights) | Show size per session, delete endpoint, clear write errors; measure in WP6. |
+| Disk fills on the Pi (about 2.7 GB per 3D session of 500 lights, 5.2 GB with debug images, measured in WP6) | Show size per session, delete endpoint, clear write errors. |
 | Camera lag longer than the settle delay | `--settle-ms`; same 100 ms default as today. |
 | WebUI actions fail during a session with only a console message | Accepted for this step (no WebUI changes). |
 | Unauthenticated uploads on all interfaces | Accepted (see the threat model in section 1); size limits and strict path handling. Keep the design open to adding authentication. |
@@ -661,3 +723,40 @@ Choices made during implementation which this plan left open.
   on IPv4 only and nginx tries `[::1]` first.
 - The disk space in `DEPLOYMENT.md` repeats the estimate of section 6, checked against the sizes of
   synthetic 1080p pictures only. WP6 measures real ones.
+
+### WP6
+
+- The replay and the benchmark are ignored tests of `webapi`, which has no library, so that they
+  use the test backend. They are run with `cargo test --release`; there is no `just` recipe, as
+  they are not checks of CI.
+- The captures are named by `LIGHT_CAPTURES_DIR` (not `RUSTMAS_*`, which the backend reads as
+  configuration), an absolute path. The directory of a view is the one with its view CSV. Without
+  the variable, or with one which names no captures, the replay fails with a message; the
+  benchmark then times synthetic pictures only, and fails only for a wrong directory.
+- The hand-edited rows are those in which `views/` and `views-with-hand-edits/` of the reference
+  folder differ; the test requires each difference to be a confidence set to 0. They are the 32
+  which the `README.txt` there lists.
+- A distance is the Euclidean one between the rows of two points files. Only the bound of item 4
+  and the steps of the protocol make the replay fail; the other comparisons are printed.
+- The saved reference pictures have the old marks (no unmarked one was kept) and are uploaded as
+  they are. Positions don't depend on them.
+- Both tests write into `private-capture-run` below `target/` of the repository, not into the
+  temporary directory, which on Linux may be shared or in memory; `LIGHT_CAPTURES_WORK_DIR` (an
+  existing directory, absolute) puts it elsewhere, such as on the disk of the captures. It has mode
+  0700, and a run which copies real pictures fails if that cannot be set. A run holds a lock on a
+  file next to it, so a second one waits; whoever gets the lock removes a directory of that name
+  left by an interrupted run, and nothing else. Nothing removes it after an interruption until then.
+  A directory left in another place stays until a run uses that place again.
+- `LIGHT_CAPTURES_DEBUG_IMAGES=1` turns debug images on in the replay. Sizes are sums of file sizes,
+  as the session list reports them.
+- Failures of the two tests don't quote detections or rows of the captures.
+- The benchmark times the whole request as its client sees it. It creates a 2D session of 500
+  lights, uploads one pair 21 times as lights 0 to 20 and leaves out the first. With real light
+  controllers the time to set the lights comes on top. With the synthetic pictures it then uploads
+  the other lights of the view and times the reference picture once, without a verdict; not with the
+  real pair, to copy it no more than needed. Exceeding 500 ms is reported, not a failure. A debug
+  build is refused. The tests' client now waits 5 minutes for an answer (before: 2), as the
+  configurator does for that upload.
+- Its synthetic pictures are made to have about the size of real ones. They keep the full colour
+  resolution (the `image` encoder has no 4:2:0), unlike uploads of the configurator; on the Mac the
+  times are close to those of the real pair.

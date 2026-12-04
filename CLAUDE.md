@@ -111,6 +111,25 @@ just ci                              # fmt-check, clippy, clippy-webui, test
 just skip_configurator=true ci       # without OpenCV
 ```
 
+- Two ignored tests in `webapi/src/capture/tests/` are run by hand, in release mode, and are not
+  part of `just ci`. The replay needs the private historical captures (never commit or upload them,
+  and don't open their pictures); the benchmark of uploads works without them, and times a real
+  pair too if `LIGHT_CAPTURES_DIR` is set:
+
+  ```
+  LIGHT_CAPTURES_DIR="$PWD/captures" cargo test --release -p rustmas-webapi \
+      --no-default-features replays_a_historical_capture -- --ignored --nocapture
+  cargo test --release -p rustmas-webapi --no-default-features benchmarks_uploads \
+      -- --ignored --nocapture
+  ```
+
+  Both write into `target/private-capture-run` (mode 0700; `LIGHT_CAPTURES_WORK_DIR`, an existing
+  absolute path, puts it elsewhere), not into `TMPDIR`: the replay about 1.9 GB (3.6 GB with
+  `LIGHT_CAPTURES_DEBUG_IMAGES=1`), the benchmark about 1 GB, and a fresh release build of the
+  tests 1.5 GB more (on the Mac). It is removed at the end. An interrupted run leaves it, with
+  copies of the private pictures in the case of the replay and of the benchmark with real ones:
+  the next run of either removes it, or delete it with `rm -rf target/private-capture-run`.
+- `just clippy` doesn't lint test code: use `cargo clippy --all-targets` for that.
 - The configurator's tests need OpenCV but no camera. `skip_configurator=true` still lints and
   tests `webapi-client` with the `capture` feature.
 - CI does not build the Docker images: after changing the dockerfiles or the toolchain, run
@@ -127,7 +146,9 @@ just skip_configurator=true ci       # without OpenCV
   configurator has run end to end against the backend, also through nginx with the example
   configuration, with a simulated camera and a mock light. In Docker on arm64 (Rust 1.90.0) both
   images build, the 31 bundled animations are in the backend image and could be switched to, and a
-  capture with synthetic pictures was applied and survived recreating the container. On 2026-12-03
+  capture with synthetic pictures was applied and survived recreating the container. A real
+  350-light capture replayed through the API gave the positions of the old code within 0.006 units
+  (with the same detections rejected). On 2026-12-03
   all bundled animations and the template built for `wasm32-wasip2`, loaded in the WebAPI, rendered,
   and accepted changes to every parameter.
 - After changing a `sqlx::query!` call, regenerate `.sqlx/` (`cargo sqlx prepare --workspace`).
@@ -157,5 +178,4 @@ As of 2026-12-04.
 - Never exercised by an agent: USB serial output on real hardware, real lights, the configurator with
   a real camera or its preview window, the WebUI in a browser, the Docker images on x86_64 or a
   Linux host, the deployment guide or `build_all.sh` on a Raspberry Pi or other Linux, capturing on
-  a Pi 4, and CI on the capture work. Replaying a real capture through the API, measuring its disk
-  use and the Pi benchmark are WP6 of the plan.
+  a Pi 4, the upload benchmark on a Pi 4 (the owner's to run), and CI on the capture work.
