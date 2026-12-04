@@ -81,7 +81,7 @@ async fn lights_which_fail_are_reported() {
     let synced = backend.act(&format!("{base}/sync/")).await;
     assert_eq!(
         synced,
-        json!({ "step": light(0, "on"), "lights_ready": true })
+        json!({ "attempt": 1, "step": light(0, "on"), "lights_ready": true })
     );
     assert_eq!(bad.last(), [WHITE_SENT, OFF_SENT, OFF_SENT]);
     assert_eq!(good.last(), bad.last());

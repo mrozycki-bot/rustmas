@@ -92,7 +92,6 @@ add or change checks there. Warnings are errors.
 ```
 just ci                              # fmt-check, clippy, clippy-webui, test
 just skip_configurator=true ci       # without OpenCV
-just opencv_features=opencv410 ci    # OpenCV older than 4.11 (what CI runs)
 ```
 
 - The pre-commit hook (`git config core.hooksPath .githooks`) only checks formatting.

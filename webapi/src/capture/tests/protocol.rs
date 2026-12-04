@@ -76,7 +76,7 @@ async fn a_full_3d_session() {
         let started = backend.start_view(&session, view).await;
         assert_eq!(
             started,
-            json!({ "step": light(0, "off"), "lights_ready": true })
+            json!({ "attempt": 1, "step": light(0, "off"), "lights_ready": true })
         );
         assert_eq!(lit(&backend.observer.last()), []);
 
@@ -90,7 +90,7 @@ async fn a_full_3d_session() {
             );
             assert_eq!(
                 off,
-                json!({ "step": light(index, "on"), "lights_ready": true })
+                json!({ "attempt": 1, "step": light(index, "on"), "lights_ready": true })
             );
             assert_eq!(lit(&backend.observer.last()), [(index, ON)]);
 
@@ -124,7 +124,7 @@ async fn a_full_3d_session() {
         );
         assert_eq!(
             done,
-            json!({ "step": complete_step(), "lights_ready": true })
+            json!({ "attempt": 1, "step": complete_step(), "lights_ready": true })
         );
 
         let status = backend.status(&session).await;
@@ -377,7 +377,7 @@ async fn uploads_must_fit_the_state() {
         let synced = backend.act(&format!("{base}/views/front/sync/")).await;
         assert_eq!(
             synced,
-            json!({ "step": light(0, "on"), "lights_ready": true })
+            json!({ "attempt": 1, "step": light(0, "on"), "lights_ready": true })
         );
         assert_eq!(lit(&backend.observer.last()), [(0, ON)]);
         // Syncing again changes nothing.
@@ -947,7 +947,7 @@ async fn skipping_lights() {
         .await;
     assert_eq!(
         skipped,
-        json!({ "step": light(2, "off"), "lights_ready": true })
+        json!({ "attempt": 1, "step": light(2, "off"), "lights_ready": true })
     );
     assert_eq!(lit(&backend.observer.last()), []);
     // A repeated request, after a lost response, doesn't skip another light.
@@ -971,7 +971,7 @@ async fn skipping_lights() {
         .await;
     assert_eq!(
         skipped,
-        json!({ "step": light(3, "off"), "lights_ready": true })
+        json!({ "attempt": 1, "step": light(3, "off"), "lights_ready": true })
     );
     backend
         .capture_light(&session, "front", 3, Some((100, 90)))
@@ -1014,6 +1014,237 @@ async fn skipping_lights() {
     let reference = image::load_from_memory(&reference).unwrap().into_rgb8();
     let corner = reference.get_pixel(20, 0);
     assert!(corner[0] < 60, "{corner:?}");
+}
+
+/// A picture with a bright reflection, and the light at `position` if it is on.
+fn with_reflection(position: Option<(u32, u32)>) -> Vec<u8> {
+    let mut picture = picture(position);
+    for dx in 0..5 {
+        for dy in 0..5 {
+            picture.put_pixel(130 + dx, 20 + dy, image::Rgb([255, 255, 255]));
+        }
+    }
+    encoded(&picture, ImageFormat::Png)
+}
+
+#[actix_web::test]
+async fn retaking_the_pictures_of_a_light() {
+    let dir = TestDir::new();
+    let light_controller = MockLight::start().await;
+    let backend = Backend::start_with(
+        &dir,
+        Options {
+            lights: vec![light_controller.config()],
+            ..Options::default()
+        },
+    )
+    .await;
+    let session = backend.create("2d", 3).await;
+    let base = format!("/capture/sessions/{session}");
+    let view = format!("{base}/views/front");
+    let retake = |index: usize| format!("{view}/lights/{index}/retake/");
+    // Nothing has been started.
+    assert_error(backend.post(&retake(0)).await, 409);
+    backend.start_view(&session, "front").await;
+    backend
+        .capture_light(&session, "front", 0, Some((20, 20)))
+        .await;
+
+    // Something changes after the off picture of light 1, so both are taken anew.
+    ok(
+        "off",
+        backend
+            .upload_light(&session, "front", 1, "off", png(None))
+            .await,
+    );
+    let expected = json!({ "attempt": 1, "step": light(1, "off"), "lights_ready": true });
+    assert_eq!(backend.act(&retake(1)).await, expected);
+    assert_eq!(lit(&backend.observer.last()), []);
+    // Repeating it, after a lost answer, is harmless, as is retaking before the off picture.
+    assert_eq!(backend.act(&retake(1)).await, expected);
+    let status = backend.status(&session).await;
+    assert_eq!(
+        view_status(&status, "front")["latest"]["step"],
+        light(1, "off")
+    );
+    assert_eq!(view_status(&status, "front")["latest"]["detected"], 1);
+    assert_eq!(view_status(&status, "front")["latest"]["skipped"], 0);
+    // Another light, which is done or still to come, cannot be retaken.
+    assert_error(backend.post(&retake(0)).await, 409);
+    assert_error(backend.post(&retake(2)).await, 409);
+    assert_error(backend.post(&retake(3)).await, 400);
+    assert_error(
+        backend
+            .upload_light(&session, "front", 1, "on", png(None))
+            .await,
+        409,
+    );
+    ok(
+        "off",
+        backend
+            .upload_light(&session, "front", 1, "off", with_reflection(None))
+            .await,
+    );
+    // The new off picture is the one compared with: the reflection is not taken for the light.
+    let on = ok(
+        "on",
+        backend
+            .upload_light(&session, "front", 1, "on", with_reflection(Some((60, 30))))
+            .await,
+    );
+    let (x, y) = found_at((60, 30));
+    assert_eq!(
+        (&on["detection"]["x"], &on["detection"]["y"]),
+        (&json!(x), &json!(y))
+    );
+
+    // It needs no ready lights, and sets them.
+    ok(
+        "off",
+        backend
+            .upload_light(&session, "front", 2, "off", png(None))
+            .await,
+    );
+    backend.act(&format!("{view}/aim/")).await;
+    assert_eq!(backend.act(&retake(2)).await["lights_ready"], true);
+    assert_eq!(lit(&backend.observer.last()), []);
+    // Lights which fail are reported in the answer: the step has changed.
+    ok(
+        "off",
+        backend
+            .upload_light(&session, "front", 2, "off", png(None))
+            .await,
+    );
+    light_controller.set(LightMode::Fail);
+    let failed = backend.act(&retake(2)).await;
+    assert_eq!(failed["step"], light(2, "off"));
+    assert_eq!(failed["lights_ready"], false);
+    assert!(failed["light_error"].is_string(), "{failed}");
+    light_controller.set(LightMode::Accept);
+
+    // An inactive session retakes nothing.
+    backend.act(&format!("{base}/release/")).await;
+    assert_error(backend.post(&retake(2)).await, 409);
+
+    // The step is kept across a restart.
+    backend.stop().await;
+    let backend = Backend::start(&dir).await;
+    backend.act(&format!("{base}/activate/")).await;
+    assert_error(
+        backend
+            .upload_light(&session, "front", 2, "on", png(None))
+            .await,
+        409,
+    );
+    backend.act(&format!("{view}/sync/")).await;
+    backend
+        .capture_light(&session, "front", 2, Some((100, 90)))
+        .await;
+    // Neither the reference picture nor a complete view can be retaken.
+    assert_error(backend.post(&retake(2)).await, 409);
+    ok(
+        "reference",
+        backend.upload_reference(&session, "front", png(None)).await,
+    );
+    assert_error(backend.post(&retake(2)).await, 409);
+    backend.result_csv(&session).await;
+    light_controller.stop().await;
+}
+
+#[actix_web::test]
+async fn changes_naming_another_attempt_are_refused() {
+    let dir = TestDir::new();
+    let backend = Backend::start(&dir).await;
+    let session = backend.create("3d", 2).await;
+    let base = format!("/capture/sessions/{session}");
+    let view = format!("{base}/views/front");
+    assert_eq!(backend.start_view(&session, "front").await["attempt"], 1);
+    // Another client starts the view again.
+    assert_eq!(backend.start_view(&session, "front").await["attempt"], 2);
+    let sync = backend.act(&format!("{view}/sync/")).await;
+    assert_eq!(sync["attempt"], 2);
+    let before = files_under(&dir.session(&session));
+
+    for attempt in [1, 3] {
+        for path in [
+            format!("{view}/lights/0/off/?attempt={attempt}"),
+            format!("{view}/lights/0/skip/?attempt={attempt}"),
+            format!("{view}/lights/0/retake/?attempt={attempt}"),
+        ] {
+            let reason = assert_error(backend.upload(&path, png(None)).await, 409);
+            assert!(reason.contains("attempt 2 is"), "{reason}");
+        }
+    }
+    for query in ["attempt=x", "attempt=-1", "attempt=", "attempt=1&attempt=2"] {
+        for path in [
+            "lights/0/off/",
+            "lights/0/skip/",
+            "lights/0/retake/",
+            "reference/",
+        ] {
+            assert_error(
+                backend
+                    .upload(&format!("{view}/{path}?{query}"), png(None))
+                    .await,
+                400,
+            );
+        }
+    }
+    assert!(files_under(&dir.session(&session)) == before);
+
+    let off = ok(
+        "off",
+        backend
+            .upload(&format!("{view}/lights/0/off/?attempt=2"), png(None))
+            .await,
+    );
+    assert_eq!(off["attempt"], 2);
+    assert_error(
+        backend
+            .upload(&format!("{view}/lights/0/on/?attempt=1"), png(None))
+            .await,
+        409,
+    );
+    let retaken = backend
+        .act(&format!("{view}/lights/0/retake/?attempt=2"))
+        .await;
+    assert_eq!(retaken["attempt"], 2);
+    ok(
+        "off",
+        backend
+            .upload(&format!("{view}/lights/0/off/?attempt=2"), png(None))
+            .await,
+    );
+    let on = ok(
+        "on",
+        backend
+            .upload(
+                &format!("{view}/lights/0/on/?attempt=2"),
+                png(Some((20, 20))),
+            )
+            .await,
+    );
+    assert_eq!(on["attempt"], 2);
+    let skipped = backend
+        .act(&format!("{view}/lights/1/skip/?attempt=2"))
+        .await;
+    assert_eq!(skipped["attempt"], 2);
+    assert_error(
+        backend
+            .upload(&format!("{view}/reference/?attempt=1"), png(None))
+            .await,
+        409,
+    );
+    let done = ok(
+        "reference",
+        backend
+            .upload(&format!("{view}/reference/?attempt=2"), png(None))
+            .await,
+    );
+    assert_eq!(
+        done,
+        json!({ "attempt": 2, "step": complete_step(), "lights_ready": true })
+    );
 }
 
 #[actix_web::test]

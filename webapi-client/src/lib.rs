@@ -1,3 +1,6 @@
+#[cfg(feature = "capture")]
+pub mod capture;
+
 use std::collections::HashMap;
 
 #[cfg(feature = "js")]

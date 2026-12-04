@@ -239,6 +239,7 @@ impl Logic {
             return Err(superseded());
         }
         Ok(CaptureStepResponse {
+            attempt: number,
             step: first_step,
             lights_ready: true,
             light_error: None,
@@ -256,6 +257,7 @@ impl Logic {
         check_view(&request.session, view)?;
         self.require_active(id)?;
         let step = current_step(&request.session, view)?;
+        let attempt = latest_number(&request.session, view)?;
         let frame = protocol::frame_for(step, request.session.light_count)
             .ok_or_else(|| CaptureError::Conflict(format!("the {view} view is complete")))?;
         let pending = self.show(id, frame).await?;
@@ -270,6 +272,7 @@ impl Logic {
             return Err(superseded());
         }
         Ok(CaptureStepResponse {
+            attempt,
             step,
             lights_ready: true,
             light_error: None,
@@ -277,13 +280,15 @@ impl Logic {
         })
     }
 
-    /// Accepts the off or on picture of a light.
+    /// Accepts the off or on picture of a light. `attempt` is the one the client is capturing, if
+    /// it says so, as for the other changes of an attempt.
     pub async fn upload_light(
         &self,
         id: &SessionId,
         view: CaptureView,
         index: usize,
         picture: CapturePicture,
+        attempt: Option<u32>,
         bytes: web::Bytes,
     ) -> Result<CaptureStepResponse, CaptureError> {
         let request = self.begin(id).await?;
@@ -293,8 +298,10 @@ impl Logic {
             id,
             &request.session,
             view,
+            attempt,
             CaptureStep::Light { index, picture },
         )?;
+        let attempt = latest_number(&request.session, view)?;
 
         let permit = self.processing_permit().await?;
         let storage = self.storage.clone();
@@ -324,7 +331,7 @@ impl Logic {
         })
         .await?;
         Ok(self
-            .advance(id, request.lock, light_count, step, detection)
+            .advance(id, request.lock, light_count, attempt, step, detection)
             .await)
     }
 
@@ -334,17 +341,10 @@ impl Logic {
         id: &SessionId,
         view: CaptureView,
         index: usize,
+        attempt: Option<u32>,
     ) -> Result<CaptureStepResponse, CaptureError> {
         let request = self.begin(id).await?;
-        check_view(&request.session, view)?;
-        check_index(&request.session, index)?;
-        self.require_active(id)?;
-        let expected = current_step(&request.session, view)?;
-        if !matches!(expected, CaptureStep::Light { index: i, .. } if i == index) {
-            return Err(CaptureError::Conflict(format!(
-                "cannot skip light {index}, the expected step is {expected}"
-            )));
-        }
+        let attempt = self.expect_light(id, &request.session, view, attempt, index, "skip")?;
 
         let storage = self.storage.clone();
         let session_id = id.clone();
@@ -353,7 +353,31 @@ impl Logic {
         let step = run(move || protocol::skip(&storage, &session_id, session, view, index)).await?;
         info!("Capture session {id}: skipped light {index} in the {view} view");
         Ok(self
-            .advance(id, request.lock, light_count, step, None)
+            .advance(id, request.lock, light_count, attempt, step, None)
+            .await)
+    }
+
+    /// Goes back to the off picture of a light whose off or on picture is expected, so that both
+    /// are taken anew, and sets the lights for it.
+    pub async fn retake(
+        &self,
+        id: &SessionId,
+        view: CaptureView,
+        index: usize,
+        attempt: Option<u32>,
+    ) -> Result<CaptureStepResponse, CaptureError> {
+        let request = self.begin(id).await?;
+        let attempt = self.expect_light(id, &request.session, view, attempt, index, "retake")?;
+
+        let storage = self.storage.clone();
+        let session_id = id.clone();
+        let session = request.session;
+        let light_count = session.light_count;
+        let step =
+            run(move || protocol::retake(&storage, &session_id, session, view, index)).await?;
+        info!("Capture session {id}: retaking the pictures of light {index} in the {view} view");
+        Ok(self
+            .advance(id, request.lock, light_count, attempt, step, None)
             .await)
     }
 
@@ -362,11 +386,13 @@ impl Logic {
         &self,
         id: &SessionId,
         view: CaptureView,
+        attempt: Option<u32>,
         bytes: web::Bytes,
     ) -> Result<CaptureStepResponse, CaptureError> {
         let request = self.begin(id).await?;
         check_view(&request.session, view)?;
-        self.expect_upload(id, &request.session, view, CaptureStep::Reference)?;
+        self.expect_upload(id, &request.session, view, attempt, CaptureStep::Reference)?;
+        let attempt = latest_number(&request.session, view)?;
 
         let permit = self.processing_permit().await?;
         let storage = self.storage.clone();
@@ -380,7 +406,7 @@ impl Logic {
         .await?;
         info!("Capture session {id}: completed the {view} view");
         Ok(self
-            .advance(id, request.lock, light_count, step, None)
+            .advance(id, request.lock, light_count, attempt, step, None)
             .await)
     }
 
@@ -628,10 +654,12 @@ impl Logic {
         id: &SessionId,
         session: &Session,
         view: CaptureView,
+        attempt: Option<u32>,
         step: CaptureStep,
     ) -> Result<(), CaptureError> {
         self.require_active(id)?;
         let expected = current_step(session, view)?;
+        check_attempt(session, view, attempt)?;
         if expected != step {
             return Err(CaptureError::Conflict(format!(
                 "the expected step is {expected}, not {step}"
@@ -645,6 +673,30 @@ impl Logic {
         Ok(())
     }
 
+    /// Whether a light of `view` can be skipped or retaken now, which needs no ready lights.
+    /// Returns the number of the attempt.
+    fn expect_light(
+        &self,
+        id: &SessionId,
+        session: &Session,
+        view: CaptureView,
+        attempt: Option<u32>,
+        index: usize,
+        action: &str,
+    ) -> Result<u32, CaptureError> {
+        check_view(session, view)?;
+        check_index(session, index)?;
+        self.require_active(id)?;
+        let expected = current_step(session, view)?;
+        check_attempt(session, view, attempt)?;
+        if !matches!(expected, CaptureStep::Light { index: i, .. } if i == index) {
+            return Err(CaptureError::Conflict(format!(
+                "cannot {action} light {index}, the expected step is {expected}"
+            )));
+        }
+        latest_number(session, view)
+    }
+
     async fn show(
         &self,
         id: &SessionId,
@@ -653,13 +705,15 @@ impl Logic {
         self.lights.show(id, frame).await.ok_or_else(inactive)
     }
 
-    /// Sets the lights for the step which follows an accepted upload or skip. That has been saved,
-    /// so a failure of the lights doesn't fail the request, but is reported in the answer.
+    /// Sets the lights for the step which follows an accepted upload, skip or retake. That has
+    /// been saved, so a failure of the lights doesn't fail the request, but is reported in the
+    /// answer.
     async fn advance(
         &self,
         id: &SessionId,
         lock: OwnedMutexGuard<()>,
         light_count: usize,
+        attempt: u32,
         step: CaptureStep,
         detection: Option<CaptureDetection>,
     ) -> CaptureStepResponse {
@@ -684,6 +738,7 @@ impl Logic {
             },
         };
         CaptureStepResponse {
+            attempt,
             step,
             lights_ready: outcome.is_ok(),
             light_error: outcome.err(),
@@ -742,6 +797,30 @@ fn check_index(session: &Session, index: usize) -> Result<(), CaptureError> {
             "there is no light {index}, the session has {} lights",
             session.light_count
         )))
+    }
+}
+
+/// The number of the latest attempt of a view.
+fn latest_number(session: &Session, view: CaptureView) -> Result<u32, CaptureError> {
+    session
+        .latest(view)
+        .map(|attempt| attempt.number)
+        .ok_or_else(|| CaptureError::Conflict(format!("the {view} view has not been started")))
+}
+
+/// Whether the attempt which a client names, if it does, is the latest one of the view, so that
+/// clients which share a session don't mix their attempts.
+fn check_attempt(
+    session: &Session,
+    view: CaptureView,
+    attempt: Option<u32>,
+) -> Result<(), CaptureError> {
+    let latest = latest_number(session, view)?;
+    match attempt {
+        Some(attempt) if attempt != latest => Err(CaptureError::Conflict(format!(
+            "attempt {attempt} of the {view} view isn't being captured, attempt {latest} is"
+        ))),
+        _ => Ok(()),
     }
 }
 

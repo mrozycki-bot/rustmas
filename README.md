@@ -43,11 +43,9 @@ just ci
 
 Run `just` without arguments to list the individual checks. Linting everything
 requires the system libraries listed in the [CI workflow](.github/workflows/rust.yml),
-including OpenCV. If your OpenCV version is older than 4.11, or you don't have it
-at all, use one of these respectively:
+including OpenCV (version 4 or 5). If you don't have it, leave out the configurator:
 
 ```
-just opencv_features=opencv410 ci
 just skip_configurator=true ci
 ```
 

@@ -1,5 +1,5 @@
-//! What accepting an upload or skipping a light does to a session: which files get written and
-//! which step comes next. Everything here blocks.
+//! What accepting an upload, skipping a light or retaking its pictures does to a session: which
+//! files get written and which step comes next. Everything here blocks.
 //!
 //! `session.json` is written last, so that a failure or an interruption at any point leaves the
 //! expected step as it was, and the same step can be done again.
@@ -159,6 +159,25 @@ pub fn skip(
     let ((), step) = change(storage, id, session, view, |current| {
         current.attempt.skipped.insert(index);
         record(current.attempt, current.light_count, &NOT_DETECTED);
+        Ok(())
+    })?;
+    Ok(step)
+}
+
+/// Goes back to the off picture of a light whose off or on picture is expected, so that both are
+/// taken anew. Nothing has been measured for that light yet.
+pub fn retake(
+    storage: &Storage,
+    id: &SessionId,
+    session: Session,
+    view: CaptureView,
+    index: usize,
+) -> Result<CaptureStep, CaptureError> {
+    let ((), step) = change(storage, id, session, view, |current| {
+        current.attempt.step = CaptureStep::Light {
+            index,
+            picture: CapturePicture::Off,
+        };
         Ok(())
     })?;
     Ok(step)

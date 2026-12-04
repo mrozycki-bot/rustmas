@@ -224,6 +224,7 @@ JSON, errors as `{"error": "..."}`, trailing slashes like the rest of the API. T
 | `POST /capture/sessions/{id}/views/{view}/sync/` | Set the lights for the expected step again. |
 | `POST /capture/sessions/{id}/views/{view}/lights/{index}/off/` and `.../on/` | Upload a picture (raw body). |
 | `POST /capture/sessions/{id}/views/{view}/lights/{index}/skip/` | Skip a light. |
+| `POST /capture/sessions/{id}/views/{view}/lights/{index}/retake/` | *Added in the WP4 review.* Expect the off picture of this light again. |
 | `POST /capture/sessions/{id}/views/{view}/reference/` | Upload the reference picture. |
 | `GET` on the picture paths, plus `.../lights/{index}/marked/` and `.../debug/{stage}/` | Fetch saved pictures of the latest attempt. |
 | `GET /capture/sessions/{id}/views/{view}/csv/` | View measurements, as measured (rejections not applied). |
@@ -234,7 +235,17 @@ JSON, errors as `{"error": "..."}`, trailing slashes like the rest of the API. T
 | `POST /capture/sessions/{id}/apply/` | Release this session's lights if held, then replace the active points. 409 if another session is active. |
 | `POST /points/center/` | `{x, y, z}`; centre the **active** points (backup, write, reload). 409 while a session is active. |
 
-Step responses: `{step, lights_ready, light_error?, detection?: {index, x, y, confidence}}`.
+Step responses: `{attempt, step, lights_ready, light_error?, detection?: {index, x, y, confidence}}`.
+
+*Added in the WP4 review:*
+
+- `retake`: like `skip`, it needs an active session and the current view, not ready lights. If the
+  expected step is light `index`, `off` or `on`, the step becomes light `index` `off`, the lights are
+  set for it and the answer is a step response. Any other step gives 409. Repeating it is harmless.
+- `attempt` in step responses is the number of the attempt being captured. The picture uploads,
+  `skip` and `retake` take it as an optional query parameter `attempt` and answer 409 if it isn't
+  the latest attempt of the view, so that clients sharing a session don't mix attempts. Without it
+  they behave as before.
 
 `detected` means confidence above 0.3. `x`, `y`, `width` and `height` are pixels of the picture
 with its EXIF orientation applied. `reject` and `restore` give 400 for an index outside the light
@@ -386,6 +397,27 @@ real lights and real pictures. The choices left open by this plan are in section
 
 ### WP4: configurator rewrite
 
+Status 2026-12-04: implemented and reviewed. Built: the new `configurator` (commands of 4.7,
+OpenCV for the camera and the preview only), `webapi-client::capture` behind the `capture` feature,
+no more `opencv410` or `opencv_features`; `just ci` now also tests the configurator, and
+`skip_configurator=true` still leaves it out. Added after review: MJPEG streams are read undecoded
+and other streams refused (decoding inside the grab made old frames look new); the preview and a
+confirmation after the camera has been opened again; pictures of a light retaken when they don't
+belong together, with the new `retake` operation and the `attempt` parameter in the capture API;
+output files backed up and replaced through a temporary file; Ctrl-C while a stream is being opened;
+and asking instead of stopping on HTTP 413. Verified on macOS: `just ci`,
+`just skip_configurator=true ci`, clippy on all targets and the tests of the configurator,
+`webapi-client` and `webapi` with Rust 1.90.0, the wasm32 build of the WebUI, repeated test runs,
+and the configurator tests against OpenCV 5.1.0 and 4.14.0. Also end to end against the real backend
+with a mock HTTP light and a simulated camera on 127.0.0.1: full 3D and 2D captures, apply,
+centring, session commands, output backups, Ctrl-C (also while a stream is being opened) and resume,
+redo, failing lights, a backend restart or long outage, a short idle timeout, lost requests and
+answers, 413 from a proxy, broken, stalled, jittery (also with large noisy pictures, with both
+OpenCV versions), too fast and non-MJPEG streams, and a camera which comes back with another size.
+**Not verified:** a real camera (including Continuity Camera and how fresh its frames are), an MJPEG
+application on a real phone, the look and focus of the preview window, real lights, Linux and CI.
+The choices left open by this plan are in section 7.
+
 - Implement 4.7. Delete `capture.rs` math and `cv.rs` detection.
 - Remove the `opencv410` feature, `opencv_features` in the `justfile` and the CI argument (the
   version-dependent `cvt_color` call is gone). `skip_configurator` stays.
@@ -481,3 +513,70 @@ Choices made during implementation which this plan left open.
 - Uploads shorter than their `Content-Length` are rejected with 400 (actix treats an early close as the end of the body).
 - `idle_timeout_seconds: 0` is a startup error.
 - `POST /points/center/` is not safe to retry blindly: every call moves the points again.
+
+### WP4
+
+- Resuming captures an unfinished view again from its first light, as the camera may have moved.
+  Within one run the same attempt is continued after trouble which leaves its pictures valid. A redo
+  which was started but not finished is captured on resume even without `--redo`.
+- A fresh frame is taken so: wait for the lights to be confirmed plus the settle delay, drop the
+  first frame grabbed after that, then take the first one whose grab had to wait at least 15 ms (a
+  frame from a buffer doesn't). If none does within 3 s, a video file gives its next frame, while a
+  camera or stream fails (for example one faster than about 65 frames per second). A network which
+  is permanently slower than the stream cannot be noticed this way.
+- Streams are only read if they are MJPEG: with the FFmpeg backend they are not decoded while
+  grabbing, and the JPEG pictures are decoded afterwards; one without start and end markers is a
+  camera failure. Other codecs are refused rather than warned about, as delayed pictures (H.264
+  frame threading) cannot be noticed and would give wrong positions without any sign. Anything that
+  isn't an existing regular file or a `file:` URL counts as a camera or stream.
+- No picture is taken during the first second after the camera has been opened.
+- Camera failures are retried; after three in a row the camera is opened again (three failed
+  openings ask the user), the lights are turned gray, and the preview is shown until Return, which
+  only counts while a picture is shown. If the camera now delivers frames of another size, or a frame
+  of another size arrives at any time, the view is captured again from its first light after asking,
+  and the camera is opened once more first. Another camera of the same size is for the user to notice
+  in the preview.
+- Both pictures of a light are taken again (`retake`) if, since the off picture was taken, more than
+  60 s have passed, the camera was opened again or the user was asked something. While the lights
+  for an on picture aren't ready, age alone doesn't retake, so that a failing light reaches the skip.
+  After three retakes of one light for age alone the user is asked.
+- The "three failed attempts" before skipping a light are three `sync` calls answered with 503
+  (each about 10 s of retrying in the backend), after the upload answer which reported that the
+  lights weren't ready. They are counted per light: neither a success in between nor a retake starts
+  the count over. Requests without an answer don't count.
+- Other light failures (`aim`, `start`, other steps) ask the user after three attempts.
+- Uploads, `skip` and `retake` name the attempt. After an answered `start`, only the attempt of that
+  answer is captured.
+- An unreachable backend is retried for as long as it takes (pauses up to 5 s; Ctrl-C stops).
+  Before anything is captured, three attempts are made. If uploads or syncs keep getting no answer
+  from a backend which otherwise answers, the user is asked after ten.
+- Three refused requests in a row for a light step (400, 415, 422) ask the user, who can retry or
+  type `s` to skip the light. Backend failures (500) and eight conflicts (409) in a row ask too. A
+  picture refused as too large (413, usually a proxy) asks at once, and the same attempt goes on.
+- When there is a question and standard input is closed, the capture stops with a resume hint.
+- Ctrl-C waits up to 15 s for a request which is on its way, then releases. A second Ctrl-C quits
+  at once. Streams and video files are opened off the main thread, so Ctrl-C works meanwhile;
+  cameras of the computer are opened on the main thread, as macOS requires. Exit codes: 130 after
+  Ctrl-C, 1 after a failure.
+- The camera is opened, and has to deliver a frame, before a session is created. A session found
+  after a lost answer to creating it is only used if no view has been started in it.
+- With `--session`, a given `-n` has to match and `--debug-images` only warns. `--redo` needs
+  `--session`. `--server` works before and after the command.
+- At the end the lights are released, then the result is computed. With `--apply` it is applied
+  before the output file is written, so that the backend's backup has the old content even if that
+  file is the active points file. An existing output file is first copied to
+  `<name>.backup-<date>-<time>[-n].<extension>` next to it (before applying), and the new one is
+  written to a temporary file which is renamed over it; a link stays a link. A read-only file, one
+  which isn't a regular file, or a directory in which no file can be created is refused before
+  anything is captured. If applying fails, the file is written anyway; if both fail, both are told.
+- Skipped lights are listed from the detections of the view. Fewer than half of the lights
+  detected gives a warning.
+- `center` refuses an offset of zero. It is never repeated: after a lost answer the active points
+  are read to tell whether it has happened.
+- Client timeouts: 30 s, uploads of lights 60 s, the reference picture, `apply`, `center`, listing
+  and deleting 5 minutes. Redirects are not followed.
+- The `justfile` enables `rustmas-webapi-client/capture` itself, so that the client is linted and
+  tested without the configurator too.
+- Uploads are scaled down with OpenCV's area interpolation.
+- Added to the capture API in review (4.6): the `retake` operation, the optional `attempt` query
+  parameter of uploads, `skip` and `retake`, and `attempt` in step responses.

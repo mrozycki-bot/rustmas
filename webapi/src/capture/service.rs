@@ -5,7 +5,7 @@ use std::future::Future;
 use actix_web::{HttpRequest, HttpResponse, Scope, get, http::StatusCode, http::header, post, web};
 use log::error;
 use rustmas_light_detection::{DEBUG_STAGE_NAMES, PictureFormat};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use webapi_model::capture::{
     CaptureLightsRequest, CapturePicture, CaptureResult, CaptureView, CreateCaptureSessionRequest,
     MAX_CAPTURE_PICTURE_BYTES,
@@ -21,6 +21,25 @@ type Capture = web::Data<Logic>;
 
 /// The body of a picture upload, or why it couldn't be read.
 type Body = Result<web::Bytes, actix_web::Error>;
+
+/// The query of uploads, skips and retakes.
+#[derive(Deserialize)]
+struct AttemptQuery {
+    /// The attempt the client is capturing.
+    attempt: Option<u32>,
+}
+
+/// The query, or why it couldn't be read.
+type Query = Result<web::Query<AttemptQuery>, actix_web::Error>;
+
+/// The attempt a request names, if any.
+type Attempt = Result<Option<u32>, CaptureError>;
+
+fn named_attempt(query: Query) -> Attempt {
+    query
+        .map(|query| query.attempt)
+        .map_err(|e| CaptureError::InvalidInput(format!("invalid query: {e}")))
+}
 
 fn session_id(id: &str) -> Result<SessionId, CaptureError> {
     // No session can have an invalid ID.
@@ -183,12 +202,16 @@ async fn sync(path: web::Path<(String, String)>, capture: Capture) -> HttpRespon
 async fn upload_light(
     path: web::Path<(String, String, String)>,
     kind: CapturePicture,
+    attempt: Attempt,
     bytes: Result<web::Bytes, CaptureError>,
     capture: Capture,
 ) -> HttpResponse {
     change(async move {
         let (id, view, index) = light_path(&path.0, &path.1, &path.2)?;
-        capture.upload_light(&id, view, index, kind, bytes?).await
+        let attempt = attempt?;
+        capture
+            .upload_light(&id, view, index, kind, attempt, bytes?)
+            .await
     })
     .await
 }
@@ -196,30 +219,65 @@ async fn upload_light(
 #[post("/sessions/{id}/views/{view}/lights/{index}/off/")]
 async fn upload_off(
     path: web::Path<(String, String, String)>,
+    query: Query,
     request: HttpRequest,
     body: Body,
     capture: Capture,
 ) -> HttpResponse {
     let bytes = picture_body(&request, body);
-    upload_light(path, CapturePicture::Off, bytes, capture).await
+    upload_light(
+        path,
+        CapturePicture::Off,
+        named_attempt(query),
+        bytes,
+        capture,
+    )
+    .await
 }
 
 #[post("/sessions/{id}/views/{view}/lights/{index}/on/")]
 async fn upload_on(
     path: web::Path<(String, String, String)>,
+    query: Query,
     request: HttpRequest,
     body: Body,
     capture: Capture,
 ) -> HttpResponse {
     let bytes = picture_body(&request, body);
-    upload_light(path, CapturePicture::On, bytes, capture).await
+    upload_light(
+        path,
+        CapturePicture::On,
+        named_attempt(query),
+        bytes,
+        capture,
+    )
+    .await
 }
 
 #[post("/sessions/{id}/views/{view}/lights/{index}/skip/")]
-async fn skip(path: web::Path<(String, String, String)>, capture: Capture) -> HttpResponse {
+async fn skip(
+    path: web::Path<(String, String, String)>,
+    query: Query,
+    capture: Capture,
+) -> HttpResponse {
+    let attempt = named_attempt(query);
     change(async move {
         let (id, view, index) = light_path(&path.0, &path.1, &path.2)?;
-        capture.skip(&id, view, index).await
+        capture.skip(&id, view, index, attempt?).await
+    })
+    .await
+}
+
+#[post("/sessions/{id}/views/{view}/lights/{index}/retake/")]
+async fn retake(
+    path: web::Path<(String, String, String)>,
+    query: Query,
+    capture: Capture,
+) -> HttpResponse {
+    let attempt = named_attempt(query);
+    change(async move {
+        let (id, view, index) = light_path(&path.0, &path.1, &path.2)?;
+        capture.retake(&id, view, index, attempt?).await
     })
     .await
 }
@@ -227,14 +285,16 @@ async fn skip(path: web::Path<(String, String, String)>, capture: Capture) -> Ht
 #[post("/sessions/{id}/views/{view}/reference/")]
 async fn upload_reference(
     path: web::Path<(String, String)>,
+    query: Query,
     request: HttpRequest,
     body: Body,
     capture: Capture,
 ) -> HttpResponse {
     let bytes = picture_body(&request, body);
+    let attempt = named_attempt(query);
     change(async move {
         let (id, view) = view_path(&path.0, &path.1)?;
-        capture.upload_reference(&id, view, bytes?).await
+        capture.upload_reference(&id, view, attempt?, bytes?).await
     })
     .await
 }
@@ -412,6 +472,7 @@ pub fn service() -> Scope {
         .service(marked_picture)
         .service(debug_picture)
         .service(skip)
+        .service(retake)
         .service(upload_reference)
         .service(reference_picture)
         .service(raw_reference_picture)

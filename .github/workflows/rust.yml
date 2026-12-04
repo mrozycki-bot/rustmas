@@ -33,4 +33,4 @@ jobs:
             target/
           key: ${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-rust-${{ steps.toolchain.outputs.cachekey }}
       - name: Run checks
-        run: just opencv_features=opencv410 ci
+        run: just ci

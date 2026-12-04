@@ -211,9 +211,12 @@ pub struct CaptureSessionSummary {
     pub problem: Option<String>,
 }
 
-/// The answer to starting and syncing a view, and to every upload and skip.
+/// The answer to starting and syncing a view, and to every upload, skip and retake.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaptureStepResponse {
+    /// The attempt being captured. Name it in uploads, skips and retakes (`?attempt=`), so that
+    /// they are never applied to another one.
+    pub attempt: u32,
     /// The step expected now.
     pub step: CaptureStep,
     /// Whether the lights show what `step` needs. If not, `sync` before taking the next picture.

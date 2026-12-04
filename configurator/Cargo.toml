@@ -4,25 +4,15 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-rustmas-light-client = { path = "../light-client", default-features = false }
-lightfx = { path = "../lightfx" }
+rustmas-webapi-client = { path = "../webapi-client", features = ["capture"] }
+webapi-model = { path = "../webapi-model" }
 
-chrono = "0.4.30"
+chrono = { version = "0.4.30", default-features = false, features = ["clock"] }
 clap = { version = "4.0.8", features = ["derive", "string"] }
-csv = "1.1.6"
 indicatif = "0.17.1"
-itertools = "0.10.5"
 opencv = { version = "0.102.0", default-features = false, features = ["clang-runtime", "imgproc", "imgcodecs", "videoio", "highgui"] }
-serde = { version = "1.0", features = ["derive"] }
-nalgebra = "0.31.4"
-statistical = "1.0.0"
-tokio = { version = "1", features = ["full"] }
-
-log = "0.4.17"
-env_logger = "0.10.0"
-thiserror = "1.0.60"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 url = "2.5.4"
 
-[features]
-default = []
-opencv410 = []
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

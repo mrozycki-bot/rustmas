@@ -73,7 +73,11 @@ Pictures
   camera allows it: the light is found as the largest difference between the two pictures of a
   pair.
 * Take a picture only after the response which set the lights has arrived, and then wait a moment
-  (the configurator uses 100 ms by default) for the lights and the camera to catch up.
+  (the configurator uses 100 ms by default) for the lights and the camera to catch up. Make sure
+  that the camera really delivers a picture taken after that, and not one which has been waiting in
+  a buffer.
+* Take the two pictures of a light shortly after each other. If much time has passed since the off
+  picture, or the camera or anything else may have changed, [retake](#retake) both.
 
 The capture protocol
 --------------------
@@ -121,11 +125,21 @@ All of these must hold, otherwise the answer is 409 and nothing changes:
 
 * the session is active,
 * the view is the current one (the one started last),
+* the attempt, [if the request names it](#naming-the-attempt), is the latest one of the view,
 * the step matches the expected one,
 * the lights are ready.
 
 Starting a view while another one is unfinished is allowed. The unfinished attempt is kept but
 ignored: going back to that view needs a new `start`.
+
+### Naming the attempt
+
+The answers to `start`, `sync`, uploads, `skip` and `retake` give the number of the `attempt` being
+captured. Uploads, `skip` and `retake` take it as the query parameter `attempt`, for example
+`.../lights/3/off/?attempt=2`. If it isn't the latest attempt of the view, the answer is 409 and
+nothing changes: the view has been started again, for example by another client sharing the
+session, and pictures of the two attempts must not be mixed. The parameter is optional, without it
+a change applies to the latest attempt, but clients should send it.
 
 Endpoints
 ---------
@@ -144,6 +158,7 @@ Endpoints
 | `POST /capture/sessions/{id}/views/{view}/lights/{index}/off/` | [Upload the off picture](#uploads) |
 | `POST /capture/sessions/{id}/views/{view}/lights/{index}/on/` | [Upload the on picture](#uploads) |
 | `POST /capture/sessions/{id}/views/{view}/lights/{index}/skip/` | [Skip a light](#skip) |
+| `POST /capture/sessions/{id}/views/{view}/lights/{index}/retake/` | [Take both pictures of a light again](#retake) |
 | `POST /capture/sessions/{id}/views/{view}/reference/` | [Upload the reference picture](#uploads) |
 | `GET /capture/sessions/{id}/views/{view}/lights/{index}/off/` | [Saved picture](#saved-pictures) |
 | `GET /capture/sessions/{id}/views/{view}/lights/{index}/on/` | [Saved picture](#saved-pictures) |
@@ -292,7 +307,7 @@ curl -X POST $SERVER/capture/sessions/$ID/views/front/sync/
 ```
 
 ```json
-{"step": {"type": "light", "index": 0, "picture": "off"}, "lights_ready": true}
+{"attempt": 1, "step": {"type": "light", "index": 0, "picture": "off"}, "lights_ready": true}
 ```
 
 * `start` begins a new attempt at the view, also if it was complete or unfinished, and makes it the
@@ -304,15 +319,17 @@ curl -X POST $SERVER/capture/sessions/$ID/views/front/sync/
 ### Uploads
 
 ```sh
-curl -X POST --data-binary @off.jpg $SERVER/capture/sessions/$ID/views/front/lights/0/off/
-curl -X POST --data-binary @on.jpg  $SERVER/capture/sessions/$ID/views/front/lights/0/on/
-curl -X POST --data-binary @all.jpg $SERVER/capture/sessions/$ID/views/front/reference/
+VIEW=$SERVER/capture/sessions/$ID/views/front
+curl -X POST --data-binary @off.jpg "$VIEW/lights/0/off/?attempt=1"
+curl -X POST --data-binary @on.jpg  "$VIEW/lights/0/on/?attempt=1"
+curl -X POST --data-binary @all.jpg "$VIEW/reference/?attempt=1"
 ```
 
 The answer to the on picture of a light:
 
 ```json
 {
+  "attempt": 1,
   "step": {"type": "light", "index": 1, "picture": "off"},
   "lights_ready": true,
   "detection": {"index": 0, "x": 812, "y": 433, "confidence": 0.84}
@@ -328,12 +345,26 @@ which takes longer than other uploads, the more so the more lights there are.
 ### Skip
 
 ```sh
-curl -X POST $SERVER/capture/sessions/$ID/views/front/lights/17/skip/
+curl -X POST "$SERVER/capture/sessions/$ID/views/front/lights/17/skip/?attempt=1"
 ```
 
 Records light 17 as not detected and moves on, for example when it fails to light up. The index
 must be the one of the expected step (off or on). Needs an active session and the current view, but
 not ready lights. The response is a step response as above.
+
+### Retake
+
+```sh
+curl -X POST "$SERVER/capture/sessions/$ID/views/front/lights/17/retake/?attempt=1"
+```
+
+Makes the off picture of light 17 the expected step again, so that both its pictures are taken
+anew, and sets the lights for it. For when the off picture which has been uploaded shouldn't be
+compared with an on picture taken now: much time has passed, or the camera has been restarted or
+touched. The index must be the one of the expected step (off or on), otherwise the answer is 409.
+Repeating it is harmless. Needs an active session and the current view, but not ready lights. The
+response is a step response as above: like an upload, an accepted retake is answered with 200 even
+if the lights couldn't be set.
 
 ### Saved pictures
 
@@ -498,9 +529,9 @@ Errors
 
 | Status | Meaning |
 |---|---|
-| 400 | Invalid input: bad JSON, a light index beyond the light count, a view the session doesn't have, a light count out of range, an upload which arrived incomplete. |
+| 400 | Invalid input: bad JSON or query, a light index beyond the light count, a view the session doesn't have, a light count out of range, an upload which arrived incomplete. |
 | 404 | No such session, picture or endpoint. |
-| 409 | The request doesn't fit the state: wrong step, view or light; session not active; lights not ready; another session active; the lights are reserved; another request changed the lights while this one was waiting for them; `reject` or `restore` for another attempt than the latest completed one. |
+| 409 | The request doesn't fit the state: wrong step, view, light or attempt; session not active; lights not ready; another session active; the lights are reserved; another request changed the lights while this one was waiting for them; `reject` or `restore` for another attempt than the latest completed one. |
 | 413 | The body is larger than 15 MB. (A reverse proxy can have a lower limit.) |
 | 415 | The upload is neither JPEG nor PNG. |
 | 422 | A picture which cannot be decoded, is larger than 4096 pixels on a side or differs in size from the attempt; a missing view; too few detections; damaged data stored on the backend. |
@@ -520,14 +551,15 @@ Writing a client
 * **After a 409, or after a lost response**, read the session status and continue from there. Never
   resend an old picture without checking the step.
   1. `activate` if the session isn't active.
-  2. While uploading or skipping: `current_view` must be the view being captured, and
+  2. While uploading, skipping or retaking: `current_view` must be the view being captured, and
      `latest.attempt` of its entry in `views` the attempt you started. If so and `latest.step` is
      `complete`, the view is done. If not so, the attempt is no longer being captured: `start` again.
   3. After a `start` whose response was lost, or which answered 409 because another request changed
      the lights, the new attempt may or may not exist. It does if `current_view` is the view,
      `latest.attempt` is higher than it was before the `start` (so note it before) and `latest.step`
      isn't `complete`. Otherwise `start` again, or you would carry on with an earlier, unfinished
-     attempt, taken from another camera position.
+     attempt, taken from another camera position. After a `start` which was answered, carry on only
+     if `latest.attempt` is the `attempt` of that answer.
   4. Otherwise `sync` if the lights aren't ready, and take a **new** picture for the expected step.
 * A lost response to **creating** a session leaves an active session behind, and creating another
   one answers 409. Find it in the list.
@@ -535,6 +567,15 @@ Writing a client
   disconnects.
 * After `lights_ready: false`, call `sync`. If it keeps failing for an `on` step, `skip` that light.
   For other steps, ask the user to check the lights.
+* [Name the attempt](#naming-the-attempt) in every upload, `skip` and `retake`.
+* Before uploading an `on` picture, [retake](#retake) the light if its off picture is old (the
+  configurator allows 60 seconds), if the camera has been restarted since, if the user has had to do
+  something in between, or if you don't know how the off picture was taken. Count the failures to set
+  the lights of an `on` step per light, so that retaking doesn't start the count over.
+* All pictures of a view must be taken by the same camera from the same place. If the camera has been
+  restarted, have the user confirm that before going on.
+* 413 from a reverse proxy means that its limit for request bodies is too low. Nothing has changed:
+  the attempt can be continued once the limit is raised.
 * If `on` answers 422 because the stored off picture can't be used, `skip` the light or `start` the
   view again.
 * Release the session when done or when the user cancels, so that the animation resumes at once.

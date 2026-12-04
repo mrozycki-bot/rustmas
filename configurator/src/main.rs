@@ -1,318 +1,310 @@
-mod capture;
-mod cv;
+//! Captures the positions of the lights: takes pictures with a camera and uploads them to the
+//! Rustmas backend, which drives the lights and computes the positions.
 
-use std::{error::Error, path::PathBuf};
+mod api;
+mod camera;
+mod commands;
+mod console;
+mod output;
+mod session;
+mod studio;
 
-use capture::{Capturer, WithConfidence};
-use clap::{Parser, Subcommand};
-use cv::Camera;
-use itertools::Itertools;
-use log::{debug, info};
-use nalgebra::Vector3;
-use rustmas_light_client::{
-    ByteOrder, LightsConfig, LightsEndpoint, TtyLightsConfig, combined::CombinedLightClient,
-};
+use std::{path::PathBuf, process::ExitCode, time::Duration};
+
+use clap::{Args, Parser, Subcommand};
+use rustmas_webapi_client::capture::CaptureClient;
 use url::Url;
+use webapi_model::capture::{CaptureKind, CaptureView, CenterPointsRequest};
 
-#[derive(Debug, thiserror::Error)]
-#[error("Configurator error: {message}")]
-pub struct ConfiguratorError {
-    pub message: String,
-}
+use crate::{
+    camera::Source,
+    console::{INTERRUPTED_EXIT_CODE, Interrupt, Ui},
+    session::{Capture, DEFAULT_SERVER, Options, Stop},
+    studio::Studio,
+};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Cli {
+    /// Address of the Rustmas backend. Behind the nginx setup it ends in /api/
+    #[arg(long, global = true, value_name = "URL", default_value = DEFAULT_SERVER, value_parser = server_url)]
+    server: Url,
     #[command(subcommand)]
-    command: Commands,
+    command: Command,
 }
 
 #[derive(Subcommand, Debug)]
-enum Commands {
-    /// Get the difference of two pictures (mostly for demo purposes)
-    Difference {
-        #[arg(short, long, num_args = 2, value_name = "JPG_PATH")]
-        pictures: Vec<PathBuf>,
-        #[arg(short, long, default_value = std::env::current_dir().unwrap_or(".".into()).into_os_string())]
-        output_dir: PathBuf,
-    },
-
-    /// Capture 3D coordinates of lights by measuring from 4 sides
-    Capture {
-        #[arg(short, long, default_value = "lights.csv")]
-        output: String,
-        #[arg(short, long)]
-        lights_endpoint: Option<String>,
-        #[arg(short, long)]
-        camera: Option<String>,
-        #[arg(short, long, default_value_t = 500)]
-        number_of_lights: usize,
-        #[arg(short, long, default_value_t = false)]
-        save_pictures: bool,
-        #[arg(long = "left")]
-        left_coordinates: Option<String>,
-        #[arg(long = "right")]
-        right_coordinates: Option<String>,
-        #[arg(long = "front")]
-        front_coordinates: Option<String>,
-        #[arg(long = "back")]
-        back_coordinates: Option<String>,
-    },
-    /// Capture 2D coordinates of lights by measuring from 1 side
-    Capture2d {
-        #[arg(short, long, default_value = "lights_2d.csv")]
-        output: String,
-        #[arg(short, long)]
-        lights_endpoint: Option<String>,
-        #[arg(short, long)]
-        camera: Option<String>,
-        #[arg(short, long, default_value_t = 500)]
-        number_of_lights: usize,
-        #[arg(short, long, default_value_t = false)]
-        save_pictures: bool,
-        #[arg(long = "override")]
-        override_coordinates: Option<String>,
-    },
-    /// Merge measurements taken from 4 perspectives to produce 3D coordinates
-    Merge {
-        #[arg(short, long, default_value = "lights.csv")]
-        output: String,
-        #[arg(long = "left")]
-        left_coordinates: String,
-        #[arg(long = "right")]
-        right_coordinates: String,
-        #[arg(long = "front")]
-        front_coordinates: String,
-        #[arg(long = "back")]
-        back_coordinates: String,
-    },
-    /// Translate lights in 3D space to match tree's center
+enum Command {
+    /// Capture 3D positions of the lights by taking pictures from 4 sides
+    Capture(CaptureArgs),
+    /// Capture 2D positions of lights which are laid out flat, from 1 side
+    #[command(name = "capture2d")]
+    Capture2d(CaptureArgs),
+    /// Move the center of the tree to the origin of the active points
     Center {
-        #[arg(short, long, default_value = "lights.csv")]
-        input: String,
-        #[arg(short, long, default_value = "lights.csv")]
-        output: String,
-        #[arg(short, long, default_value_t = 0.0)]
+        /// Where the center of the tree is now, along x
+        #[arg(short, default_value_t = 0.0, allow_negative_numbers = true, value_parser = coordinate)]
         x: f64,
-        #[arg(short, long, default_value_t = 0.0)]
+        /// Where the center of the tree is now, along y
+        #[arg(short, default_value_t = 0.0, allow_negative_numbers = true, value_parser = coordinate)]
         y: f64,
-        #[arg(short, long, default_value_t = 0.0)]
+        /// Where the center of the tree is now, along z
+        #[arg(short, default_value_t = 0.0, allow_negative_numbers = true, value_parser = coordinate)]
         z: f64,
     },
+    /// Make the result of a capture session the active points
+    Apply {
+        /// The session whose result to apply
+        #[arg(long, value_name = "ID")]
+        session: String,
+    },
+    /// Look after the capture sessions stored on the backend
+    Sessions {
+        #[command(subcommand)]
+        command: SessionsCommand,
+    },
 }
 
-fn capturer_from_options(
-    lights_endpoint: Option<String>,
+#[derive(Subcommand, Debug)]
+enum SessionsCommand {
+    /// List the sessions
+    List,
+    /// Delete a session with all its pictures. There is no undo
+    Delete { id: String },
+}
+
+#[derive(Args, Debug)]
+struct CaptureArgs {
+    /// Index of a camera of this computer, or a video file or stream URL [default: 0]
+    #[arg(short, long)]
     camera: Option<String>,
-    number_of_lights: usize,
-) -> Result<Capturer, Box<dyn Error>> {
-    let camera = if let Some(Ok(index)) = camera.as_ref().map(|s| s.parse::<i32>()) {
-        Camera::new_local(index)?
-    } else if let Some(path) = camera {
-        info!("Using camera from file: {}", path);
-        Camera::new_from_file(&path)?
-    } else {
-        info!("Using default camera");
-        Camera::new_default()?
-    };
-
-    let light_client_config = lights_endpoint
-        .and_then(|endpoint| {
-            if endpoint.starts_with("http://")
-                || endpoint.starts_with("tcp://")
-                || endpoint.starts_with("udp://")
-            {
-                let Ok(url) = Url::parse(&endpoint) else {
-                    eprintln!("Invalid url: {endpoint}");
-                    return None;
-                };
-                Some(LightsEndpoint::Remote(url))
-            } else {
-                Some(LightsEndpoint::Tty(TtyLightsConfig::Detect))
-            }
-        })
-        .map(|endpoint| LightsConfig {
-            endpoint,
-            byte_order: ByteOrder::Rgb,
-        })
-        .into_iter()
-        .collect_vec();
-
-    let light_client = CombinedLightClient::builder()
-        .with_config(&light_client_config)?
-        .build();
-
-    Ok(Capturer::new(light_client, camera, number_of_lights))
+    /// Number of lights [default: 500, or that of the resumed session]
+    #[arg(short, long, value_name = "COUNT")]
+    number_of_lights: Option<usize>,
+    /// Resume a session: completed views are kept
+    #[arg(long, value_name = "ID")]
+    session: Option<String>,
+    /// Capture a completed view of the resumed session again (can be repeated)
+    #[arg(long, value_name = "VIEW", requires = "session", value_parser = view)]
+    redo: Vec<CaptureView>,
+    /// Where to save the positions. An existing file is backed up next to it first [default:
+    /// lights.csv, or lights_2d.csv for capture2d]
+    #[arg(short, long, value_name = "PATH")]
+    output: Option<PathBuf>,
+    /// Also make the result the active points of the backend
+    #[arg(long)]
+    apply: bool,
+    /// How long to wait after setting the lights before taking a picture. Raise it if the camera
+    /// lags behind
+    #[arg(long, value_name = "MILLISECONDS", default_value_t = 100)]
+    settle_ms: u64,
+    /// Have the backend keep the intermediate pictures of every detection (needs much more space)
+    #[arg(long)]
+    debug_images: bool,
 }
 
-async fn capture_or_read_coordinates(
-    capturer: &mut Capturer,
-    side: &str,
-    save_pictures: bool,
-    coordinates_path: Option<String>,
-) -> Result<Vec<WithConfidence<(f64, f64)>>, Box<dyn Error>> {
-    if let Some(coordinates_path) = coordinates_path {
-        debug!("Reading {} side positions from {}", side, coordinates_path);
-        Capturer::read_coordinates_from_file(&coordinates_path)
-    } else {
-        capturer
-            .wait_for_perspective(
-                format!("Position camera to capture lights from the {side}").as_str(),
-            )
-            .await?;
-        let coords = capturer.capture_perspective(side, save_pictures).await?;
-        debug!("Captured positions from the {side}: {:?}", coords);
-        Ok(coords)
+fn server_url(value: &str) -> Result<Url, String> {
+    let mut url = Url::parse(value).map_err(|e| e.to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || !url.has_host() {
+        return Err("expected an address like http://localhost:8081/".to_owned());
+    }
+    if !url.path().ends_with('/') {
+        let path = format!("{}/", url.path());
+        url.set_path(&path);
+    }
+    Ok(url)
+}
+
+fn view(value: &str) -> Result<CaptureView, String> {
+    CaptureView::from_name(value).ok_or_else(|| "expected front, right, back or left".to_owned())
+}
+
+fn coordinate(value: &str) -> Result<f64, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|value: &f64| value.is_finite())
+        .ok_or_else(|| "expected a number".to_owned())
+}
+
+impl CaptureArgs {
+    fn options(&self, kind: CaptureKind, server: Url) -> Options {
+        let default_output = match kind {
+            CaptureKind::ThreeD => "lights.csv",
+            CaptureKind::TwoD => "lights_2d.csv",
+        };
+        let mut redo = Vec::new();
+        for &view in &self.redo {
+            if !redo.contains(&view) {
+                redo.push(view);
+            }
+        }
+        Options {
+            kind,
+            light_count: self.number_of_lights,
+            session: self.session.clone(),
+            redo,
+            output: self.output.clone().unwrap_or_else(|| default_output.into()),
+            apply: self.apply,
+            settle: Duration::from_millis(self.settle_ms),
+            debug_images: self.debug_images,
+            server,
+        }
     }
 }
 
+async fn capture(client: CaptureClient, args: CaptureArgs, kind: CaptureKind) -> Result<(), Stop> {
+    let options = args.options(kind, client.server().clone());
+    output::check(&options.output).map_err(Stop::Failed)?;
+    let interrupt = Interrupt::listen();
+    let studio = Studio::new(Source::parse(args.camera.as_deref()));
+    Capture::new(client, studio, interrupt, options).run().await
+}
+
+async fn run(cli: Cli) -> Result<(), Stop> {
+    let client = CaptureClient::new(cli.server).map_err(|e| Stop::Failed(e.to_string()))?;
+    let mut ui = Ui::default();
+    let outcome = match cli.command {
+        Command::Capture(args) => return capture(client, args, CaptureKind::ThreeD).await,
+        Command::Capture2d(args) => return capture(client, args, CaptureKind::TwoD).await,
+        Command::Center { x, y, z } => {
+            commands::center(&client, &mut ui, CenterPointsRequest { x, y, z }).await
+        }
+        Command::Apply { session } => commands::apply(&client, &mut ui, &session).await,
+        Command::Sessions {
+            command: SessionsCommand::List,
+        } => commands::list_sessions(&client, &mut ui).await,
+        Command::Sessions {
+            command: SessionsCommand::Delete { id },
+        } => commands::delete_session(&client, &mut ui, &id).await,
+    };
+    outcome.map_err(Stop::Failed)
+}
+
+// The future of `block_on` runs on the main thread, which the preview window needs.
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
-    env_logger::init();
-
-    let cli = Cli::parse();
-
-    match cli.command {
-        Commands::Difference {
-            pictures,
-            output_dir,
-        } => {
-            // since num_args is set to 2, clap will make sure there are two paths provided
-            let before = cv::Picture::from_file(&pictures[0])?;
-            let after = cv::Picture::from_file(&pictures[1])?;
-
-            if !output_dir.exists() {
-                std::fs::create_dir_all(&output_dir)?;
-            }
-            if !output_dir.is_dir() {
-                Err(ConfiguratorError {
-                    message: "Wrong output dir!".to_owned(),
-                })?;
-            }
-
-            let coords = cv::find_light_from_diff_with_output(&before, &after, Some(output_dir))?;
-            println!(
-                "Found coords: x:{},y:{}, confidence: {}",
-                coords.inner.0, coords.inner.1, coords.confidence
-            );
-
-            Ok(())
+async fn main() -> ExitCode {
+    match run(Cli::parse()).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(Stop::Interrupted) => ExitCode::from(INTERRUPTED_EXIT_CODE),
+        Err(Stop::Failed(reason)) => {
+            eprintln!("Error: {reason}");
+            ExitCode::FAILURE
         }
-        Commands::Capture {
-            output,
-            number_of_lights,
-            camera,
-            lights_endpoint,
-            save_pictures,
-            left_coordinates,
-            right_coordinates,
-            front_coordinates,
-            back_coordinates,
-        } => {
-            let mut capturer = capturer_from_options(lights_endpoint, camera, number_of_lights)?;
-            let front = capture_or_read_coordinates(
-                &mut capturer,
-                "front",
-                save_pictures,
-                front_coordinates,
-            )
-            .await?;
-            let right = capture_or_read_coordinates(
-                &mut capturer,
-                "right",
-                save_pictures,
-                right_coordinates,
-            )
-            .await?;
-            let back =
-                capture_or_read_coordinates(&mut capturer, "back", save_pictures, back_coordinates)
-                    .await?;
-            let left =
-                capture_or_read_coordinates(&mut capturer, "left", save_pictures, left_coordinates)
-                    .await?;
+    }
+}
 
-            let light_positions = Capturer::merge_perspectives(front, right, back, left);
-            let light_positions = Capturer::interpolate_gaps(light_positions);
-            let light_positions =
-                Capturer::mark_outliers_by_distance(light_positions, |a, b| a.metric_distance(b));
-            let light_positions = Capturer::interpolate_gaps(light_positions);
-            let light_positions = Capturer::extrapolate_ends(light_positions);
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
 
-            debug!("Mapped 3D light positions: {:?}", &light_positions);
-            Capturer::save_3d_coordinates(output, &light_positions)?;
+    use super::*;
 
-            Ok(())
+    fn parse(arguments: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(["rustmas-configurator"].iter().chain(arguments).copied())
+    }
+
+    fn capture_options(arguments: &[&str]) -> Options {
+        let cli = parse(arguments).unwrap();
+        match cli.command {
+            Command::Capture(args) => args.options(CaptureKind::ThreeD, cli.server),
+            Command::Capture2d(args) => args.options(CaptureKind::TwoD, cli.server),
+            command => panic!("not a capture command: {command:?}"),
         }
-        Commands::Capture2d {
-            output,
-            lights_endpoint,
-            camera,
-            number_of_lights,
-            save_pictures,
-            override_coordinates,
-        } => {
-            let mut capturer = capturer_from_options(lights_endpoint, camera, number_of_lights)?;
-            let coords = capture_or_read_coordinates(
-                &mut capturer,
-                "2d",
-                save_pictures,
-                override_coordinates,
-            )
-            .await?;
-            let light_positions = coords
-                .iter()
-                .map(|x| WithConfidence::<Vector3<f64>> {
-                    inner: Vector3::<f64>::new(x.inner.0, -x.inner.1, 0.0),
-                    confidence: x.confidence,
-                })
-                .collect();
-            let light_positions = Capturer::interpolate_gaps(light_positions);
-            let light_positions = Capturer::extrapolate_ends(light_positions);
+    }
 
-            Capturer::save_3d_coordinates(output, &light_positions)?;
-            Ok(())
+    #[test]
+    fn the_command_line_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn capture_has_the_documented_defaults() {
+        let options = capture_options(&["capture"]);
+        assert_eq!(options.server.as_str(), "http://localhost:8081/");
+        assert_eq!(options.light_count, None);
+        assert_eq!(options.session, None);
+        assert_eq!(options.output, PathBuf::from("lights.csv"));
+        assert_eq!(options.settle, Duration::from_millis(100));
+        assert!(!options.apply && !options.debug_images);
+
+        let options = capture_options(&["capture2d"]);
+        assert_eq!(options.kind, CaptureKind::TwoD);
+        assert_eq!(options.output, PathBuf::from("lights_2d.csv"));
+    }
+
+    #[test]
+    fn capture_takes_its_options() {
+        let options = capture_options(&[
+            "capture",
+            "--server",
+            "http://pi.local/api",
+            "-c",
+            "1",
+            "-n",
+            "50",
+            "--session",
+            "123",
+            "--redo",
+            "back",
+            "--redo",
+            "front",
+            "--redo",
+            "back",
+            "-o",
+            "out.csv",
+            "--apply",
+            "--settle-ms",
+            "250",
+            "--debug-images",
+        ]);
+
+        assert_eq!(options.server.as_str(), "http://pi.local/api/");
+        assert_eq!(options.light_count, Some(50));
+        assert_eq!(options.session.as_deref(), Some("123"));
+        assert_eq!(options.redo, [CaptureView::Back, CaptureView::Front]);
+        assert_eq!(options.output, PathBuf::from("out.csv"));
+        assert_eq!(options.settle, Duration::from_millis(250));
+        assert!(options.apply && options.debug_images);
+    }
+
+    #[test]
+    fn redoing_a_view_needs_a_session() {
+        assert!(parse(&["capture", "--redo", "front"]).is_err());
+        assert!(parse(&["capture", "--session", "1", "--redo", "top"]).is_err());
+    }
+
+    #[test]
+    fn the_server_has_to_be_an_http_address() {
+        for server in ["localhost:8081", "ftp://host/", "nonsense"] {
+            assert!(parse(&["--server", server, "sessions", "list"]).is_err());
         }
-        Commands::Merge {
-            output,
-            left_coordinates,
-            right_coordinates,
-            front_coordinates,
-            back_coordinates,
-        } => {
-            let left = Capturer::read_coordinates_from_file(&left_coordinates)?;
-            let right = Capturer::read_coordinates_from_file(&right_coordinates)?;
-            let front = Capturer::read_coordinates_from_file(&front_coordinates)?;
-            let back = Capturer::read_coordinates_from_file(&back_coordinates)?;
+    }
 
-            let light_positions = Capturer::merge_perspectives(front, right, back, left);
-            let light_positions = Capturer::interpolate_gaps(light_positions);
-            let light_positions =
-                Capturer::mark_outliers_by_distance(light_positions, |a, b| a.metric_distance(b));
-            let light_positions = Capturer::interpolate_gaps(light_positions);
-            let light_positions = Capturer::extrapolate_ends(light_positions);
+    #[test]
+    fn center_takes_negative_numbers() {
+        let cli = parse(&["center", "-x", "0.08", "-z", "-0.12"]).unwrap();
 
-            debug!("Mapped 3D light positions: {:?}", &light_positions);
-            Capturer::save_3d_coordinates(output, &light_positions)?;
+        assert!(matches!(
+            cli.command,
+            Command::Center { x, y, z } if x == 0.08 && y == 0.0 && z == -0.12
+        ));
+        assert!(parse(&["center", "-x", "nan"]).is_err());
+        assert!(parse(&["center", "-y", "inf"]).is_err());
+    }
 
-            Ok(())
-        }
-        Commands::Center {
-            input,
-            output,
-            x,
-            y,
-            z,
-        } => {
-            let points = Capturer::load_3d_coordinates(input)?
-                .into_iter()
-                .map(|point| WithConfidence {
-                    inner: point - Vector3::new(x, y, z),
-                    confidence: 1.0,
-                })
-                .collect_vec();
-            Capturer::save_3d_coordinates(output, &points)?;
-
-            Ok(())
+    #[test]
+    fn removed_commands_and_options_are_gone() {
+        for arguments in [
+            &["merge"][..],
+            &["difference"],
+            &["capture", "-l", "http://127.0.0.1/"],
+            &["capture", "-s"],
+            &["capture", "--front", "front.csv"],
+            &["capture2d", "--override", "front.csv"],
+            &["center", "--input", "lights.csv"],
+        ] {
+            assert!(parse(arguments).is_err(), "{arguments:?}");
         }
     }
 }

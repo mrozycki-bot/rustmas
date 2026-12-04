@@ -7,14 +7,20 @@ edition = "2024"
 webapi-model = { path = "../webapi-model", features = ["yew"] }
 
 reqwest = { version = "0.11.12", features = ["json"] }
-serde = "1.0.193"
+serde = { version = "1.0.193", features = ["derive"] }
+serde_json = { version = "1.0", optional = true }
 thiserror = "1.0.60"
 url = "2.5.0"
 
 web-sys = { version = "0.3.60", features = ["FormData"], optional = true }
 gloo-net = { version = "0.6.0", optional = true }
 
+[dev-dependencies]
+tokio = { version = "1.27.0", features = ["io-util", "macros", "net", "rt", "sync"] }
+
 [features]
 default = []
+# The light capture API, for clients which take the pictures.
+capture = ["dep:serde_json"]
 visualizer = []
 js = ["dep:web-sys", "dep:gloo-net"]
