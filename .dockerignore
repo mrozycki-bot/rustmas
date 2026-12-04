@@ -1,4 +1,4 @@
 target
-captures
+**/captures
 webui/dist
 docker

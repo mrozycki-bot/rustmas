@@ -42,6 +42,9 @@ Conventions
 * All paths below are relative to the backend, for example `http://localhost:8081`. Behind the
   nginx setup from [DEPLOYMENT.md](DEPLOYMENT.md) they start with `/api`.
 * **Trailing slashes matter.**
+* Send `Content-Length: 0` with a `POST` which has no body (with curl: `-d ''`, as in the examples).
+  Over HTTP/1.0 the backend answers 400 without it, and a proxy may talk HTTP/1.0 to the backend:
+  nginx 1.26 and 1.27 do, unless configured as in [`nginx.example`](deployment/nginx.example).
 * Requests and responses are JSON, except for pictures and CSV files. JSON requests need
   `Content-Type: application/json`.
 * Errors have a status code and the body `{"error": "message"}`. A successful response never has
@@ -269,9 +272,9 @@ disk), deleting fails too, with 500. `complete` means that every view has a comp
 ### Activate, release, delete
 
 ```sh
-curl -X POST $SERVER/capture/sessions/$ID/activate/
-curl -X POST $SERVER/capture/sessions/$ID/release/
-curl -X POST $SERVER/capture/sessions/$ID/delete/
+curl -X POST -d '' $SERVER/capture/sessions/$ID/activate/
+curl -X POST -d '' $SERVER/capture/sessions/$ID/release/
+curl -X POST -d '' $SERVER/capture/sessions/$ID/delete/
 ```
 
 * `activate` takes the lights and answers with the session status. It can be repeated. It always
@@ -292,7 +295,7 @@ sessions doesn't.
 ### Aim
 
 ```sh
-curl -X POST $SERVER/capture/sessions/$ID/views/front/aim/
+curl -X POST -d '' $SERVER/capture/sessions/$ID/views/front/aim/
 ```
 
 Turns all lights of the session gray. Needs an active session. Leaves `lights_ready: false` and
@@ -302,8 +305,8 @@ didn't accept the frame.
 ### Start and sync
 
 ```sh
-curl -X POST $SERVER/capture/sessions/$ID/views/front/start/
-curl -X POST $SERVER/capture/sessions/$ID/views/front/sync/
+curl -X POST -d '' $SERVER/capture/sessions/$ID/views/front/start/
+curl -X POST -d '' $SERVER/capture/sessions/$ID/views/front/sync/
 ```
 
 ```json
@@ -345,7 +348,7 @@ which takes longer than other uploads, the more so the more lights there are.
 ### Skip
 
 ```sh
-curl -X POST "$SERVER/capture/sessions/$ID/views/front/lights/17/skip/?attempt=1"
+curl -X POST -d '' "$SERVER/capture/sessions/$ID/views/front/lights/17/skip/?attempt=1"
 ```
 
 Records light 17 as not detected and moves on, for example when it fails to light up. The index
@@ -355,7 +358,7 @@ not ready lights. The response is a step response as above.
 ### Retake
 
 ```sh
-curl -X POST "$SERVER/capture/sessions/$ID/views/front/lights/17/retake/?attempt=1"
+curl -X POST -d '' "$SERVER/capture/sessions/$ID/views/front/lights/17/retake/?attempt=1"
 ```
 
 Makes the off picture of light 17 the expected step again, so that both its pictures are taken
@@ -480,7 +483,7 @@ two found lights on different pixels, among other things); the message names the
 ### Apply
 
 ```sh
-curl -X POST $SERVER/capture/sessions/$ID/apply/
+curl -X POST -d '' $SERVER/capture/sessions/$ID/apply/
 ```
 
 ```json
@@ -587,8 +590,8 @@ ID=$(curl -s -X POST $SERVER/capture/sessions/ -H 'Content-Type: application/jso
   -d '{"kind": "2d", "light_count": 2}' | jq -r .id)
 VIEW=$SERVER/capture/sessions/$ID/views/front
 
-curl -X POST $VIEW/aim/          # position the camera
-curl -X POST $VIEW/start/
+curl -X POST -d '' $VIEW/aim/    # position the camera
+curl -X POST -d '' $VIEW/start/
 for i in 0 1; do
   curl -X POST --data-binary @off_$i.jpg $VIEW/lights/$i/off/
   curl -X POST --data-binary @on_$i.jpg $VIEW/lights/$i/on/
@@ -596,7 +599,7 @@ done
 curl -X POST --data-binary @all.jpg $VIEW/reference/
 
 curl $SERVER/capture/sessions/$ID/result/
-curl -X POST $SERVER/capture/sessions/$ID/apply/
+curl -X POST -d '' $SERVER/capture/sessions/$ID/apply/
 ```
 
 Stored data and configuration

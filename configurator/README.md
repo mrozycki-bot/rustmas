@@ -34,9 +34,10 @@ Before you start
 
 You need:
 
-- A running Rustmas backend whose `Rustmas.yaml` lists your lights under `controller.lights` (see
-  [the example](../Rustmas.example.yaml)). The configurator warns if the backend has no lights
-  configured.
+- A running Rustmas backend (see [local setup](../webapi/README.md), [Docker](../docker/README.md)
+  or the [deployment guide](../webapi/DEPLOYMENT.md)) whose `Rustmas.yaml` lists your lights under
+  `controller.lights` (see [the example](../Rustmas.example.yaml)). The configurator warns if the
+  backend has no lights configured.
 - A camera connected to the computer which runs the configurator: built in, USB, an iPhone used as
   a Continuity Camera on macOS, or a phone with an IP camera application.
 - A way to look at your tree from four sides: move the camera around the tree, or rotate the tree.
@@ -49,7 +50,7 @@ cargo run --release --bin rustmas-configurator -- <command> [options]
 
 If the backend isn't on the same computer, add `--server http://<address>:8081/` to every command.
 With the nginx setup from the [deployment guide](../webapi/DEPLOYMENT.md), the address ends in
-`/api/`, for example `--server http://raspberrypi.local/api/`. The default is
+`/api/`, for example `--server http://rustmaspi.local/api/`. The default is
 `http://localhost:8081/`.
 
 ### Choosing the camera
@@ -115,7 +116,9 @@ Note that `lights.csv` is also the name of the points file in the
 [example configuration](../Rustmas.example.yaml). If the configurator saves to the very file the
 backend reads, for example when both are run from the root of the repository, the backend uses the
 new positions from its next restart on, whether or not they have been applied. Choose another file
-with `-o` if that is not what you want.
+with `-o` if that is not what you want. With the [Docker setup](../docker/README.md#capturing-light-positions),
+if the configurator has saved to the mounted file, restart the backend before applying or centering
+again.
 
 ### Options of `capture` and `capture2d`
 
@@ -154,7 +157,8 @@ check that it is the right camera in the same place, then press Return. If it no
 of another size, the direction has to be captured again from its first light.
 
 If uploading fails because the pictures are too large (HTTP 413), a reverse proxy in front of the
-backend has too low a limit: for nginx set `client_max_body_size 15m;`, reload it and press Return.
+backend has too low a limit: for nginx set `client_max_body_size 15m;` (as the
+[example configuration](../webapi/deployment/nginx.example) does), reload it and press Return.
 
 Ctrl-C stops the capture, gives the lights back and prints the ID of the session. This can take a
 moment: a request which is on its way is waited for up to 15 seconds, and while a camera of the
@@ -191,7 +195,8 @@ again afterwards.
 
 ### Managing sessions
 
-Sessions and their pictures stay on the backend until deleted, and can take a few gigabytes each:
+Sessions and their pictures stay on the backend until deleted, and can take
+[a few gigabytes](../webapi/DEPLOYMENT.md#disk-space) each:
 
 ```
 cargo run --release --bin rustmas-configurator -- sessions list

@@ -156,6 +156,53 @@ async fn the_address_of_the_server_can_have_a_path() {
 }
 
 #[tokio::test]
+async fn posts_without_content_give_their_length() {
+    let (url, mut requests) = server("200 OK", "application/json", "null").await;
+    let client = CaptureClient::new(url).unwrap();
+    let view = CaptureView::Back;
+
+    // The answer fits only some of these, which doesn't matter here.
+    client.activate_session("1").await.ok();
+    client.release_session("1").await.ok();
+    client.delete_session("1").await.ok();
+    client.aim("1", view).await.ok();
+    client.start_view("1", view).await.ok();
+    client.sync_view("1", view).await.ok();
+    client.skip_light("1", view, 2, None).await.ok();
+    client.skip_light("1", view, 2, Some(3)).await.ok();
+    client.retake_light("1", view, 2, None).await.ok();
+    client.retake_light("1", view, 2, Some(3)).await.ok();
+    client.apply_session("1").await.ok();
+
+    for expected in [
+        "activate/",
+        "release/",
+        "delete/",
+        "views/back/aim/",
+        "views/back/start/",
+        "views/back/sync/",
+        "views/back/lights/2/skip/",
+        "views/back/lights/2/skip/?attempt=3",
+        "views/back/lights/2/retake/",
+        "views/back/lights/2/retake/?attempt=3",
+        "apply/",
+    ] {
+        let request = requests.recv().await.unwrap();
+        assert_eq!(
+            request.request_line,
+            format!("POST /capture/sessions/1/{expected} HTTP/1.1")
+        );
+        let lengths: Vec<&str> = request
+            .headers
+            .lines()
+            .filter(|line| line.starts_with("content-length:"))
+            .collect();
+        assert_eq!(lengths, ["content-length: 0"], "{expected}");
+        assert!(request.body.is_empty());
+    }
+}
+
+#[tokio::test]
 async fn requests_with_json_say_so() {
     let (url, mut requests) =
         server("409 Conflict", "application/json", r#"{"error":"busy"}"#).await;

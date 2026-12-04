@@ -15,11 +15,21 @@ server {
     }
 
     location /api/ {
-        proxy_pass http://localhost:8081/;
+        # WebAPI listens on IPv4 only, while localhost would be tried as [::1] first.
+        proxy_pass http://127.0.0.1:8081/;
+        # nginx may talk HTTP/1.0 to WebAPI unless told otherwise, and WebAPI then refuses every
+        # POST without a Content-Length.
+        proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_buffering off;
         proxy_redirect off;
+
+        # Pictures of the light capture API are up to 15 MB, nginx allows 1 MB by default.
+        client_max_body_size 15m;
+        # On a slow computer, completing a view or applying a capture may take longer than the
+        # 60 s which nginx waits by default. The configurator waits up to 5 minutes.
+        proxy_read_timeout 300s;
     }
 }

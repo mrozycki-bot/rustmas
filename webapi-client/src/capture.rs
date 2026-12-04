@@ -188,7 +188,7 @@ impl CaptureClient {
     ) -> Result<CaptureStepResponse> {
         let path = format!("views/{view}/lights/{index}/skip/");
         let request = self.session_path(Method::POST, id, &path, self.timeouts.request)?;
-        json(naming(request, attempt)).await
+        json(without_content(naming(request, attempt))).await
     }
 
     /// Goes back to the off picture of a light whose off or on picture is expected, so that both
@@ -202,7 +202,7 @@ impl CaptureClient {
     ) -> Result<CaptureStepResponse> {
         let path = format!("views/{view}/lights/{index}/retake/");
         let request = self.session_path(Method::POST, id, &path, self.timeouts.request)?;
-        json(naming(request, attempt)).await
+        json(without_content(naming(request, attempt))).await
     }
 
     pub async fn upload_reference(
@@ -289,6 +289,7 @@ impl CaptureClient {
         self.request(method, &format!("capture/sessions/{id}/{path}"), timeout)
     }
 
+    /// A request about a session which sends nothing.
     async fn session_request<T: DeserializeOwned>(
         &self,
         method: Method,
@@ -296,7 +297,11 @@ impl CaptureClient {
         path: &str,
         timeout: Duration,
     ) -> Result<T> {
-        json(self.session_path(method, id, path, timeout)?).await
+        let mut request = self.session_path(method.clone(), id, path, timeout)?;
+        if method == Method::POST {
+            request = without_content(request);
+        }
+        json(request).await
     }
 }
 
@@ -306,6 +311,12 @@ fn naming(request: RequestBuilder, attempt: Option<u32>) -> RequestBuilder {
         Some(attempt) => request.query(&[("attempt", attempt)]),
         None => request,
     }
+}
+
+/// For a POST which sends nothing. reqwest leaves its length out, even with an empty body, and
+/// the backend refuses such a request over HTTP/1.0, which a proxy in front of it may talk.
+fn without_content(request: RequestBuilder) -> RequestBuilder {
+    request.header(header::CONTENT_LENGTH, 0).body(Vec::new())
 }
 
 fn with_json(request: RequestBuilder, body: &impl Serialize) -> RequestBuilder {

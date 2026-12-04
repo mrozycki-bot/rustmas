@@ -1,4 +1,4 @@
-FROM rust:alpine3.20 AS build-backend
+FROM rust:1.90.0-alpine3.20 AS build-backend
 WORKDIR /build_rustmas
 RUN apk add musl-dev && apk add libressl-dev && rustup target add wasm32-wasip2
 COPY . .
@@ -12,7 +12,7 @@ RUN set -e; \
 		cd -; \
 	done
 	
-FROM rust:alpine3.20 AS rustmas-backend
+FROM rust:1.90.0-alpine3.20 AS rustmas-backend
 WORKDIR /rustmas
 RUN mkdir -p ./target/release && mkdir -p ./target/animations
 COPY --from=build-backend /build_rustmas/target/release/rustmas-webapi ./target/release

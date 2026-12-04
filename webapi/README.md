@@ -17,7 +17,8 @@ Local development without Docker
 
 ### Installing necessary tools
 
-If you don't already have a Rust toolchain installed, you can install it using rustup:
+The dependencies of Rustmas need at least Rust 1.88 (CI uses 1.90.0). If you don't already have a
+Rust toolchain installed, you can install it using rustup:
 
 ```
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -70,6 +71,13 @@ file. Simply make a copy of it and adjust it however you need.
 
 ```
 cp Rustmas.example.yaml Rustmas.yaml
+```
+
+WebAPI also needs the CSV file with the light positions, which the configuration points to, in order
+to start. Unless you have captured your own, copy the example:
+
+```
+cp lights.csv.example lights.csv
 ```
 
 ### Building animations
@@ -142,6 +150,16 @@ you may choose to omit it:
 ```
 trunk serve --features local
 ```
+
+Capturing light positions
+-------------------------
+
+WebAPI also finds the positions of the lights: a client takes pictures, and WebAPI drives the lights,
+stores the pictures, computes the positions and, on request, makes them the active ones without a
+restart. The client for this is the [configurator](../configurator/README.md); the HTTP API is
+described in [CAPTURE_API.md](CAPTURE_API.md). While a capture session holds the lights, changing the
+animation or its parameters is refused. Sessions are stored in the `captures` directory, which the
+optional `capture` section of `Rustmas.yaml` can change.
 
 Deployment
 ----------

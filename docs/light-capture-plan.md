@@ -1,6 +1,7 @@
 # Plan: light capture in the web backend (step 1)
 
-Written 2026-12-03 for implementation agents. Base branch: `fix/known-issues`.
+Written 2026-12-03 for implementation agents. The work is on `feature/configurator-api`, which
+branched from `fix/known-issues`.
 
 ## 1. Goal and scope
 
@@ -38,6 +39,9 @@ software or give wrong results; don't spend much effort on deliberately maliciou
 | Test data | The owner will hand historical captures to the implementation agents. |
 
 ## 3. Facts checked while planning
+
+These describe the code before the work packages. Several have changed since, see their status
+paragraphs in section 5.
 
 - The configurator does **not build** on the development Mac: Homebrew has OpenCV 5.1.0 and the
   locked `opencv` crate 0.95.1 cannot compile against it, even with
@@ -290,7 +294,7 @@ sessions   list | delete ID
 ## 5. Work packages
 
 Each ends with `just skip_configurator=true ci` passing; WP0 and WP4 also need a full `just ci`.
-Also check with Rust 1.90.0 (not installed on the Mac: ask before installing it, or rely on CI).
+Also check with Rust 1.90.0 (a rustup toolchain on the Mac since the work packages).
 
 WP0, WP1 and WP2 are independent. WP3 needs WP1 and WP2. WP4 needs WP0 and WP3. WP5 and WP6 follow.
 WP0, WP1 and WP3 all touch `Cargo.lock`.
@@ -425,6 +429,41 @@ The choices left open by this plan are in section 7.
 
 ### WP5: deployment and documentation
 
+Status 2026-12-04: implemented. Both dockerfiles use Rust 1.90.0, `compose.yaml` mounts `captures`,
+`.dockerignore` excludes `captures` at any depth, the nginx example allows 15 MB uploads and slow
+answers, and the READMEs, `DEPLOYMENT.md` and `CLAUDE.md` describe capturing. Two changes to the
+frontend image were needed which have nothing to do with capturing: `trunk` is installed with
+`--locked`, as without it its dependency `lightningcss` no longer compiled, and the build tools are
+compiled with less memory (section 7). Verified on the Mac: `just ci`; and with Docker Desktop
+(arm64), `docker/build.sh` builds both images (through a separate builder with a memory limit); the
+backend image holds all 31 animations, and each could be switched to; with `compose.yaml` (ports
+changed, temporary files, `lights: []`) a 3D session with synthetic pictures over HTTP, rejecting and
+restoring, apply (the rename over the mounted points file fails with `EBUSY`, it is overwritten in
+place and the animation reloaded) and centering; sessions, backups, applied points and the animation
+list survived restarting and recreating the container; the frontend image serves its files. Behind
+nginx 1.27.3 and 1.26.3 a 4 MB upload got 413 with the old example and was accepted with the new
+one, which lets a body of exactly 15 MiB through to the backend and not one byte more. **Not
+verified:** x86_64, a Linux host (ownership of the mounted directory, SELinux), the Pi,
+`proxy_read_timeout` with a slow backend, the deployment guide followed from start to end, the WebUI
+in a browser and CI. The choices left open by this plan are in section 7.
+
+Fixed after review, 2026-12-04: a capture through the nginx example failed, as nginx talked HTTP/1.0
+to the backend, which refuses the `POST`s without a body which the capture client sent without
+`Content-Length` (both sides changed, section 7); the root ownership of `captures/` on Linux is
+documented; and smaller corrections of the documentation and the example. Verified with the release
+configurator and a native `--no-default-features` backend, through nginx 1.26.3 in a container with
+the example configuration (only the upstream host changed), a mock HTTP light and a simulated camera
+on 127.0.0.1: 2D and 3D captures with `--apply`, with failing lights (`sync`, `skip`) and an
+interrupted camera (`retake`), `apply --session`, `center`, `sessions list` and `delete`. The same
+passed with the client change reverted and with the configuration without the fix; with neither,
+`activate`, `release` and `delete` got 400. On nginx 1.26.3 and 1.27.3 `curl -X POST` without `-d ''`
+got 400 through the configuration without the fix. With the existing backend image and volumes in
+Docker Desktop's Linux VM (not a Linux host): another user could neither remove nor create files in
+the `sessions/` and `backups/` which the container had made, a backend run as that user answered 500
+to creating a session, applying and centering until `chown -R`; nginx tried `localhost` as `[::1]`
+first; and after a points file mounted by itself had been replaced, centering reported success and
+the new points were gone after a restart.
+
 - `webapi/deployment/nginx.example`: `client_max_body_size 15m` for `/api/` (nginx default is 1 MB).
 - `docker/compose.yaml`: volume for the captures directory. Both dockerfiles: pin the builder to an
   explicit Rust version of at least 1.88 (`image` 0.25.10 needs it). `rust:alpine3.20` is no longer
@@ -445,7 +484,8 @@ its `README.txt`).
 
 - Detection, Rust against that code: same verdict for all 1400 lights; 1207 of 1210 confident
   positions within 3 px (99.75%), maximum 5.8 px; confidence within one level.
-- Current configurator (`opencv` 0.102.0) against that code, both on OpenCV 4.14.0: identical.
+- The configurator of that day (`opencv` 0.102.0, before WP4) against that code, both on OpenCV
+  4.14.0: identical.
 - Positions: `compute_3d` output is byte identical to the old `merge` on the same view files.
 - The original view CSVs differ from the regenerated ones because they were computed before the
   pictures were saved as JPEG, and they contain hand edits (below). Not an exact reference.
@@ -580,3 +620,44 @@ Choices made during implementation which this plan left open.
 - Uploads are scaled down with OpenCV's area interpolation.
 - Added to the capture API in review (4.6): the `retake` operation, the optional `attempt` query
   parameter of uploads, `skip` and `retake`, and `attempt` in step responses.
+
+### WP5
+
+- The images use `rust:1.90.0-alpine3.20`: the version CI pins, on the Alpine release used before.
+  The runtime stage of the backend image keeps using the same image as its builder. `wasm-bindgen-cli`
+  and `wasm-opt` are still installed without `--locked`, as they built.
+- The build tools of the frontend image are compiled with `CARGO_PROFILE_RELEASE_LTO=false` and
+  `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`: they only run while the image is built. Measured with the
+  builder limited to 3.5 GB of memory and 4 CPUs: the `trunk` crate, with the settings of its own
+  release profile (fat LTO, one codegen unit), stayed at about 3.3 GB, thrashing at the limit, and
+  had not finished after more than two hours. With more memory those settings were not tried. With
+  the new ones the three tools were installed in about 8 minutes, with the limit raised to 6.5 GB and
+  6 CPUs; the builder reached that limit (which counts the file cache) without anything being killed
+  for lack of memory. Less memory was not tried with the new settings. The backend image built within
+  3.5 GB and 4 CPUs.
+- The captures volume is a bind mount of `captures/` in the root of the repository, like the other
+  mounts, rather than a named volume: backups and pictures are at hand on the host.
+  `capture.path` has to keep its default.
+- The backend container still runs as root. On Linux everything it creates in `captures/` therefore
+  belongs to root, even below a directory made with `mkdir -p captures`: the user needs `sudo` to
+  remove files there, and a backend run natively from the root of the repository, which uses the same
+  directory, cannot create sessions or backups, so apply and centering fail until
+  `sudo chown -R "$USER" captures`. `docker/README.md` says so; the user the container runs as is
+  left as it was.
+- The points file stays mounted by itself, so apply and centering overwrite it in place. The backups
+  are on the captures volume, so they survive the container. If the file is replaced on the host, the
+  backend needs a restart; this is documented, not changed.
+- nginx: `client_max_body_size 15m` (the limit of the backend) and `proxy_read_timeout 300s` (the
+  longest timeout of the configurator), both for `/api/` only. Request buffering stays on. The limit
+  covers all of `/api/`, so plugin installs through nginx, which its default of 1 MB limited before,
+  now reach the backend's own limit of 10 MB for `/animations/install/`.
+- A `POST` without `Content-Length` over HTTP/1.0 is refused by actix with 400, and the example
+  configuration let nginx 1.26 and 1.27 talk HTTP/1.0 to the backend. Both sides are changed: the
+  example sets `proxy_http_version 1.1`, and the capture client sends an empty body with
+  `Content-Length: 0` (reqwest 0.11.27 leaves the header out even for an empty body), so that it also
+  works behind an older configuration or another such proxy. The backend is unchanged.
+  `CAPTURE_API.md` tells other clients to send the header, and its `curl` examples do.
+- The example passes requests to `127.0.0.1:8081` instead of `localhost:8081`, as the backend listens
+  on IPv4 only and nginx tries `[::1]` first.
+- The disk space in `DEPLOYMENT.md` repeats the estimate of section 6, checked against the sizes of
+  synthetic 1080p pictures only. WP6 measures real ones.

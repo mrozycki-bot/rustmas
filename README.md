@@ -27,9 +27,13 @@ For instructions on how to build and run Rustmas, see [webapi/README.md](webapi/
 
 If you are using physical lights, you need to connect them to a Raspberry Pi Pico W running
 [pico-w-neopixel-server](http://github.com/krzmaz/pico-w-neopixel-server) or
-[pico-usb-neopixel-driver](https://github.com/krzmaz/pico-usb-neopixel-driver), and configure their
-positions using [our configurator](configurator/README.md). This will produce a CSV file with light
-positions. Alternatively you can use the visualizer for testing with the [example CSV file](lights.csv.example).
+[pico-usb-neopixel-driver](https://github.com/krzmaz/pico-usb-neopixel-driver), and capture their
+positions with [our configurator](configurator/README.md). It takes pictures with a camera and
+uploads them to the running Rustmas backend, which drives the lights, finds them in the pictures and
+computes their positions. The configurator saves these to a CSV file, and the backend can start
+using them right away. Other clients can do the same through the
+[capture API](webapi/CAPTURE_API.md). Without physical lights you can use the visualizer for testing
+with the [example CSV file](lights.csv.example).
 
 ### Running checks
 
@@ -63,8 +67,8 @@ Deployment
 ----------
 
 If you would like to use Rustmas to control your Christmas lights, you will first need to
-[configure your lights](configurator/README.md) and then [deploy our web application](webapi/DEPLOYMENT.md)
-to a local server.
+[deploy our web application](webapi/DEPLOYMENT.md) to a local server and then
+[capture the positions of your lights](configurator/README.md) with it.
 
 Attribution
 -----------
