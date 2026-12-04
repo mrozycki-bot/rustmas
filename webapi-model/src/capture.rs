@@ -1,0 +1,307 @@
+//! Types of the light capture API (`/capture/` and `/points/`). The protocol is described in
+//! `webapi/CAPTURE_API.md`.
+//!
+//! Success bodies must not have a field called `error`, because [`crate::ApiResponse`] would take
+//! them for errors.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+/// Largest number of lights in a session. Longer frames don't fit the light protocol, whose length
+/// field is a 16-bit number of bytes.
+pub const MAX_CAPTURE_LIGHT_COUNT: usize = 21_845;
+
+/// Largest accepted size of an uploaded picture, in bytes.
+pub const MAX_CAPTURE_PICTURE_BYTES: usize = 15 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaptureKind {
+    /// Four views, which are combined into 3D positions.
+    #[serde(rename = "3d")]
+    ThreeD,
+    /// Only the front view, for a flat layout.
+    #[serde(rename = "2d")]
+    TwoD,
+}
+
+impl CaptureKind {
+    /// The views a session of this kind consists of, in the order they are normally captured.
+    pub fn views(self) -> &'static [CaptureView] {
+        match self {
+            CaptureKind::ThreeD => &[
+                CaptureView::Front,
+                CaptureView::Right,
+                CaptureView::Back,
+                CaptureView::Left,
+            ],
+            CaptureKind::TwoD => &[CaptureView::Front],
+        }
+    }
+}
+
+/// A side the lights are measured from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureView {
+    Front,
+    Right,
+    Back,
+    Left,
+}
+
+impl CaptureView {
+    /// The name used in paths and in JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            CaptureView::Front => "front",
+            CaptureView::Right => "right",
+            CaptureView::Back => "back",
+            CaptureView::Left => "left",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        CaptureKind::ThreeD
+            .views()
+            .iter()
+            .copied()
+            .find(|view| view.name() == name)
+    }
+}
+
+impl fmt::Display for CaptureView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// One of the two pictures taken of every light.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CapturePicture {
+    /// All lights off.
+    Off,
+    /// Only the measured light on.
+    On,
+}
+
+/// What a view expects next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CaptureStep {
+    /// A picture of one light.
+    Light {
+        index: usize,
+        picture: CapturePicture,
+    },
+    /// The reference picture, with all lights on.
+    Reference,
+    /// Nothing: the view is complete.
+    Complete,
+}
+
+impl fmt::Display for CaptureStep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CaptureStep::Light {
+                index,
+                picture: CapturePicture::Off,
+            } => write!(f, "the off picture of light {index}"),
+            CaptureStep::Light {
+                index,
+                picture: CapturePicture::On,
+            } => write!(f, "the on picture of light {index}"),
+            CaptureStep::Reference => f.write_str("the reference picture"),
+            CaptureStep::Complete => f.write_str("nothing, as the view is complete"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreateCaptureSessionRequest {
+    pub kind: CaptureKind,
+    pub light_count: usize,
+    #[serde(default)]
+    pub debug_images: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureSessionStatus {
+    pub id: String,
+    pub kind: CaptureKind,
+    pub light_count: usize,
+    pub debug_images: bool,
+    /// UTC, in RFC 3339 format.
+    pub created_at: String,
+    /// Whether this session holds the lights.
+    pub active: bool,
+    /// Whether the lights show what the expected step of the current view needs.
+    pub lights_ready: bool,
+    /// Why the lights are not ready, if setting them failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_error: Option<String>,
+    /// Number of physical light controllers of the backend. With none, nothing lights up.
+    pub physical_endpoints: usize,
+    /// The view which was started last.
+    pub current_view: Option<CaptureView>,
+    /// All views of the session.
+    pub views: Vec<CaptureViewStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureViewStatus {
+    pub view: CaptureView,
+    /// The latest attempt, if the view has been started.
+    pub latest: Option<CaptureAttemptStatus>,
+    /// The latest completed attempt, which results and reviewing use. It differs from `latest`
+    /// while a view is being redone.
+    pub completed: Option<CaptureAttemptStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureAttemptStatus {
+    pub attempt: u32,
+    /// The expected step.
+    pub step: CaptureStep,
+    /// Lights found with a confidence above 0.3, rejected ones included. `null` if the stored
+    /// measurements cannot be read, see `problem`.
+    pub detected: Option<usize>,
+    /// Lights which were skipped.
+    pub skipped: usize,
+    /// Lights whose detection has been rejected.
+    pub rejected: usize,
+    /// Why the stored measurements cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureSessionList {
+    /// Oldest first.
+    pub sessions: Vec<CaptureSessionSummary>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureSessionState {
+    /// Holds the lights.
+    Active,
+    Inactive,
+    /// The stored data cannot be read. The session can only be deleted.
+    Damaged,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureSessionSummary {
+    pub id: String,
+    pub state: CaptureSessionState,
+    /// `null` for a damaged session, like the other optional fields.
+    pub kind: Option<CaptureKind>,
+    pub light_count: Option<usize>,
+    pub created_at: Option<String>,
+    /// Views with a completed attempt.
+    pub completed_views: Vec<CaptureView>,
+    /// Whether every view of the session has a completed attempt.
+    pub complete: bool,
+    /// Total size of the files of the session, in bytes.
+    pub size_bytes: u64,
+    /// Why the session is damaged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+/// The answer to starting and syncing a view, and to every upload and skip.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureStepResponse {
+    /// The step expected now.
+    pub step: CaptureStep,
+    /// Whether the lights show what `step` needs. If not, `sync` before taking the next picture.
+    pub lights_ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_error: Option<String>,
+    /// What was found, after the on picture of a light.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detection: Option<CaptureDetection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureDetection {
+    pub index: usize,
+    pub x: usize,
+    pub y: usize,
+    pub confidence: f64,
+}
+
+/// The detections of the latest completed attempt of a view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureViewDetections {
+    /// The attempt these belong to. It changes when the view is redone.
+    pub attempt: u32,
+    /// Size of the pictures of the attempt, with their EXIF orientation applied.
+    pub width: u32,
+    pub height: u32,
+    /// One entry for every light, in order.
+    pub detections: Vec<CaptureLightDetection>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureLightDetection {
+    pub index: usize,
+    pub x: usize,
+    pub y: usize,
+    pub confidence: f64,
+    /// Whether the confidence is above 0.3.
+    pub detected: bool,
+    pub skipped: bool,
+    pub rejected: bool,
+}
+
+/// Lights whose detections are to be rejected or restored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureLightsRequest {
+    pub lights: Vec<usize>,
+    /// The attempt whose detections the client has looked at. If given and the latest completed
+    /// attempt of the view is another one, nothing changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureResult {
+    /// The position of every light. A light without a position is at `(-1, -1, -1)`.
+    pub points: Vec<(f64, f64, f64)>,
+}
+
+/// Subtracted from every active point.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CenterPointsRequest {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+/// The answer to replacing the active points.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplacePointsResponse {
+    /// Number of active points now.
+    pub point_count: usize,
+    /// Where the previous points file has been copied to, as a path on the backend.
+    pub backup: String,
+    /// What happened to the running animation.
+    pub animation: AnimationReload,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum AnimationReload {
+    /// No animation was running.
+    NoAnimation,
+    /// The animation was started again with the new points and the parameter values it had.
+    Reloaded { animation_id: String },
+    /// The animation could not be started with the new points, so it has been turned off.
+    TurnedOff {
+        animation_id: String,
+        reason: String,
+    },
+}

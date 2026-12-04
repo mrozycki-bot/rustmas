@@ -1,6 +1,16 @@
 # path to an sqlite database, for parameter storage
 database_path: db.sqlite
 
+# capturing light positions (optional, these are the defaults)
+capture:
+  # directory for capture sessions with all their pictures, and for backups of
+  # the points file. A session of 500 lights can take a few gigabytes
+  path: captures
+
+  # how long after its last request an active capture session gives the lights
+  # back to the animation. The session and its pictures are kept
+  idle_timeout_seconds: 600
+
 controller:
   # path to CSV file with light positions
   points_path: lights.csv

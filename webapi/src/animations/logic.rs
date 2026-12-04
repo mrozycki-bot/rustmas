@@ -3,7 +3,9 @@ use std::path::Path;
 
 use log::warn;
 use rustmas_animator::{AnimationFactory, AnimationFactoryError, ControllerError};
-use webapi_model::{Animation, Configuration, ListAnimationsResponse, ParameterValue};
+use webapi_model::{
+    Animation, Configuration, ListAnimationsResponse, ParameterValue, capture::AnimationReload,
+};
 
 use crate::animations;
 use crate::config::RustmasConfig;
@@ -123,6 +125,65 @@ impl Logic {
         controller: &mut rustmas_animator::Controller,
     ) -> Result<(), LogicError> {
         Ok(controller.turn_off().await?)
+    }
+
+    /// Replaces the points which animations are created with from now on.
+    pub fn set_points(&self, points: Vec<(f64, f64, f64)>) {
+        self.animation_factory.set_points(points);
+    }
+
+    /// Creates the running animation anew, so that it gets the current points, and gives it the
+    /// parameter values it has now, whether saved or not. If that isn't possible, the animation is
+    /// turned off, as it would keep using the old points.
+    pub async fn recreate(&self, controller: &mut rustmas_animator::Controller) -> AnimationReload {
+        let Some(animation_id) = controller.current_animation_id().await else {
+            return AnimationReload::NoAnimation;
+        };
+        match self.try_recreate(&animation_id, controller).await {
+            Ok(()) => AnimationReload::Reloaded { animation_id },
+            Err(reason) => {
+                warn!("Failed to reload animation {animation_id}, turning it off: {reason}");
+                if let Err(e) = controller.turn_off().await {
+                    warn!("Failed to turn off animation {animation_id}: {e}");
+                }
+                AnimationReload::TurnedOff {
+                    animation_id,
+                    reason,
+                }
+            }
+        }
+    }
+
+    async fn try_recreate(
+        &self,
+        animation_id: &str,
+        controller: &mut rustmas_animator::Controller,
+    ) -> Result<(), String> {
+        let values = controller
+            .get_parameter_values()
+            .await
+            .map_err(|e| format!("cannot read its parameters: {e}"))?;
+        let db_plugin = self
+            .storage
+            .fetch_by_id(animation_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("it is not on the list of animations anymore")?;
+        let mut plugin = self
+            .animation_factory
+            .make_from_path(&db_plugin.path)
+            .await
+            .map_err(|e| e.to_string())?;
+        // Before switching, so that it never renders with other values.
+        plugin
+            .set_parameters(&values)
+            .await
+            .map_err(|e| format!("cannot set its parameters: {e}"))?;
+        controller
+            .switch_animation(plugin)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub async fn discover(

@@ -7,6 +7,7 @@ edition = "2024"
 rustmas-animator = { path = "../animator", default-features = false }
 lightfx = { path = "../lightfx" }
 webapi-model = { path = "../webapi-model" }
+rustmas-light-detection = { path = "../light-detection" }
 animation-wrapper = { path = "../animation-wrapper", default-features = false }
 animation-api = { path = "../animation-api" }
 
@@ -19,9 +20,9 @@ async-stream = "0.3.5"
 config = "0.14.1"
 futures-core = "0.3.28"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite"] }
-tokio = "1.27.0"
+tokio = { version = "1.27.0", features = ["rt", "sync", "time"] }
 toml = "0.8.19"
 
 log = "0.4.17"
@@ -29,6 +30,17 @@ env_logger = "0.10.0"
 thiserror = "2.0.7"
 anyhow = "1.0.94"
 itertools = "0.13.0"
+chrono = "0.4.30"
+
+[dev-dependencies]
+animation-wrapper = { path = "../animation-wrapper", default-features = false, features = [
+    "wrap",
+] }
+async-trait = "0.1.83"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+reqwest = { version = "0.11.12", features = ["json"] }
+tokio = { version = "1.27.0", features = ["io-util", "macros", "net", "test-util"] }
+wat = "1.235.0"
 
 [features]
 default = ["midi", "audio"]

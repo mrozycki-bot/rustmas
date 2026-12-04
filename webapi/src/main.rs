@@ -1,8 +1,12 @@
 mod animations;
+mod capture;
 mod config;
 mod db;
 mod events;
+mod files;
 mod parameters;
+mod points;
+mod requests;
 #[cfg(test)]
 mod reservation_tests;
 mod visualizer;
@@ -11,7 +15,6 @@ use ::config::Config;
 use actix_cors::Cors;
 use config::RustmasConfig;
 use db::SharedDbConnection;
-use itertools::Itertools;
 use log::{error, info};
 use rustmas_animator::points_from_path;
 use std::error::Error;
@@ -41,25 +44,28 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let (sender, receiver) = mpsc::channel::<lightfx::Frame>(1);
 
     info!("Starting controller");
-    // Workaround for points not being managed by controller anymore,
-    // until we have a separate config service, which will take this over
-    let points = web::Data::new(
-        points_from_path(&config.controller.points_path)?
-            .into_iter()
-            .map(|(x, y, z)| (x as f32, y as f32, z as f32))
-            .collect_vec(),
-    );
+    let points = web::Data::new(points::PointsStore::new(
+        config.controller.points_path.clone(),
+        config.capture.path.join("backups"),
+        points_from_path(&config.controller.points_path)?,
+    ));
 
-    let controller = {
-        let controller = rustmas_animator::Controller::from_config(
-            &config.controller,
-            Some(sender),
-            points.len(),
-        )
-        .inspect_err(|e| error!("Could not start animations controller: {e}"))?;
+    let controller = rustmas_animator::Controller::from_config(
+        &config.controller,
+        Some(sender),
+        points.current().len(),
+    )
+    .inspect_err(|e| error!("Could not start animations controller: {e}"))?;
+    let endpoint_count = controller.endpoint_count();
+    let controller = web::Data::new(Mutex::new(controller));
 
-        web::Data::new(Mutex::new(controller))
-    };
+    let capture = web::Data::new(capture::Logic::new(
+        &config.capture,
+        endpoint_count,
+        controller.clone(),
+        points.clone(),
+        animations.clone(),
+    ));
 
     let visualizer_service = visualizer::service_factory(receiver);
 
@@ -69,11 +75,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .service(events::service())
             .service(animations::service())
             .service(parameters::service())
+            .service(capture::service())
+            .service(points::service())
             .service(visualizer_service())
             .app_data(controller.clone())
             .app_data(parameters.clone())
             .app_data(animations.clone())
             .app_data(points.clone())
+            .app_data(capture.clone())
     })
     .bind(("0.0.0.0", 8081))?
     .run()

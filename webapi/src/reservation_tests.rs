@@ -18,8 +18,10 @@ use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::{
-    AnimationController, animations, config::RustmasConfig, db::SharedDbConnection, events,
-    parameters,
+    AnimationController, animations,
+    config::{CaptureConfig, RustmasConfig},
+    db::SharedDbConnection,
+    events, parameters,
 };
 
 /// Services backed by an empty database and a controller without lights.
@@ -43,6 +45,7 @@ impl Backend {
                 lights: Vec::new(),
                 plugin_path: PathBuf::new(),
             },
+            capture: CaptureConfig::default(),
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
         let animations = animations::Logic::from(db.clone(), &config).unwrap();

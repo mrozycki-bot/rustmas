@@ -100,7 +100,7 @@ mod tests {
     use rustmas_animator::ControllerConfig;
 
     use super::*;
-    use crate::config::RustmasConfig;
+    use crate::config::{CaptureConfig, RustmasConfig};
 
     fn plugin(display_name: &str, path: &str) -> PluginConfig {
         PluginConfig {
@@ -125,6 +125,7 @@ mod tests {
                 lights: Vec::new(),
                 plugin_path: PathBuf::new(),
             },
+            capture: CaptureConfig::default(),
         };
         let storage = Storage::new(SharedDbConnection::from_config(&config).await.unwrap());
 

@@ -337,6 +337,19 @@ Known and left alone: two UDP endpoints cannot work, because both bind source po
 
 ### WP3: capture API
 
+Status 2026-12-04: implemented and reviewed. Built: `webapi/src/capture/` (sessions, protocol,
+review, results), `webapi/src/points/` (replacing and centring the active points),
+`webapi-model::capture`, the `capture` config section and `webapi/CAPTURE_API.md`. Added after
+review: the backup path and the state of the points file in write errors; overwriting in place only
+for errors which mean the file cannot be replaced; skipping temporary files left by a crash; I/O
+errors on a session give 500 instead of 404 and keep the lights; pictures are synced before a view
+is complete and empty ones count as damaged; an optional `attempt` on `reject` and `restore`.
+Verified on macOS: `just ci`, clippy on all targets (without the configurator) and the webapi tests
+with Rust 1.90.0, and repeated test runs, also at background priority. The tests drive full sessions
+over HTTP with synthetic pictures, with no lights and with mock HTTP lights. Not verified: Linux, CI,
+the Pi 4 (including how long the picture sync takes there), a points file mounted into a container,
+real lights and real pictures. The choices left open by this plan are in section 7.
+
 - Implement 4.3 to 4.6; register services in `main.rs`; add the config section and show it in
   `Rustmas.example.yaml`.
 - From the WP1 review: write view CSVs atomically and check their row count against `light_count`;
@@ -441,3 +454,30 @@ Continuity Camera; USB serial if used; the Pi 4 benchmark; centering with `Testi
 | Camera lag longer than the settle delay | `--settle-ms`; same 100 ms default as today. |
 | WebUI actions fail during a session with only a console message | Accepted for this step (no WebUI changes). |
 | Unauthenticated uploads on all interfaces | Accepted (see the threat model in section 1); size limits and strict path handling. Keep the design open to adding authentication. |
+
+## 7. Assumptions to review
+
+Choices made during implementation which this plan left open.
+
+### WP3
+
+- Starting a view while another is half done abandons the unfinished one: it stays on disk, but going back needs a new `start`.
+- `create`, `status`, `activate` and `aim` answer with the session status; `release` and `delete` with `null`; the list is `{sessions}`.
+- `apply` and `center` answer `{point_count, backup, animation: {state, ...}}`; `result` answers `{points}`; a step is `{type: "light", index, picture}`, `{type: "reference"}` or `{type: "complete"}`.
+- `detections` include the number of the `attempt` they belong to.
+- `reject` and `restore` take an optional `attempt` and answer 409 if it isn't the latest completed one.
+- `reference/raw/` serves the latest completed attempt; the other picture `GET`s serve the latest attempt.
+- A view without a completed attempt gives 422; a missing picture gives 404.
+- The lights stay gray after the reference picture.
+- `start` creates the attempt only once the lights have confirmed the first frame.
+- Every request about a session, status polls included, restarts its idle timeout; listing does not.
+- Damaged stored data gives 422, and such sessions can still be released and deleted.
+- If the files of a session cannot be accessed, requests give 500 and keep the lights; `release` still works.
+- Pictures are synced to disk together when a view completes, so that upload is slower; a power loss mid-view can leave pictures empty (422).
+- A linked points file stays a link and keeps its permissions; replacing it fails if the old file is missing (no backup possible).
+- The points file is overwritten in place only if replacing fails with `EBUSY`, `EXDEV`, `EPERM`, `EACCES` or `EROFS`.
+- `apply` releases the lights before writing, so a failed write leaves them released.
+- Marked pictures are written before the response.
+- Uploads shorter than their `Content-Length` are rejected with 400 (actix treats an early close as the end of the body).
+- `idle_timeout_seconds: 0` is a startup error.
+- `POST /points/center/` is not safe to retry blindly: every call moves the points again.
