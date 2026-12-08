@@ -4,7 +4,7 @@ Rustmas on NixOS
 The flake in the root of the repository builds Rustmas from source and provides a NixOS module
 which runs it natively:
 
-* the web API as the systemd service `rustmas`, listening on `127.0.0.1` only,
+* the web API as the systemd service `rustmas`, listening on `127.0.0.1:54034` by default,
 * the web UI as static files served by nginx on its own virtual host, which also passes `/api/`
   on to the web API,
 * the 31 bundled animations, ready to be listed in the web UI.
@@ -60,15 +60,20 @@ Then enable it, for example in `configuration.nix`:
 
     nginx = {
       hostName = "rustmas";     # name of the virtual host and the server name it answers to
-      port = 54034;             # the default
+      port = 80;                # the default
       openFirewall = true;      # to reach the web UI from other computers
     };
   };
 }
 ```
 
+nginx answers on the virtual host for requests to the name in `nginx.hostName`. If other virtual
+hosts share the port, a request to another name, such as the machine's IP address, goes to nginx'
+default server, which may be one of them. To have Rustmas answer those, make it the default:
+`services.nginx.virtualHosts.rustmas.default = true;`.
+
 Apply it with `sudo nixos-rebuild switch --flake .#my-machine`, and open
-`http://<machine>:54034/`. On the first run the list of animations is empty: go to Settings,
+`http://<machine>/`. On the first run the list of animations is empty: go to Settings,
 Animations, and press *Refresh list*.
 
 To update Rustmas later, run `nix flake update rustmas` in your configuration and rebuild.
@@ -82,13 +87,14 @@ All options are under `services.rustmas`.
 |---|---|---|
 | `enable` | `false` | Run Rustmas. |
 | `lights` | `[ ]` | Light endpoints (`controller.lights` in `Rustmas.example.yaml`): `remote` with `http://`, or `tcp://` or `udp://` with a port, and optionally `byte_order`. With none, the animations show only in the visualizer. |
-| `port` | `8081` | Port of the web API on `127.0.0.1`. It is not opened in the firewall. |
+| `address` | `"127.0.0.1"` | Address the web API listens on. Only nginx reaches it by default; another address, such as `"0.0.0.0"`, also lets other computers in, once you open the port in the firewall. |
+| `port` | `54034` | Port the web API listens on. It is not opened in the firewall. |
 | `initialPoints` | `lights.csv.example` | Light positions used on the first start. Later ones come from capturing positions. |
 | `captureIdleTimeout` | `600` | Seconds after which an idle capture session gives the lights back. |
 | `settings` | | The whole `Rustmas.yaml` as Nix values. The options above fill it in; values set here win. |
 | `nginx.enable` | `true` | Serve the web UI and `/api/` with nginx. |
 | `nginx.hostName` | `"rustmas"` | Name of the virtual host. |
-| `nginx.port` | `54034` | Port of the virtual host. |
+| `nginx.port` | `80` | Port of the virtual host. |
 | `nginx.openFirewall` | `false` | Open that port in the firewall. |
 | `user`, `group` | `"rustmas"` | Account of the service, created if left at the default. |
 | `packages` | the flake's | The packages `rustmas-webapi`, `rustmas-animations` and `rustmas-webui`. |
@@ -130,7 +136,7 @@ The configurator is not part of the NixOS module. Run it on a computer with a ca
 the web API through nginx:
 
 ```
-cargo run --release --bin rustmas-configurator -- capture --server http://<machine>:54034/api/
+cargo run --release --bin rustmas-configurator -- capture --server http://<machine>/api/
 ```
 
 Applying a capture replaces `/var/lib/rustmas/lights.csv` and starts the running animation again

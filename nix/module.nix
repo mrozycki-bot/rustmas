@@ -12,6 +12,17 @@ let
 
   configFile = settingsFormat.generate "Rustmas.yaml" cfg.settings;
   pluginDir = "${cfg.stateDir}/animations";
+
+  # Where nginx reaches the web API: a wildcard address listens on loopback too.
+  proxyHost =
+    if cfg.address == "0.0.0.0" then
+      "127.0.0.1"
+    else if cfg.address == "::" then
+      "[::1]"
+    else if lib.hasInfix ":" cfg.address then
+      "[${cfg.address}]"
+    else
+      cfg.address;
 in
 {
   options.services.rustmas = {
@@ -35,13 +46,20 @@ in
       '';
     };
 
+    address = lib.mkOption {
+      type = lib.types.str;
+      default = "127.0.0.1";
+      example = "0.0.0.0";
+      description = ''
+        Address the web API listens on. By default it accepts local connections only, and is
+        reached through nginx at `/api/`. Its port is not opened in the firewall.
+      '';
+    };
+
     port = lib.mkOption {
       type = lib.types.port;
-      default = 8081;
-      description = ''
-        Port of the web API. It listens on 127.0.0.1 only, and is reached through nginx at
-        `/api/`.
-      '';
+      default = 54034;
+      description = "Port the web API listens on.";
     };
 
     lights = lib.mkOption {
@@ -118,7 +136,7 @@ in
 
       port = lib.mkOption {
         type = lib.types.port;
-        default = 54034;
+        default = 80;
         description = "Port the virtual host listens on.";
       };
 
@@ -134,7 +152,7 @@ in
     services.rustmas.settings = {
       database_path = lib.mkDefault "${cfg.stateDir}/db.sqlite";
       server = {
-        address = lib.mkDefault "127.0.0.1";
+        address = lib.mkDefault cfg.address;
         port = lib.mkDefault cfg.port;
       };
       controller = {
@@ -249,7 +267,7 @@ in
         locations."/".tryFiles = "$uri $uri/ /index.html";
 
         locations."/api/" = {
-          proxyPass = "http://127.0.0.1:${toString cfg.port}/";
+          proxyPass = "http://${proxyHost}:${toString cfg.port}/";
           # HTTP/1.1, which the web API needs for POST requests without a Content-Length, and
           # the upgrade to a websocket for the visualizer.
           proxyWebsockets = true;
