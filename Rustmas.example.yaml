@@ -1,6 +1,13 @@
 # path to an sqlite database, for parameter storage
 database_path: db.sqlite
 
+# where the web API listens (optional, these are the defaults). The web UI
+# expects it on port 8081 when built with the `local` feature, otherwise at
+# `api/` relative to its own URL, which needs a reverse proxy such as nginx
+# server:
+#   address: 0.0.0.0
+#   port: 8081
+
 # capturing light positions (optional, these are the defaults)
 capture:
   # directory for capture sessions with all their pictures, and for backups of

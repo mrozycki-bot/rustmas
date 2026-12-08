@@ -269,6 +269,7 @@ impl Backend {
                 path: dir.captures(),
                 ..CaptureConfig::default()
             },
+            server: Default::default(),
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
         let parameters = web::Data::new(parameters::Logic::from(db.clone()));

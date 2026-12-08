@@ -46,6 +46,7 @@ impl Backend {
                 plugin_path: PathBuf::new(),
             },
             capture: CaptureConfig::default(),
+            server: Default::default(),
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
         let animations = animations::Logic::from(db.clone(), &config).unwrap();

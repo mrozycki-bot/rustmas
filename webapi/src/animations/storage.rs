@@ -126,6 +126,7 @@ mod tests {
                 plugin_path: PathBuf::new(),
             },
             capture: CaptureConfig::default(),
+            server: Default::default(),
         };
         let storage = Storage::new(SharedDbConnection::from_config(&config).await.unwrap());
 

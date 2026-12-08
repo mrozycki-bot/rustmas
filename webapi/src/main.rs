@@ -68,6 +68,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     ));
 
     let visualizer_service = visualizer::service_factory(receiver);
+    let listen_on = (config.server.address.clone(), config.server.port);
+    info!("Listening on {}:{}", listen_on.0, listen_on.1);
 
     HttpServer::new(move || {
         App::new()
@@ -84,7 +86,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(points.clone())
             .app_data(capture.clone())
     })
-    .bind(("0.0.0.0", 8081))?
+    .bind(listen_on)?
     .run()
     .await?;
 
