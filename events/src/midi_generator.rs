@@ -90,16 +90,18 @@ pub struct MidiEventGenerator {
 }
 
 impl MidiEventGenerator {
-    pub fn new(event_sender: mpsc::Sender<Event>) -> Self {
-        let midi_input = MidiInput::new("Rustmas Parameters").unwrap();
+    /// Fails if the system has no MIDI, like a Linux machine without the ALSA sequencer
+    /// (`/dev/snd/seq`).
+    pub fn new(event_sender: mpsc::Sender<Event>) -> Result<Self, midir::InitError> {
+        let midi_input = MidiInput::new("Rustmas Parameters")?;
         let parameters = Parameters::from(&midi_input);
 
-        Self {
+        Ok(Self {
             midi_input: Mutex::new(midi_input),
             midi_stream: Mutex::new(MidiStream::new(event_sender.clone(), &parameters.device).ok()),
             event_sender,
             parameters,
-        }
+        })
     }
 }
 

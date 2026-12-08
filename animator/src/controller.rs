@@ -390,9 +390,9 @@ impl Controller {
             .map(|animation| animation.id().to_owned())
     }
 
-    #[allow(unused_variables)]
+    #[allow(unused_variables, unused_mut)]
     fn start_generators(event_sender: mpsc::Sender<Event>) -> EventGenerators {
-        HashMap::from_iter([
+        let mut generators: EventGenerators = HashMap::from_iter([
             #[cfg(feature = "audio")]
             (
                 "beat".into(),
@@ -402,14 +402,18 @@ impl Controller {
             #[cfg(feature = "audio")]
             (
                 "fft".into(),
-                Box::new(FftEventGenerator::new(30.0, event_sender.clone())),
+                Box::new(FftEventGenerator::new(30.0, event_sender.clone()))
+                    as Box<dyn EventGenerator>,
             ),
-            #[cfg(feature = "midi")]
-            (
-                "midi".into(),
-                Box::new(MidiEventGenerator::new(event_sender)),
-            ),
-        ])
+        ]);
+        #[cfg(feature = "midi")]
+        match MidiEventGenerator::new(event_sender) {
+            Ok(generator) => {
+                generators.insert("midi".into(), Box::new(generator));
+            }
+            Err(e) => warn!("MIDI events are not available: {e}"),
+        }
+        generators
     }
 
     async fn event_loop(state: Arc<Mutex<ControllerState>>, shared: Arc<Shared>) {
