@@ -5,14 +5,16 @@ Prerequisites
 -------------
 
 1. Lights connected through [pico-w-neopixel-server](http://github.com/krzmaz/pico-w-neopixel-server)
-2. Light positions captured and stored in a CSV file
+2. A computer with a camera and OpenCV for [capturing the light positions](#capturing-light-positions)
+   once the application runs. It doesn't have to be the one running Rustmas
 3. (recommended) Raspberry Pi to control the lights. You can use any computer to run Rustmas,
    but the instructions below were written with a Raspberry Pi running Raspbian in mind.
 
 Getting and building the code
 -----------------------------
 
-* Install cargo through rustup:
+* Install cargo through rustup. The dependencies of Rustmas need at least Rust 1.88 (CI uses
+  1.90.0), so run `rustup update` if you have an older installation:
   ```
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
   source "$HOME/.cargo/env"
@@ -20,7 +22,7 @@ Getting and building the code
 
 * Install tools and dependencies:
   ```
-  sudo apt install git libssl-dev
+  sudo apt install git build-essential pkg-config libssl-dev libudev-dev libasound2-dev
   ```
 
 * Clone the repository:
@@ -52,6 +54,7 @@ to the plugins directory. Instructions can be found in the [animations directory
 In short, you can build the animations with:
 
 ```
+rustup target add wasm32-wasip2
 cargo install --path animation-wrapper
 cd animations
 ./build_all.sh
@@ -71,14 +74,24 @@ sudo cp webapi/deployment/service.example /etc/systemd/system/rustmas.service
 
 Make sure all the settings in that file are correct. If you're running the application on
 a Raspberry PI, you will likely only need to modify the WorkingDirectory and ExecStart paths to
-point to the right place (the example file assumes the repository is located at `/home/pi/rustmas`)
-and lights URL.
+point to the right place (the example file assumes the repository is located at `/home/pi/rustmas`).
 
 Create a `Rustmas.yaml` file in the working directory specified in the service configuration file.
 You can copy the [`Rustmas.example.yaml`](../Rustmas.example.yaml) file and adjust it as needed.
 
 ```
 cp Rustmas.example.yaml Rustmas.yaml
+```
+
+The example does not configure any physical lights, so make sure to add yours to the
+`lights` list.
+
+WebAPI needs the CSV file with the light positions (`points_path` in the configuration) in order to
+start. If you haven't captured yours yet, start with the example, and
+[capture them](#capturing-light-positions) once everything runs:
+
+```
+cp lights.csv.example lights.csv
 ```
 
 > [!NOTE]
@@ -155,7 +168,7 @@ sudo apt install nginx
 
 In order to configure the proxy, copy the [`nginx.example`](deployment/nginx.example) file to
 `/etc/nginx/sites-available/rustmaspi.local`. You will need to modify the line starting with
-`ServerName` to include your server's local IP address and (optionally) its hostname.
+`server_name` to include your server's local IP address and (optionally) its hostname.
 
 After that, you will need to enable the configuration with:
 
@@ -178,4 +191,116 @@ sudo systemctl restart nginx
 ```
 
 All done! You can now navigate to your machine's address (as specified in the nginx configuration)
-and see if it's working.
+and see if it's working. On the first run the list of animations is empty. To fill it, go to
+Settings, Animations, and press *Refresh list*.
+
+> [!IMPORTANT]
+> The web API has no authentication, accepts plugin uploads and listens on port 8081 of all
+> interfaces, also behind nginx. Don't expose the machine to networks you don't trust.
+
+### Upload limits and other proxy settings
+
+WebAPI accepts pictures of up to 15 MB (15 × 1024 × 1024 bytes) and 4096 pixels on each side.
+nginx limits request bodies to 1 MB unless told otherwise, so [`nginx.example`](deployment/nginx.example)
+sets `client_max_body_size 15m;` for `/api/`. It also sets `proxy_read_timeout 300s;`, as completing
+a view or applying a capture may take longer on a slow computer than the 60 s nginx waits by
+default, and `proxy_http_version 1.1;`: over HTTP/1.0, which nginx may talk to WebAPI otherwise,
+WebAPI refuses every `POST` without a `Content-Length` with 400.
+
+If you configured nginx from an earlier version of the example, add these three lines to the
+`location /api/` block and run `sudo systemctl reload nginx`:
+
+```
+proxy_http_version 1.1;
+client_max_body_size 15m;
+proxy_read_timeout 300s;
+```
+
+The example also passes requests to `http://127.0.0.1:8081/` rather than to `localhost`, which nginx
+may try as `[::1]` first although WebAPI listens on IPv4 only. Changing this in an existing
+configuration too avoids errors in the nginx log.
+
+Any other proxy in front of WebAPI needs the same limit and timeout, and has to talk HTTP/1.1 to it.
+
+Capturing light positions
+-------------------------
+
+Run the [configurator](../configurator/README.md) on the computer with the camera and point it at
+your deployment, for example:
+
+```
+cargo run --release --bin rustmas-configurator -- --server http://rustmaspi.local/api/ capture -n 500 --apply
+```
+
+where `500` is the number of your lights. WebAPI drives the lights, stores the pictures and computes
+the positions, and with `--apply` starts using them without a restart, after backing up the previous
+points file. The [capture API](CAPTURE_API.md) which the configurator uses is open to other clients.
+
+### Disk space
+
+Captures are kept in the `captures` directory in the working directory of the service (with the
+example service file, `/home/pi/rustmas/captures`). To use another place, such as a USB drive, set
+`capture.path` in `Rustmas.yaml`; the user of the service has to be able to write there.
+
+```
+captures/
+  sessions/<id>/    pictures and measurements of one capture
+  backups/          previous points files, one for every apply or centering
+```
+
+For every light and view a session keeps three pictures: the uploaded off and on pictures, unchanged,
+and the on picture with the detection marked, which WebAPI writes as a JPEG. Each view adds the two
+reference pictures. A 3D session of 500 lights therefore has about 6000 pictures.
+
+Measured with a real 3D capture of 350 lights in 1920x1080 pictures, saved as JPEG with the settings
+which the configurator uses, and uploaded again: the off and on pictures were 0.44 MB each on average,
+the marked ones 0.49 MB, and the session took 1.9 GB (5.5 MB per light). Scaled to 500 lights, **allow
+about 3 GB per 3D session** (2.7 GB), and a quarter of that for a 2D one. `--debug-images` (five more
+pictures for every light and view) nearly doubles it: 3.6 GB measured, 5.2 GB for 500 lights.
+
+The size grows with the number of lights, and depends on what the client uploads: the configurator
+encodes the pictures itself, as JPEG of quality 95 and at most 1920 pixels on the long edge, and how
+large they get depends on the camera and on how much detail and noise they have. Clients which upload
+PNG pictures need several times as much (not measured). Redoing a view keeps the earlier attempt.
+
+Nothing is removed automatically. Check the free space with `df -h` before capturing, and delete
+sessions you no longer need. The list shows the size of each:
+
+```
+cargo run --release --bin rustmas-configurator -- --server http://rustmaspi.local/api/ sessions list
+cargo run --release --bin rustmas-configurator -- --server http://rustmaspi.local/api/ sessions delete <ID>
+```
+
+Backups of the points file are small and are never removed. If the disk fills up during a capture,
+requests fail with a message saying what couldn't be written.
+
+### Processing speed
+
+To see how long WebAPI takes for the pictures on your computer, run this benchmark in the root of the
+repository, on that computer. It compiles in release mode first, which takes a while.
+
+```
+cargo test --release -p rustmas-webapi --no-default-features benchmarks_uploads \
+    -- --ignored --nocapture
+```
+
+It starts a backend of its own on a free local port, without lights, and uploads synthetic 1920x1080
+pictures to it, with and without debug images. It prints the median and the worst time of an off and
+of an on upload, compared with the target of under 500 ms. It also captures a whole view of 500
+lights and prints how long the reference picture takes which completes it. That upload takes much
+longer than the others, as WebAPI then waits until all pictures of the view are on disk; the target
+isn't about it. With real light controllers every off and on upload also takes as long as setting the
+lights for the next picture. The benchmark touches neither the lights nor a running WebAPI, but if
+that is rendering an animation at the same time, the times get longer.
+
+It writes into `target/private-capture-run`, about 1 GB at most, and removes it at the end. The
+release build of the tests needs disk space too: 1.5 GB for a fresh one, measured on macOS. Every
+upload waits until the session file is on disk, so if your captures are on another disk, set
+`LIGHT_CAPTURES_WORK_DIR` to the absolute path of an existing directory on that one; the benchmark
+then writes into `private-capture-run` there. If you interrupt it, that directory stays: the next run
+removes it, or delete it yourself, for example with `rm -rf target/private-capture-run`.
+
+To time a pair of real pictures too, set `LIGHT_CAPTURES_DIR` to the absolute path of a directory of
+historical captures, as described in [the test](src/capture/tests/historical.rs). Copies of them are
+then in that directory while the benchmark runs, which only your user can read. If it cannot be made
+so, as on filesystems without permissions, nothing is copied and the benchmark fails.

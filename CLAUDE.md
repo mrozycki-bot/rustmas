@@ -1,0 +1,202 @@
+# Rustmas: notes for agents
+
+Rustmas drives addressable Christmas lights placed on a tree. A web app picks an animation,
+the backend renders frames from 3D light positions, and sends them to the lights and/or an
+in-browser 3D visualizer. Animations are WASM component plugins.
+
+Supported platforms: Linux (including Raspberry Pi, the deployment target) and macOS. Keep
+scripts working on both.
+
+## Layout
+
+Cargo workspace (edition 2024, resolver 3). CI and the dockerfiles pin Rust 1.90.0. Dependencies need
+at least 1.88.
+
+| Path | Package | Role |
+|---|---|---|
+| `lightfx` | `lightfx` | `Color`, `Frame`, `Gradient`. |
+| `animation-api` | `animation-api` | `Animation` trait, `Event`, parameter schema types, `PluginManifest`. |
+| `animation-macros` | `animation-macros` | `#[wasm_plugin]`, `#[derive(Schema)]`, `#[derive(EnumSchema)]`. |
+| `animation-utils` | `animation-utils` | Re-exports the macros; `SpeedControlled`, `BrightnessControlled`, `OffSwitch` decorators; geometry helpers. |
+| `animation-wasm-bindings` | same | WIT interface (`wit/animation.wit`), `guest` side and `wasmtime` `host` side (features). |
+| `animation-wrapper` | same | `.crab` bundle format and the `crabwrap` CLI. |
+| `animation-template` | same | Starting point for third-party plugins. Depends on the published API through a pinned git rev. |
+| `animations/*` | `rustmas-animation-*` | 31 bundled plugins. `test-*` ones are for calibration/debugging. |
+| `animator` | `rustmas-animator` | `Controller` (render loop, event loop, lights reservation) and `AnimationFactory` (plugin discovery/loading, points CSV). |
+| `events` | `events` | Event generators: beat and FFT (feature `audio`), MIDI (feature `midi`). |
+| `light-client` | `rustmas-light-client` | HTTP/TCP/UDP/USB-serial output, byte order, gamma correction, reconnect backoff. |
+| `light-detection` | `rustmas-light-detection` | Picture detection, position math and their CSV files, as pure functions: a native port of the former OpenCV configurator code. Used by `webapi`. |
+| `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (replaces the active points). |
+| `webapi-model` | `webapi-model` | Request/response types shared by backend and clients (capture API in `capture`). |
+| `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer; feature `capture` is the capture API client of the configurator. |
+| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`. Uses `style_dark.css`. |
+| `visualizer` | `rustmas-visualizer` | Bevy 0.14 view of the lights, embedded in WebUI (feature `visualizer`). Standalone binary is unsupported. |
+| `configurator` | `rustmas-configurator` | Client of the capture API: takes pictures with a camera (OpenCV, with a preview), uploads them, saves or applies the result. |
+
+Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `docker/`,
+`flake.nix` and `nix/` (packages and a NixOS module, guide in `nix/README.md`),
+`webapi/deployment/` (systemd and nginx examples), `webapi/CAPTURE_API.md` (capture protocol and
+API), `docs/light-capture-plan.md` (its design, the choices made and what was verified).
+`captures/` (ignored by git and Docker) is where the backend keeps capture sessions, and may hold
+the owner's private pictures: never commit or upload anything from it.
+
+## How it fits together
+
+- **Plugin**: a `.crab` file is a tar of `manifest.json` + `plugin.wasm` (`wasm32-wasip2`).
+  `api_version` must be `"0.9"`. Parameters, schema and events cross the WASM boundary as
+  JSON strings; points and pixels are typed WIT records. Install accepts only IDs made of ASCII
+  letters, digits, `.`, `_` and `-` that do not start with `.`, because the ID becomes the file
+  name (`animator/src/factory.rs`).
+- **Host compatibility** (`animation-wasm-bindings/src/host.rs`): the linker enables the unstable
+  WASI `exit-with-code`, which newer Rust toolchains import, and whole parameter numbers are sent
+  without a fraction so that integer fields accept them. After a toolchain or `wasmtime` update,
+  build a plugin and load it: unit tests and CI do not build plugins.
+- **Writing an animation**: implement `Animation` (`Parameters`, `CustomTriggers`, `Wrapped`,
+  `new`, `render`), annotate the state struct with `#[animation_utils::wasm_plugin]`, and choose
+  decorators through `type Wrapped = SpeedControlled<BrightnessControlled<Self>>`. Use `()` for
+  no custom triggers. Override `get_parameters`/`set_parameters` if you have parameters.
+  A new crate under `animations/` needs `Cargo.toml` (`cdylib`), `.cargo/config.toml`,
+  `manifest.json`, `src/lib.rs`. The `.crab` file `crabwrap` writes is named after the directory,
+  with `_` for `-` (`animations/audio-boom` gives `audio_boom.crab`), not after the manifest `id`.
+- **Parameters**: `set_parameters` in the guest silently ignores JSON that does not deserialize,
+  so send the full set. Enum values travel as strings, so the field must deserialize from one. Saved values live in SQLite (`animation_parameters`) and are reconciled
+  against the current schema on switch (`webapi/src/parameters/logic.rs`). `EnumSchema` values
+  are the variant identifiers, so renaming variants or serde-renaming them breaks matching.
+- **Frame flow**: `Controller` calls `update` and `render` at the plugin's FPS (re-read after
+  every parameter change; 0 means render only on changes), then the combined
+  light client sends the frame to each configured output plus a feedback channel that
+  `webapi/src/visualizer` broadcasts on a websocket (client replies `[1]` to get the next frame).
+- **Light capture**: a session reserves the lights (`Controller::reserve_lights`; the render task
+  stays the only writer, nothing is rendered and events are dropped), accepts pictures from a
+  client, detects with `light-detection` and computes positions on request. `apply` and centering
+  go through `PointsStore`, the only writer of the points file: backup in `captures/backups/`,
+  rename a new file over it (overwrite in place if it is a mount point), then start the running
+  animation again with the new points.
+- **Plugin registry**: the list comes from the `animation_plugins` table, not from the directory.
+  It is managed explicitly by design: nothing is discovered at startup, so on a fresh database
+  use Settings → Animations → Refresh list (`POST /animations/discover/`).
+- **HTTP API** (trailing slashes matter): `/animations/{list,switch,reload,turn_off,discover,install,remove}/`,
+  `/params/`, `/params/{save,reset}/`, `/events/{schema,values,send,restart}/`,
+  `/visualizer/{frames,points}/`, `/capture/sessions/...` and `/points/center/` (both described in
+  `webapi/CAPTURE_API.md`). While a capture session holds the lights,
+  `/animations/{switch,reload,turn_off}/`, `POST /params/`, `/params/reset/` and `/points/center/`
+  answer 409. No authentication; CORS is permissive.
+
+## Running locally
+
+```
+cp db.sqlite.example db.sqlite          # must exist; it is not created automatically
+cp Rustmas.example.yaml Rustmas.yaml    # no physical lights are configured by default
+cp lights.csv.example lights.csv        # 500 points; needed at startup
+rustup target add wasm32-wasip2 wasm32-unknown-unknown
+cargo install --path animation-wrapper  # provides crabwrap
+(cd animations && ./build_all.sh)       # output in target/animations/
+cargo run --release -p rustmas-webapi   # add --no-default-features to drop audio and MIDI
+(cd webui && trunk serve --features local,visualizer)   # trunk >= 0.17
+```
+
+Capturing positions needs a running backend and
+`cargo run --release --bin rustmas-configurator -- capture` (OpenCV; camera 0 by default, so don't
+run it without the owner's say). For HTTP-only tests of the capture API use `lights: []`.
+
+Config is read from `Rustmas.{yaml,toml,...}` in the working directory, overlaid with
+`RUSTMAS_*` environment variables. Without the `local` feature WebUI calls `api/` relative to
+its own URL (the nginx setup).
+
+## Checks
+
+The checks are recipes in the `justfile`, which CI (`.github/workflows/rust.yml`) also uses, so
+add or change checks there. Warnings are errors.
+
+```
+just ci                              # fmt-check, clippy, clippy-webui, test
+just skip_configurator=true ci       # without OpenCV
+```
+
+- Two ignored tests in `webapi/src/capture/tests/` are run by hand, in release mode, and are not
+  part of `just ci`. The replay needs the private historical captures (never commit or upload them,
+  and don't open their pictures); the benchmark of uploads works without them, and times a real
+  pair too if `LIGHT_CAPTURES_DIR` is set:
+
+  ```
+  LIGHT_CAPTURES_DIR="$PWD/captures" cargo test --release -p rustmas-webapi \
+      --no-default-features replays_a_historical_capture -- --ignored --nocapture
+  cargo test --release -p rustmas-webapi --no-default-features benchmarks_uploads \
+      -- --ignored --nocapture
+  ```
+
+  Both write into `target/private-capture-run` (mode 0700; `LIGHT_CAPTURES_WORK_DIR`, an existing
+  absolute path, puts it elsewhere), not into `TMPDIR`: the replay about 1.9 GB (3.6 GB with
+  `LIGHT_CAPTURES_DEBUG_IMAGES=1`), the benchmark about 1 GB, and a fresh release build of the
+  tests 1.5 GB more (on the Mac). It is removed at the end. An interrupted run leaves it, with
+  copies of the private pictures in the case of the replay and of the benchmark with real ones:
+  the next run of either removes it, or delete it with `rm -rf target/private-capture-run`.
+- `just clippy` doesn't lint test code: use `cargo clippy --all-targets` for that.
+- The configurator's tests need OpenCV but no camera. `skip_configurator=true` still lints and
+  tests `webapi-client` with the `capture` feature.
+- CI does not build the Docker images: after changing the dockerfiles or the toolchain, run
+  `docker/build.sh`, then check that every animation made it into the backend image: one which fails
+  to build there is silently left out.
+- The pre-commit hook (`git config core.hooksPath .githooks`) only checks formatting.
+- A full build needs system libraries (OpenCV, ALSA, udev, X11; see the CI workflow).
+- `animation-template` is a workspace member that depends on this repository on GitHub at
+  rev `1d54de9`, so resolving the workspace needs that checkout (a cold `--offline` build fails).
+  After changing the guest-facing API (`animation-api`, `animation-utils`, `lightfx`, the
+  guest bindings), bump that rev to a published commit and update the template to match.
+- Status on 2026-12-08, Nix: in the `nixos/nix` container on arm64 (aarch64-linux, nixpkgs 26.11),
+  the three packages build (31 animations), a NixOS system with the module evaluates and builds,
+  and its generated service (pre-start script and binary) and nginx configuration, run by hand,
+  served the web UI, which a browser loaded and switched animations in, with the visualizer.
+  Not run under systemd, on NixOS or on x86_64.
+- Status on 2026-12-04: `just ci` passes on macOS (Rust 1.100.1, not CI's 1.90.0; Homebrew OpenCV
+  5.1.0, `opencv` 0.102.0, no `OPENCV_PKGCONFIG_NAME` needed, see `configurator/README.md`). The
+  configurator has run end to end against the backend, also through nginx with the example
+  configuration, with a simulated camera and a mock light. In Docker on arm64 (Rust 1.90.0) both
+  images build, the 31 bundled animations are in the backend image and could be switched to, and a
+  capture with synthetic pictures was applied and survived recreating the container. A real
+  350-light capture replayed through the API gave the positions of the old code within 0.006 units
+  (with the same detections rejected). On Linux, only
+  in containers on the Mac (Debian 12 arm64, OpenCV 4.6.0, Rust 1.90.0): `just ci` passes with
+  `CARGO_BUILD_JOBS=1` (with the default, the linker was killed for lack of memory in Docker's
+  7.75 GiB), and the configurator has run end to end against a `--no-default-features` backend with
+  a simulated camera, a mock light and its preview window on a virtual X server. OpenCV 4.6.0 names
+  an MJPEG stream over HTTP `mjpe`, later versions `MJPG`. On 2026-12-03
+  all bundled animations and the template built for `wasm32-wasip2`, loaded in the WebAPI, rendered,
+  and accepted changes to every parameter.
+- After changing a `sqlx::query!` call, regenerate `.sqlx/` (`cargo sqlx prepare --workspace`).
+  Parameter storage uses unchecked `sqlx::query`.
+- Do not edit or rename applied migrations (including the `intial-db` typo).
+- Nix (`flake.nix`, `nix/packages.nix`): CI does not build it. It builds with Rust 1.90.0 from
+  `rust-overlay` and vendors from `Cargo.lock`. A new native library behind a `-sys` crate goes into
+  `buildInputs` of `rustmas-webapi` (they link to the system's: zstd, OpenSSL, SQLite). Updating
+  `wasm-bindgen` needs the matching `wasm-bindgen-cli_X_Y_Z` of nixpkgs in the web UI package, and
+  moving `animation-template` to another rev needs the new hash in `nix/packages.nix`. To check
+  without NixOS, run `nix build .#rustmas-webapi` (and the other packages) in the `nixos/nix`
+  container. Uncommitted changes to tracked files are built; new files must be `git add`ed first.
+
+## Open issues and unverified areas
+
+As of 2026-12-04.
+
+- Several `.crab` files can share an id (the newest by modification time wins on discovery).
+  Removing the animation deletes only the registered file, so a later refresh brings back an
+  older one. Rows whose file has disappeared are never pruned.
+- The web API has no authentication, listens on all interfaces, accepts plugin uploads and lets
+  anyone replace the points file.
+- The Moon animation's default `noise_amplitude` (1.0) is outside its schema range (0 to 0.5),
+  so selecting it a second time restores a clamped 0.5 and it looks different. Whether the
+  default or the range is wrong is the owner's call.
+- A plugin that rejects parameters does so silently; the WIT interface cannot report it.
+- Capture sessions and backups of the points file are never removed automatically.
+- Rejecting detections has no client yet. The WebUI knows nothing about capture sessions (refused
+  changes only show in the browser console), and its visualizer needs a reload after new points.
+- UDP lights cannot confirm a capture frame, TCP lights only weakly, and two UDP endpoints cannot
+  work, as both bind source port 1234.
+- Docker mounts the points file by itself: it is overwritten in place, and replacing it on the host
+  needs a restart of the backend.
+- Never exercised by an agent: USB serial output on real hardware, real lights, the configurator with
+  a real camera, its preview window on a real screen, the WebUI in a browser other than through the
+  Nix setup, the NixOS module under systemd or on NixOS, anything on x86_64 or
+  a Linux host (containers only), the deployment guide or `build_all.sh` on a Raspberry Pi or other
+  Linux, capturing on a Pi 4, the upload benchmark on a Pi 4 (the owner's to run), the replay of the
+  historical captures on Linux, and CI on the capture work.

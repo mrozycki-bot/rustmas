@@ -6,9 +6,6 @@ on:
   pull_request:
     branches: ["main"]
 
-env:
-  RUSTFLAGS: "-Dwarnings"
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,8 +16,10 @@ jobs:
         uses: dtolnay/rust-toolchain@1.90.0
         with:
           components: clippy, rustfmt
+      - name: Install just
+        uses: extractions/setup-just@v4
       - name: Check formatting
-        run: cargo fmt --check
+        run: just fmt-check
       - name: Install dependencies
         run: sudo apt update && sudo apt install libopencv-dev libxinerama-dev libxcursor-dev xorg-dev libgl1 libgl1-mesa-dev libudev-dev clang libclang-dev libasound2-dev
       - name: Cache cargo dependencies
@@ -33,9 +32,5 @@ jobs:
             ~/.cargo/git/db/
             target/
           key: ${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}-rust-${{ steps.toolchain.outputs.cachekey }}
-      - name: Clippy
-        run: cargo clippy --features opencv410
-      - name: Clippy WebUI with visualizer enabled
-        run: cargo clippy -p rustmas-webui --features visualizer
-      - name: Test
-        run: cargo test -p lightfx
+      - name: Run checks
+        run: just ci

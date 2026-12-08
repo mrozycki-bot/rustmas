@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration as StdDuration;
 
 use animation_api::event::Event;
 use animation_api::schema::{Configuration, ConfigurationSchema, ParameterValue};
 use animation_wasm_bindings::host::{AnimationPlugin, AnimationPluginError};
+use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use client::combined::CombinedLightClient;
 #[cfg(feature = "audio")]
@@ -17,12 +19,23 @@ use events::midi_generator::MidiEventGenerator;
 use lightfx::Frame;
 use log::{info, warn};
 use rustmas_light_client as client;
-use rustmas_light_client::LightClientError;
-use tokio::sync::{Mutex, mpsc};
+use rustmas_light_client::{LightClientError, LightsConfig};
+use tokio::sync::{Mutex, MutexGuard, mpsc};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 use crate::ControllerConfig;
 use crate::factory::AnimationFactoryError;
+use crate::reservation::{
+    self, DEFAULT_CONFIRMATION_TIMEOUT, Lights, LightsCommand, LightsReservation, Shared,
+};
+
+/// Longest sleep of the render loop, so that it notices changes of the schedule.
+const MAX_RENDER_SLEEP_MS: i64 = 33;
+
+/// How long after a frame which didn't reach every endpoint it is sent again, unless a newer one
+/// has replaced it by then.
+const RESEND_INTERVAL: StdDuration = StdDuration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ControllerError {
@@ -37,22 +50,112 @@ pub enum ControllerError {
 
     #[error("no animation selected")]
     NoAnimationSelected,
+
+    #[error("the lights are reserved")]
+    LightsReserved,
+
+    #[error("the render task has stopped")]
+    RenderTaskStopped,
 }
 
+/// What the controller needs from an animation. Only plugins implement it outside of tests.
+#[async_trait]
+trait LoadedAnimation: Send + Sync {
+    fn id(&self) -> &str;
+    async fn configuration(&self) -> Result<Configuration, AnimationPluginError>;
+    async fn update(&self, time_delta: f64) -> Result<(), AnimationPluginError>;
+    async fn render(&self) -> Result<Frame, AnimationPluginError>;
+    async fn get_fps(&self) -> Result<f64, AnimationPluginError>;
+    async fn get_parameters(&self)
+    -> Result<HashMap<String, ParameterValue>, AnimationPluginError>;
+    async fn set_parameters(
+        &mut self,
+        values: &HashMap<String, ParameterValue>,
+    ) -> Result<(), AnimationPluginError>;
+    async fn send_event(&self, event: Event) -> Result<(), AnimationPluginError>;
+}
+
+#[async_trait]
+impl LoadedAnimation for AnimationPlugin {
+    fn id(&self) -> &str {
+        &self.manifest().id
+    }
+
+    async fn configuration(&self) -> Result<Configuration, AnimationPluginError> {
+        AnimationPlugin::configuration(self).await
+    }
+
+    async fn update(&self, time_delta: f64) -> Result<(), AnimationPluginError> {
+        AnimationPlugin::update(self, time_delta).await
+    }
+
+    async fn render(&self) -> Result<Frame, AnimationPluginError> {
+        AnimationPlugin::render(self).await
+    }
+
+    async fn get_fps(&self) -> Result<f64, AnimationPluginError> {
+        AnimationPlugin::get_fps(self).await
+    }
+
+    async fn get_parameters(
+        &self,
+    ) -> Result<HashMap<String, ParameterValue>, AnimationPluginError> {
+        AnimationPlugin::get_parameters(self).await
+    }
+
+    async fn set_parameters(
+        &mut self,
+        values: &HashMap<String, ParameterValue>,
+    ) -> Result<(), AnimationPluginError> {
+        AnimationPlugin::set_parameters(self, values).await
+    }
+
+    async fn send_event(&self, event: Event) -> Result<(), AnimationPluginError> {
+        AnimationPlugin::send_event(self, event).await
+    }
+}
+
+/// The time which animations are scheduled by.
+#[derive(Clone, Copy)]
+enum Clock {
+    System,
+    /// Follows tokio's clock, so that tests can pause and advance it.
+    #[cfg(test)]
+    Tokio {
+        epoch: DateTime<Utc>,
+        start: tokio::time::Instant,
+    },
+}
+
+impl Clock {
+    fn now(&self) -> DateTime<Utc> {
+        match self {
+            Clock::System => Utc::now(),
+            #[cfg(test)]
+            Clock::Tokio { epoch, start } => *epoch + Duration::from_std(start.elapsed()).unwrap(),
+        }
+    }
+}
+
+type EventGenerators = HashMap<String, Box<dyn EventGenerator>>;
+
 struct ControllerState {
-    animation: Option<AnimationPlugin>,
+    animation: Option<Box<dyn LoadedAnimation>>,
+    clock: Clock,
+    /// Set when the lights get reserved, until the render task resumes the animation.
+    paused: bool,
     last_frame: DateTime<Utc>,
     next_frame: DateTime<Utc>,
     fps: f64,
-    event_generators: HashMap<String, Box<dyn EventGenerator>>,
+    event_generators: EventGenerators,
 }
 
 impl ControllerState {
     async fn set_animation(
         &mut self,
-        animation: Option<AnimationPlugin>,
+        animation: Option<Box<dyn LoadedAnimation>>,
     ) -> Result<(), ControllerError> {
-        let now = Utc::now();
+        let now = self.clock.now();
         self.fps = if let Some(animation) = &animation {
             animation.get_fps().await?
         } else {
@@ -63,12 +166,37 @@ impl ControllerState {
         self.animation = animation;
         Ok(())
     }
+
+    /// Applies a new frame rate and schedules the next frame right away.
+    fn reschedule(&mut self, fps: f64) {
+        let now = self.clock.now();
+        // The animation was paused, so it shouldn't see that time passing.
+        if self.fps == 0.0 {
+            self.last_frame = now;
+        }
+        self.fps = fps;
+        self.next_frame = now;
+    }
+
+    /// Continues after the lights have been released: a frame is due immediately, and the
+    /// animation doesn't see the time for which it was paused.
+    fn resume(&mut self) -> DateTime<Utc> {
+        let now = self.clock.now();
+        self.paused = false;
+        self.last_frame = now;
+        self.next_frame = now;
+        now
+    }
 }
 
 pub struct Controller {
     animation_join_handle: JoinHandle<()>,
     event_generator_join_handle: JoinHandle<()>,
     state: Arc<Mutex<ControllerState>>,
+    shared: Arc<Shared>,
+    commands: mpsc::UnboundedSender<LightsCommand>,
+    endpoint_count: usize,
+    confirmation_timeout: StdDuration,
     event_sender: mpsc::Sender<Event>,
 }
 
@@ -77,85 +205,50 @@ enum PollFrameResult {
     TryLater(DateTime<Utc>),
 }
 
-impl Controller {
-    fn new(
-        client: Box<dyn rustmas_light_client::LightClient + Sync + Send>,
-        points_count: usize,
-    ) -> Self {
-        let now = Utc::now();
-        let (event_sender, event_receiver) = mpsc::channel(16);
+/// A frame of the render task which not every endpoint has accepted.
+struct Unconfirmed {
+    frame: Frame,
+    resend_at: Instant,
+}
 
-        let state = Arc::new(Mutex::new(ControllerState {
-            last_frame: now,
-            next_frame: now,
-            fps: 0.0,
-            animation: None,
-            event_generators: Self::start_generators(event_sender.clone()),
-        }));
+/// The task which sends frames to the lights. Nothing else writes to them.
+struct Renderer {
+    state: Arc<Mutex<ControllerState>>,
+    shared: Arc<Shared>,
+    commands: mpsc::UnboundedReceiver<LightsCommand>,
+    lights: Lights,
+    /// The last frame of the render task, as long as it has to be sent again.
+    unconfirmed: Option<Unconfirmed>,
+    clock: Clock,
+}
 
-        let animation_join_handle = tokio::spawn(Self::run(state.clone(), client, points_count));
-        let event_generator_join_handle =
-            tokio::spawn(Self::event_loop(state.clone(), event_receiver));
-
-        Self {
-            state,
-            animation_join_handle,
-            event_generator_join_handle,
-            event_sender,
-        }
-    }
-
-    pub async fn current_animation_id(&self) -> Option<String> {
-        self.state
-            .lock()
-            .await
-            .animation
-            .as_ref()
-            .map(|animation| animation.manifest().id.clone())
-    }
-
-    #[allow(unused_variables)]
-    fn start_generators(
-        event_sender: mpsc::Sender<Event>,
-    ) -> HashMap<String, Box<dyn EventGenerator>> {
-        HashMap::from_iter([
-            #[cfg(feature = "audio")]
-            (
-                "beat".into(),
-                Box::new(BeatEventGenerator::new(60.0, event_sender.clone()))
-                    as Box<dyn EventGenerator>,
-            ),
-            #[cfg(feature = "audio")]
-            (
-                "fft".into(),
-                Box::new(FftEventGenerator::new(30.0, event_sender.clone())),
-            ),
-            #[cfg(feature = "midi")]
-            (
-                "midi".into(),
-                Box::new(MidiEventGenerator::new(event_sender)),
-            ),
-        ])
-    }
-
-    async fn run(
-        state: Arc<Mutex<ControllerState>>,
-        client: Box<dyn rustmas_light_client::LightClient + Sync + Send>,
-        point_count: usize,
-    ) {
-        let mut next_check = Utc::now();
+impl Renderer {
+    async fn run(mut self) {
+        let mut next_check = self.clock.now();
 
         loop {
-            let now = Utc::now();
-            tokio::time::sleep(
+            let now = self.clock.now();
+            let sleep = tokio::time::sleep(
                 (next_check - now)
-                    .clamp(Duration::milliseconds(0), Duration::milliseconds(33))
+                    .clamp(
+                        Duration::milliseconds(0),
+                        Duration::milliseconds(MAX_RENDER_SLEEP_MS),
+                    )
                     .to_std()
                     .unwrap(),
-            )
-            .await;
+            );
+            tokio::select! {
+                // Commands only come from lights reservations.
+                Some(command) = self.commands.recv() => {
+                    reservation::execute(command, &mut self.lights, &self.shared, &mut self.commands)
+                        .await;
+                    next_check = self.clock.now();
+                    continue;
+                }
+                () = sleep => {}
+            }
 
-            let frame = match Self::poll_next_frame(&state, now, point_count).await {
+            let frame = match self.poll_next_frame(now).await {
                 PollFrameResult::Ready(frame) => frame,
                 PollFrameResult::TryLater(when) => {
                     next_check = when;
@@ -163,21 +256,45 @@ impl Controller {
                 }
             };
 
-            if client.display_frame(&frame).await == Err(LightClientError::ProcessExited) {
+            if self.send(frame).await == Err(LightClientError::ProcessExited) {
                 warn!("Light client exited, exiting");
                 return;
             }
         }
     }
 
-    async fn poll_next_frame(
-        state: &Mutex<ControllerState>,
-        now: DateTime<Utc>,
-        frame_size: usize,
-    ) -> PollFrameResult {
-        let mut state = state.lock().await;
+    /// Sends a frame and remembers it if it has to be sent again.
+    async fn send(&mut self, mut frame: Frame) -> Result<(), LightClientError> {
+        self.lights.cover(&mut frame);
+        let report = self.lights.client.display_frame_for_playback(&frame).await;
+        self.unconfirmed = (!report.all_endpoints_accepted).then(|| Unconfirmed {
+            frame,
+            resend_at: Instant::now() + RESEND_INTERVAL,
+        });
+        report.result
+    }
+
+    /// The frame to send now, which is either a new one or one to send again.
+    async fn poll_next_frame(&mut self, mut now: DateTime<Utc>) -> PollFrameResult {
+        let mut state = self.state.lock().await;
+        if self.shared.is_reserved() {
+            return PollFrameResult::TryLater(now + Duration::milliseconds(MAX_RENDER_SLEEP_MS));
+        }
+        if state.paused {
+            // There has been a reservation, whose frames replace the one to send again.
+            self.unconfirmed = None;
+            now = state.resume();
+        }
         let in_one_second = state.next_frame.min(now + Duration::seconds(1));
         if now < state.next_frame {
+            // Not if a new frame is due by now: `now` may be old after waiting for the state.
+            if state.clock.now() < state.next_frame
+                && let Some(due) = self
+                    .unconfirmed
+                    .take_if(|unconfirmed| unconfirmed.resend_at <= Instant::now())
+            {
+                return PollFrameResult::Ready(due.frame);
+            }
             return PollFrameResult::TryLater(in_one_second);
         }
         state.next_frame = if state.fps != 0.0 {
@@ -201,13 +318,110 @@ impl Controller {
                 PollFrameResult::TryLater(in_one_second)
             }
         } else {
-            PollFrameResult::Ready(lightfx::Frame::new_black(frame_size))
+            PollFrameResult::Ready(lightfx::Frame::new_black(self.shared.point_count()))
+        }
+    }
+}
+
+impl Controller {
+    fn start(
+        lights: CombinedLightClient,
+        points_count: usize,
+        generators: impl FnOnce(mpsc::Sender<Event>) -> EventGenerators,
+        clock: Clock,
+    ) -> Self {
+        let now = clock.now();
+        let (event_sender, event_receiver) = mpsc::channel(16);
+        let (commands, command_receiver) = mpsc::unbounded_channel();
+        let shared = Arc::new(Shared::new(event_receiver, points_count));
+        let endpoint_count = lights.endpoint_count();
+
+        let state = Arc::new(Mutex::new(ControllerState {
+            clock,
+            paused: false,
+            last_frame: now,
+            next_frame: now,
+            fps: 0.0,
+            animation: None,
+            event_generators: generators(event_sender.clone()),
+        }));
+
+        let renderer = Renderer {
+            state: state.clone(),
+            shared: shared.clone(),
+            commands: command_receiver,
+            lights: Lights::new(lights),
+            unconfirmed: None,
+            clock,
+        };
+        let animation_join_handle = tokio::spawn(renderer.run());
+        let event_generator_join_handle =
+            tokio::spawn(Self::event_loop(state.clone(), shared.clone()));
+
+        Self {
+            state,
+            shared,
+            commands,
+            endpoint_count,
+            confirmation_timeout: DEFAULT_CONFIRMATION_TIMEOUT,
+            animation_join_handle,
+            event_generator_join_handle,
+            event_sender,
         }
     }
 
-    async fn event_loop(state: Arc<Mutex<ControllerState>>, mut receiver: mpsc::Receiver<Event>) {
-        while let Some(event) = receiver.recv().await {
+    /// Creates a controller which sends frames to the given lights and runs no event generators,
+    /// so it needs no audio or MIDI devices. Meant for tests.
+    ///
+    /// As with [`Self::from_config`], `lights` should contain at least an endpoint or an observer:
+    /// otherwise the render task stops when it sends its first frame.
+    ///
+    /// Must be called from within a tokio runtime.
+    pub fn without_event_generators(lights: CombinedLightClient, points_count: usize) -> Self {
+        Self::start(lights, points_count, |_| HashMap::new(), Clock::System)
+    }
+
+    pub async fn current_animation_id(&self) -> Option<String> {
+        self.state
+            .lock()
+            .await
+            .animation
+            .as_ref()
+            .map(|animation| animation.id().to_owned())
+    }
+
+    #[allow(unused_variables, unused_mut)]
+    fn start_generators(event_sender: mpsc::Sender<Event>) -> EventGenerators {
+        let mut generators: EventGenerators = HashMap::from_iter([
+            #[cfg(feature = "audio")]
+            (
+                "beat".into(),
+                Box::new(BeatEventGenerator::new(60.0, event_sender.clone()))
+                    as Box<dyn EventGenerator>,
+            ),
+            #[cfg(feature = "audio")]
+            (
+                "fft".into(),
+                Box::new(FftEventGenerator::new(30.0, event_sender.clone()))
+                    as Box<dyn EventGenerator>,
+            ),
+        ]);
+        #[cfg(feature = "midi")]
+        match MidiEventGenerator::new(event_sender) {
+            Ok(generator) => {
+                generators.insert("midi".into(), Box::new(generator));
+            }
+            Err(e) => warn!("MIDI events are not available: {e}"),
+        }
+        generators
+    }
+
+    async fn event_loop(state: Arc<Mutex<ControllerState>>, shared: Arc<Shared>) {
+        while let Some((event, token)) = shared.next_event().await {
             let state = state.lock().await;
+            if !shared.is_still_wanted(token) {
+                continue;
+            }
             if let Some(animation) = &state.animation {
                 let _ = animation.send_event(event).await;
             }
@@ -219,14 +433,89 @@ impl Controller {
         feedback: Option<mpsc::Sender<lightfx::Frame>>,
         point_count: usize,
     ) -> Result<Self, Box<dyn Error>> {
-        let mut light_client_builder =
-            CombinedLightClient::builder().with_config(&config.lights)?;
-        if let Some(sender) = feedback {
-            light_client_builder =
-                light_client_builder.with(client::feedback::FeedbackLightClient::new(sender));
-        }
+        Ok(Self::start(
+            Self::build_lights(&config.lights, feedback)?,
+            point_count,
+            Self::start_generators,
+            Clock::System,
+        ))
+    }
 
-        Ok(Self::new(light_client_builder.build(), point_count))
+    /// The configured light controllers as endpoints, and the visualizer as an observer.
+    fn build_lights(
+        configs: &[LightsConfig],
+        feedback: Option<mpsc::Sender<Frame>>,
+    ) -> Result<CombinedLightClient, Box<dyn Error>> {
+        let mut builder = CombinedLightClient::builder().with_config(configs)?;
+        if let Some(sender) = feedback {
+            builder = builder.with_observer(client::feedback::FeedbackLightClient::new(sender));
+        }
+        Ok(builder.build_combined())
+    }
+
+    /// Takes the lights away from the animation until the returned reservation is released or
+    /// dropped. Only one reservation can exist.
+    ///
+    /// The reservation doesn't borrow the controller. Meanwhile the animation is paused, events
+    /// are dropped, and changing the animation or its parameters fails with
+    /// [`ControllerError::LightsReserved`].
+    pub async fn reserve_lights(&self) -> Result<LightsReservation, ControllerError> {
+        let mut state = self.state.lock().await;
+        if self.commands.is_closed() {
+            return Err(ControllerError::RenderTaskStopped);
+        }
+        let reservation = LightsReservation::acquire(
+            &self.shared,
+            &self.commands,
+            self.endpoint_count,
+            self.confirmation_timeout,
+        )
+        .ok_or(ControllerError::LightsReserved)?;
+        state.paused = true;
+        info!("Lights reserved");
+        Ok(reservation)
+    }
+
+    /// Whether a lights reservation exists.
+    pub fn lights_reserved(&self) -> bool {
+        self.shared.is_reserved()
+    }
+
+    /// Number of physical light endpoints. The visualizer is not one.
+    pub fn endpoint_count(&self) -> usize {
+        self.endpoint_count
+    }
+
+    /// Changes how long reservations created from now on try to show a frame.
+    pub fn set_confirmation_timeout(&mut self, timeout: StdDuration) {
+        self.confirmation_timeout = timeout;
+    }
+
+    pub fn point_count(&self) -> usize {
+        self.shared.point_count()
+    }
+
+    /// Changes the number of lights in frames which the controller creates itself. The running
+    /// animation keeps the points it was created with.
+    ///
+    /// Frames never get shorter than the longest one sent before, so that no light beyond the
+    /// new count keeps its color.
+    pub async fn set_point_count(&self, point_count: usize) {
+        let mut state = self.state.lock().await;
+        self.shared.set_point_count(point_count);
+        if state.animation.is_none() {
+            state.next_frame = state.clock.now();
+        }
+    }
+
+    /// Locks the state in order to change the animation, which isn't possible while the lights
+    /// are reserved. They can't get reserved until the returned guard is dropped.
+    async fn lock_for_change(&self) -> Result<MutexGuard<'_, ControllerState>, ControllerError> {
+        let state = self.state.lock().await;
+        if self.shared.is_reserved() {
+            return Err(ControllerError::LightsReserved);
+        }
+        Ok(state)
     }
 
     pub async fn restart_event_generators(&self) {
@@ -291,15 +580,23 @@ impl Controller {
         &self,
         animation: AnimationPlugin,
     ) -> Result<Configuration, ControllerError> {
+        self.switch_to(Box::new(animation)).await
+    }
+
+    async fn switch_to(
+        &self,
+        animation: Box<dyn LoadedAnimation>,
+    ) -> Result<Configuration, ControllerError> {
         let configuration = animation.configuration().await?;
-        let mut state = self.state.lock().await;
+        let mut state = self.lock_for_change().await?;
         state.set_animation(Some(animation)).await?;
         Ok(configuration)
     }
 
-    pub async fn turn_off(&self) {
+    pub async fn turn_off(&self) -> Result<(), ControllerError> {
+        let mut state = self.lock_for_change().await?;
         info!("Turning off the animation");
-        let _ = self.state.lock().await.set_animation(None).await;
+        state.set_animation(None).await
     }
 
     pub async fn get_parameters(&self) -> Result<Configuration, ControllerError> {
@@ -324,11 +621,12 @@ impl Controller {
         &mut self,
         parameters: &HashMap<String, ParameterValue>,
     ) -> Result<Configuration, ControllerError> {
-        let mut state = self.state.lock().await;
+        let mut state = self.lock_for_change().await?;
         if let Some(ref mut animation) = state.animation {
             animation.set_parameters(parameters).await?;
             let configuration = animation.configuration().await?;
-            state.next_frame = Utc::now();
+            let fps = animation.get_fps().await?;
+            state.reschedule(fps);
             Ok(configuration)
         } else {
             Err(ControllerError::NoAnimationSelected)
@@ -351,3 +649,6 @@ impl Controller {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

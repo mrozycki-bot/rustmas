@@ -16,10 +16,12 @@ paramters, like speed or brightness, you can specify a `Wrapped` type with
 appropriate decorators.
 
 You can also handle events by providing your implementation of the `on_event`
-method.
+method. To add buttons to the animation's controls, set the `CustomTriggers`
+type to an enum deriving `EnumSchema`. Pressing a button sends a
+`CustomTrigger` event.
 
 In order to build this plugin, you will have to install a `wasm32-wasip2`
-Rust target. This requires Rust version 1.82 or newer.
+Rust target. This requires Rust version 1.85 or newer.
 
 ```
 rustup target add wasm32-wasip2

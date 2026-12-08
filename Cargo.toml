@@ -7,6 +7,7 @@ members = [
     "animation-wasm-bindings",
     "animation-wrapper",
     "light-client",
+    "light-detection",
     "configurator",
     "animator",
     "lightfx",

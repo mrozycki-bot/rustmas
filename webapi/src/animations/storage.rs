@@ -26,7 +26,7 @@ impl Storage {
         let path = config.path.to_string_lossy();
         let manifest = serde_json::to_string(&config.manifest)?;
         sqlx::query!(
-            "INSERT INTO animation_plugins(id, path, manifest) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            "INSERT INTO animation_plugins(id, path, manifest) VALUES ($1, $2, $3) ON CONFLICT(id) DO UPDATE SET path = excluded.path, manifest = excluded.manifest",
             config.manifest.id,
             path,
             manifest
@@ -91,5 +91,51 @@ impl Storage {
         .path;
 
         Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use animation_api::plugin_config::PluginApiVersion;
+    use rustmas_animator::ControllerConfig;
+
+    use super::*;
+    use crate::config::{CaptureConfig, RustmasConfig};
+
+    fn plugin(display_name: &str, path: &str) -> PluginConfig {
+        PluginConfig {
+            manifest: PluginManifest {
+                id: "io.test.plugin".into(),
+                display_name: display_name.into(),
+                author: "test".into(),
+                api_version: PluginApiVersion::V0_9,
+                version: "1.0".into(),
+                tags: Vec::new(),
+            },
+            path: path.into(),
+        }
+    }
+
+    #[actix_web::test]
+    async fn installing_an_existing_id_replaces_the_entry() {
+        let config = RustmasConfig {
+            database_path: "sqlite::memory:".into(),
+            controller: ControllerConfig {
+                points_path: PathBuf::new(),
+                lights: Vec::new(),
+                plugin_path: PathBuf::new(),
+            },
+            capture: CaptureConfig::default(),
+            server: Default::default(),
+        };
+        let storage = Storage::new(SharedDbConnection::from_config(&config).await.unwrap());
+
+        storage.install(&plugin("Old", "old.crab")).await.unwrap();
+        storage.install(&plugin("New", "new.crab")).await.unwrap();
+
+        let animations = storage.fetch_all().await.unwrap();
+        assert_eq!(animations.len(), 1);
+        assert_eq!(animations[0].manifest.display_name, "New");
+        assert_eq!(animations[0].path, PathBuf::from("new.crab"));
     }
 }

@@ -195,21 +195,19 @@ mod tests {
             output.to_string(),
             quote! {
                 impl animation_api::schema::GetSchema for Parameters {
-                    fn schema() -> animation_api::schema::ConfigurationSchema {
-                        animation_api::schema::ConfigurationSchema {
-                            parameters: vec![
-                                animation_api::schema::ParameterSchema {
-                                    id: stringify!(param).to_owned(),
-                                    name: "Param".to_owned(),
-                                    description: None,
-                                    value: animation_api::schema::ValueSchema::Number {
-                                        min: (-(1f64)),
-                                        max: (1f64),
-                                        step: (0.1f64),
-                                    },
+                    fn schema() -> Vec<animation_api::schema::ParameterSchema> {
+                        vec![
+                            animation_api::schema::ParameterSchema {
+                                id: stringify!(param).to_owned(),
+                                name: "Param".to_owned(),
+                                description: None,
+                                value: animation_api::schema::ValueSchema::Number {
+                                    min: (-(1f64)),
+                                    max: (1f64),
+                                    step: (0.1f64),
                                 },
-                            ],
-                        }
+                            },
+                        ]
                     }
                 }
             }

@@ -7,15 +7,15 @@ edition = "2024"
 crate-type = ["cdylib"]
 
 [dependencies]
-animation-utils = { git = "https://github.com/mrozycki/rustmas", rev = "835ad9e" }
-animation-api = { git = "https://github.com/mrozycki/rustmas", rev = "835ad9e" }
-lightfx = { git = "https://github.com/mrozycki/rustmas", rev = "835ad9e" }
+animation-utils = { git = "https://github.com/mrozycki/rustmas", rev = "1d54de9" }
+animation-api = { git = "https://github.com/mrozycki/rustmas", rev = "1d54de9" }
+lightfx = { git = "https://github.com/mrozycki/rustmas", rev = "1d54de9" }
 
 serde = { version = "1.0.152", features = ["derive"] }
 serde_json = "1.0.93"
 
 [dependencies.animation-wasm-bindings]
 git = "https://github.com/mrozycki/rustmas"
-rev = "835ad9e"
+rev = "1d54de9"
 default-features = false
 features = ["guest"]

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+pub mod capture;
+
 pub use animation_api::event::Event;
 pub use animation_api::schema::{
     Configuration, ConfigurationSchema, ParameterSchema, ParameterValue, ValueSchema,

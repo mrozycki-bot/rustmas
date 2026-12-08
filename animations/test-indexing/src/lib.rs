@@ -5,7 +5,23 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Parameters {
+    #[serde(with = "as_string")]
     bit: usize,
+}
+
+/// Values of enum parameters are strings, so the bit number is exchanged as one.
+mod as_string {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(bit: &usize, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(bit)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(D::Error::custom)
+    }
 }
 
 impl GetSchema for Parameters {

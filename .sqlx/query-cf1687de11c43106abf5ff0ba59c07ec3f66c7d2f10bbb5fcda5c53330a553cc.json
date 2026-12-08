@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO animation_plugins(id, path, manifest) VALUES ($1, $2, $3) ON CONFLICT(id) DO UPDATE SET path = excluded.path, manifest = excluded.manifest",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "cf1687de11c43106abf5ff0ba59c07ec3f66c7d2f10bbb5fcda5c53330a553cc"
+}

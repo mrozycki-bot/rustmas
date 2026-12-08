@@ -24,4 +24,10 @@ pub enum LightClientError {
 #[async_trait]
 pub trait LightClient {
     async fn display_frame(&self, frame: &Frame) -> Result<(), LightClientError>;
+
+    /// Makes a real attempt to send the frame, even if the client would currently hold back
+    /// after earlier failures. The same as [`Self::display_frame`] for clients which never do.
+    async fn display_frame_now(&self, frame: &Frame) -> Result<(), LightClientError> {
+        self.display_frame(frame).await
+    }
 }

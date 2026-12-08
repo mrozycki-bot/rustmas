@@ -28,7 +28,11 @@ enum Route {
 fn create_api() -> RustmasApiClient {
     let api_url = if cfg!(feature = "local") {
         Url::parse("http://127.0.0.1:8081").unwrap()
-    } else if let Some(url) = web_sys::window().and_then(|w| w.location().href().ok()) {
+    } else if let Some(url) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.base_uri().ok().flatten())
+    {
+        // The base of the app (see index.html), not the current page, which can be any route.
         Url::parse(&url).and_then(|u| u.join("api/")).unwrap()
     } else {
         Url::parse("http://127.0.0.1:8081").unwrap()

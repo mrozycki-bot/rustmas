@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use log::warn;
+use rustmas_animator::ControllerError;
 use webapi_model::{Configuration, ConfigurationSchema, ParameterValue, ValueSchema};
 
 use crate::db::SharedDbConnection;
@@ -13,6 +14,9 @@ pub enum LogicError {
 
     #[error("no animation selected")]
     NoAnimationSelected,
+
+    #[error("the lights are reserved")]
+    LightsReserved,
 }
 
 pub struct Logic {
@@ -81,6 +85,10 @@ impl Logic {
         &self,
         controller: &mut rustmas_animator::Controller,
     ) -> Result<Configuration, LogicError> {
+        if controller.lights_reserved() {
+            return Err(LogicError::LightsReserved);
+        }
+
         let animation_id = controller
             .current_animation_id()
             .await
@@ -90,7 +98,10 @@ impl Logic {
             Ok(Some(params)) => controller
                 .set_parameters(&params)
                 .await
-                .map_err(|e| LogicError::InternalError(e.to_string())),
+                .map_err(|e| match e {
+                    ControllerError::LightsReserved => LogicError::LightsReserved,
+                    e => LogicError::InternalError(e.to_string()),
+                }),
             Ok(None) => Err(LogicError::InternalError(
                 "No parameters stored for this animation".to_string(),
             )),

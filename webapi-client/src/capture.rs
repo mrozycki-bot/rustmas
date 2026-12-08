@@ -1,0 +1,376 @@
+//! Client of the light capture API, which is described in `webapi/CAPTURE_API.md`.
+//!
+//! Nothing is retried here. The errors tell apart what a caller needs to know to decide that:
+//! whether the backend answered at all, and what it said.
+
+use std::time::Duration;
+
+use reqwest::{Method, RequestBuilder, header};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use url::Url;
+use webapi_model::GetPointsResponse;
+use webapi_model::capture::{
+    CapturePicture, CaptureSessionList, CaptureSessionStatus, CaptureStepResponse, CaptureView,
+    CaptureViewDetections, CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
+};
+
+/// How much of an unexpected answer is quoted in an error.
+const QUOTED_CHARACTERS: usize = 200;
+
+/// How long to wait for the answer to a request. Has no effect in a browser.
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureTimeouts {
+    /// For most requests. Setting the lights alone can take 11 seconds, and a request may wait for
+    /// an earlier one.
+    pub request: Duration,
+    /// For uploading the pictures of a light.
+    pub upload: Duration,
+    /// For requests which can take long on a Raspberry Pi: the reference picture (which waits for
+    /// the disk), applying and centring (which load the animation), and listing and deleting
+    /// sessions with many pictures.
+    pub slow: Duration,
+}
+
+impl Default for CaptureTimeouts {
+    fn default() -> Self {
+        Self {
+            request: Duration::from_secs(30),
+            upload: Duration::from_secs(60),
+            slow: Duration::from_secs(5 * 60),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum CaptureClientError {
+    /// No complete answer has arrived. The backend may or may not have carried out the request.
+    #[error("no answer from the backend: {0}")]
+    NoAnswer(String),
+
+    /// The backend refused the request or failed, and said why.
+    #[error("{message} (HTTP {status})")]
+    Api { status: u16, message: String },
+
+    /// An answer which doesn't come from the capture API, for example the error page of a proxy or
+    /// a page of some other server.
+    #[error("unexpected answer (HTTP {status}): {detail}")]
+    Unexpected { status: u16, detail: String },
+
+    #[error("{0:?} is not a session ID")]
+    InvalidSessionId(String),
+}
+
+type Result<T> = std::result::Result<T, CaptureClientError>;
+
+#[derive(Deserialize)]
+struct ErrorBody {
+    error: String,
+}
+
+#[derive(Clone)]
+pub struct CaptureClient {
+    base: Url,
+    client: reqwest::Client,
+    timeouts: CaptureTimeouts,
+}
+
+impl CaptureClient {
+    /// `server` is the address of the backend, for example `http://localhost:8081/`, or the
+    /// `api/` address of the nginx setup. A missing slash at its end is added.
+    pub fn new(server: Url) -> Result<Self> {
+        Self::with_timeouts(server, CaptureTimeouts::default())
+    }
+
+    pub fn with_timeouts(mut server: Url, timeouts: CaptureTimeouts) -> Result<Self> {
+        if !server.path().ends_with('/') {
+            let path = format!("{}/", server.path());
+            server.set_path(&path);
+        }
+        let builder = reqwest::Client::builder();
+        // A redirected POST may turn into a GET, whose answer would be taken for success.
+        #[cfg(not(target_arch = "wasm32"))]
+        let builder = builder
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(10));
+        let client = builder
+            .build()
+            .map_err(|e| CaptureClientError::NoAnswer(e.to_string()))?;
+        Ok(Self {
+            base: server,
+            client,
+            timeouts,
+        })
+    }
+
+    pub fn server(&self) -> &Url {
+        &self.base
+    }
+
+    pub async fn list_sessions(&self) -> Result<CaptureSessionList> {
+        let request = self.request(Method::GET, "capture/sessions/", self.timeouts.slow)?;
+        json(request).await
+    }
+
+    /// Creates a session, which is active then.
+    pub async fn create_session(
+        &self,
+        session: &CreateCaptureSessionRequest,
+    ) -> Result<CaptureSessionStatus> {
+        let request = self.request(Method::POST, "capture/sessions/", self.timeouts.request)?;
+        json(with_json(request, session)).await
+    }
+
+    pub async fn session_status(&self, id: &str) -> Result<CaptureSessionStatus> {
+        self.session_request(Method::GET, id, "", self.timeouts.request)
+            .await
+    }
+
+    pub async fn activate_session(&self, id: &str) -> Result<CaptureSessionStatus> {
+        self.session_request(Method::POST, id, "activate/", self.timeouts.request)
+            .await
+    }
+
+    pub async fn release_session(&self, id: &str) -> Result<()> {
+        self.session_request(Method::POST, id, "release/", self.timeouts.request)
+            .await
+    }
+
+    pub async fn delete_session(&self, id: &str) -> Result<()> {
+        self.session_request(Method::POST, id, "delete/", self.timeouts.slow)
+            .await
+    }
+
+    pub async fn aim(&self, id: &str, view: CaptureView) -> Result<CaptureSessionStatus> {
+        let path = format!("views/{view}/aim/");
+        self.session_request(Method::POST, id, &path, self.timeouts.request)
+            .await
+    }
+
+    pub async fn start_view(&self, id: &str, view: CaptureView) -> Result<CaptureStepResponse> {
+        let path = format!("views/{view}/start/");
+        self.session_request(Method::POST, id, &path, self.timeouts.request)
+            .await
+    }
+
+    pub async fn sync_view(&self, id: &str, view: CaptureView) -> Result<CaptureStepResponse> {
+        let path = format!("views/{view}/sync/");
+        self.session_request(Method::POST, id, &path, self.timeouts.request)
+            .await
+    }
+
+    /// Uploads the off or on picture of a light, as JPEG or PNG. Like the other changes of an
+    /// attempt, it is refused if `attempt` is given and isn't the one being captured.
+    pub async fn upload_light(
+        &self,
+        id: &str,
+        view: CaptureView,
+        index: usize,
+        picture: CapturePicture,
+        attempt: Option<u32>,
+        bytes: Vec<u8>,
+    ) -> Result<CaptureStepResponse> {
+        let picture = match picture {
+            CapturePicture::Off => "off",
+            CapturePicture::On => "on",
+        };
+        let path = format!("views/{view}/lights/{index}/{picture}/");
+        let request = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
+        json(with_picture(naming(request, attempt), bytes)).await
+    }
+
+    /// Records a light as not detected and moves on to the next one.
+    pub async fn skip_light(
+        &self,
+        id: &str,
+        view: CaptureView,
+        index: usize,
+        attempt: Option<u32>,
+    ) -> Result<CaptureStepResponse> {
+        let path = format!("views/{view}/lights/{index}/skip/");
+        let request = self.session_path(Method::POST, id, &path, self.timeouts.request)?;
+        json(without_content(naming(request, attempt))).await
+    }
+
+    /// Goes back to the off picture of a light whose off or on picture is expected, so that both
+    /// are taken anew. Safe to repeat.
+    pub async fn retake_light(
+        &self,
+        id: &str,
+        view: CaptureView,
+        index: usize,
+        attempt: Option<u32>,
+    ) -> Result<CaptureStepResponse> {
+        let path = format!("views/{view}/lights/{index}/retake/");
+        let request = self.session_path(Method::POST, id, &path, self.timeouts.request)?;
+        json(without_content(naming(request, attempt))).await
+    }
+
+    pub async fn upload_reference(
+        &self,
+        id: &str,
+        view: CaptureView,
+        attempt: Option<u32>,
+        bytes: Vec<u8>,
+    ) -> Result<CaptureStepResponse> {
+        let path = format!("views/{view}/reference/");
+        let request = self.session_path(Method::POST, id, &path, self.timeouts.slow)?;
+        json(with_picture(naming(request, attempt), bytes)).await
+    }
+
+    /// The detections of the latest completed attempt of a view.
+    pub async fn detections(&self, id: &str, view: CaptureView) -> Result<CaptureViewDetections> {
+        let path = format!("views/{view}/detections/");
+        self.session_request(Method::GET, id, &path, self.timeouts.upload)
+            .await
+    }
+
+    /// The computed positions, as a points file.
+    pub async fn result_csv(&self, id: &str) -> Result<Vec<u8>> {
+        let request = self.session_path(Method::GET, id, "result/csv/", self.timeouts.upload)?;
+        let (status, content_type, body) = send(request).await?;
+        // Whatever else answers with success must not end up in a points file.
+        if content_type.starts_with("text/csv") {
+            Ok(body)
+        } else {
+            Err(unexpected(status, &body))
+        }
+    }
+
+    pub async fn apply_session(&self, id: &str) -> Result<ReplacePointsResponse> {
+        self.session_request(Method::POST, id, "apply/", self.timeouts.slow)
+            .await
+    }
+
+    /// Subtracts `offset` from every active point. Not safe to repeat: every call moves the points
+    /// again.
+    pub async fn center_points(
+        &self,
+        offset: &CenterPointsRequest,
+    ) -> Result<ReplacePointsResponse> {
+        let request = self.request(Method::POST, "points/center/", self.timeouts.slow)?;
+        json(with_json(request, offset)).await
+    }
+
+    /// The active points.
+    pub async fn active_points(&self) -> Result<Vec<(f32, f32, f32)>> {
+        let request = self.request(Method::GET, "visualizer/points/", self.timeouts.request)?;
+        Ok(json::<GetPointsResponse>(request).await?.points)
+    }
+
+    fn request(&self, method: Method, path: &str, timeout: Duration) -> Result<RequestBuilder> {
+        let url = self
+            .base
+            .join(path)
+            .map_err(|e| CaptureClientError::NoAnswer(format!("invalid server address: {e}")))?;
+        let request = self.client.request(method, url);
+        #[cfg(not(target_arch = "wasm32"))]
+        let request = request.timeout(timeout);
+        #[cfg(target_arch = "wasm32")]
+        let _ = timeout;
+        Ok(request)
+    }
+
+    /// A request about a session, `path` being relative to it.
+    fn session_path(
+        &self,
+        method: Method,
+        id: &str,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<RequestBuilder> {
+        // It becomes part of the path, where for example `..` would address something else.
+        let valid = !id.is_empty()
+            && id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !valid {
+            return Err(CaptureClientError::InvalidSessionId(id.to_owned()));
+        }
+        self.request(method, &format!("capture/sessions/{id}/{path}"), timeout)
+    }
+
+    /// A request about a session which sends nothing.
+    async fn session_request<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        id: &str,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<T> {
+        let mut request = self.session_path(method.clone(), id, path, timeout)?;
+        if method == Method::POST {
+            request = without_content(request);
+        }
+        json(request).await
+    }
+}
+
+/// Names the attempt a change is meant for, if the caller does.
+fn naming(request: RequestBuilder, attempt: Option<u32>) -> RequestBuilder {
+    match attempt {
+        Some(attempt) => request.query(&[("attempt", attempt)]),
+        None => request,
+    }
+}
+
+/// For a POST which sends nothing. reqwest leaves its length out, even with an empty body, and
+/// the backend refuses such a request over HTTP/1.0, which a proxy in front of it may talk.
+fn without_content(request: RequestBuilder) -> RequestBuilder {
+    request.header(header::CONTENT_LENGTH, 0).body(Vec::new())
+}
+
+fn with_json(request: RequestBuilder, body: &impl Serialize) -> RequestBuilder {
+    request.json(body)
+}
+
+fn with_picture(request: RequestBuilder, bytes: Vec<u8>) -> RequestBuilder {
+    request
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(bytes)
+}
+
+/// Sends a request and reads the whole answer. Returns the status, content type and body of a
+/// successful one.
+async fn send(request: RequestBuilder) -> Result<(u16, String, Vec<u8>)> {
+    let no_answer = |e: reqwest::Error| CaptureClientError::NoAnswer(e.to_string());
+    let response = request.send().await.map_err(no_answer)?;
+    let status = response.status();
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let body = response.bytes().await.map_err(no_answer)?.to_vec();
+    if status.is_success() {
+        return Ok((status.as_u16(), content_type, body));
+    }
+    Err(match serde_json::from_slice::<ErrorBody>(&body) {
+        Ok(ErrorBody { error }) => CaptureClientError::Api {
+            status: status.as_u16(),
+            message: error,
+        },
+        Err(_) => unexpected(status.as_u16(), &body),
+    })
+}
+
+async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T> {
+    let (status, _, body) = send(request).await?;
+    serde_json::from_slice(&body).map_err(|_| unexpected(status, &body))
+}
+
+fn unexpected(status: u16, body: &[u8]) -> CaptureClientError {
+    let text = String::from_utf8_lossy(body);
+    let text = text.trim();
+    let mut detail: String = text.chars().take(QUOTED_CHARACTERS).collect();
+    if detail.len() < text.len() {
+        detail.push_str("...");
+    }
+    if detail.is_empty() {
+        detail = "an empty body".to_owned();
+    }
+    CaptureClientError::Unexpected { status, detail }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;

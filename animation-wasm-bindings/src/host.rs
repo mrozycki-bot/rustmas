@@ -11,7 +11,7 @@ use wasmtime::{
 };
 use wasmtime_wasi::{
     ResourceTable,
-    p2::{IoView, WasiCtx, WasiCtxBuilder, WasiView},
+    p2::{IoView, WasiCtx, WasiCtxBuilder, WasiView, bindings::LinkOptions},
 };
 
 bindgen!({
@@ -45,8 +45,46 @@ pub enum AnimationPluginError {
 
     #[error("bundle error: {0}")]
     BundleError(#[from] PluginUnwrapError),
+
+    #[error("plugin returned invalid data: {0}")]
+    InvalidData(#[from] serde_json::Error),
 }
 type Result<T> = std::result::Result<T, AnimationPluginError>;
+
+/// Creates a linker providing the host functions that plugins can import.
+fn linker(engine: &Engine) -> Result<Linker<State>> {
+    let mut options = LinkOptions::default();
+    // Imported by the standard library of recent Rust versions.
+    options.cli_exit_with_code(true);
+
+    let mut linker = Linker::new(engine);
+    wasmtime_wasi::p2::add_to_linker_with_options_async(&mut linker, &options)?;
+    Ok(linker)
+}
+
+/// Encodes parameter values the way plugins expect them. Plugins can have
+/// integer parameters, which can't be deserialized from numbers like `3.0`, so
+/// whole numbers are encoded without a fractional part.
+fn encode_parameters(
+    values: &HashMap<String, schema::ParameterValue>,
+) -> serde_json::Result<String> {
+    /// The largest range in which every integer has an exact `f64` value.
+    const EXACT: f64 = (1u64 << f64::MANTISSA_DIGITS) as f64;
+
+    values
+        .iter()
+        .map(|(id, value)| {
+            let value = match value {
+                schema::ParameterValue::Number(n) if n.fract() == 0.0 && n.abs() <= EXACT => {
+                    serde_json::Value::from(*n as i64)
+                }
+                value => serde_json::to_value(value)?,
+            };
+            Ok((id.as_str(), value))
+        })
+        .collect::<serde_json::Result<HashMap<_, _>>>()
+        .and_then(|values| serde_json::to_string(&values))
+}
 
 pub struct AnimationPlugin {
     store: Mutex<Store<State>>,
@@ -68,8 +106,7 @@ impl AnimationPlugin {
         let engine = Engine::new(&config)?;
         let component = Component::from_binary(&engine, &data)?;
 
-        let mut linker = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
+        let linker = linker(&engine)?;
 
         let mut store = Store::new(
             &engine,
@@ -79,19 +116,14 @@ impl AnimationPlugin {
             },
         );
 
-        let bindings = Animation::instantiate_async(&mut store, &component, &linker)
-            .await
-            .unwrap();
+        let bindings = Animation::instantiate_async(&mut store, &component, &linker).await?;
         let guest = bindings.guest_animation_plugin();
         let animation = guest.animation();
         let points = points
             .into_iter()
             .map(|(x, y, z)| Position { x, y, z })
             .collect_vec();
-        let handle = animation
-            .call_constructor(&mut store, &points)
-            .await
-            .unwrap();
+        let handle = animation.call_constructor(&mut store, &points).await?;
 
         Ok(Self {
             store: Mutex::new(store),
@@ -149,7 +181,7 @@ impl AnimationPlugin {
             .call_get_schema(store.as_context_mut(), self.handle)
             .await?;
 
-        Ok(serde_json::from_str(&schema).unwrap())
+        Ok(serde_json::from_str(&schema)?)
     }
 
     pub async fn set_parameters(
@@ -157,7 +189,7 @@ impl AnimationPlugin {
         values: &HashMap<String, schema::ParameterValue>,
     ) -> Result<()> {
         let mut store = self.store.lock().await;
-        let values = serde_json::to_string(values).unwrap();
+        let values = encode_parameters(values)?;
 
         self.bindings
             .guest_animation_plugin()
@@ -199,5 +231,95 @@ impl AnimationPlugin {
             .call_on_event(store.as_context_mut(), self.handle, &event)
             .await
             .map_err(Into::into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use animation_wrapper::wrap;
+
+    use super::*;
+
+    #[test]
+    fn encoded_parameters_fit_integer_and_float_fields() {
+        #[derive(serde::Deserialize)]
+        struct Inner {
+            count: usize,
+            offset: i32,
+        }
+
+        // Flattening is how decorators add their parameters.
+        #[derive(serde::Deserialize)]
+        struct Parameters {
+            speed: f64,
+            ratio: f64,
+            #[serde(flatten)]
+            inner: Inner,
+        }
+
+        let values = HashMap::from(
+            [
+                ("speed", 2.0),
+                ("ratio", 0.5),
+                ("count", 3.0),
+                ("offset", -4.0),
+            ]
+            .map(|(id, n)| (id.to_owned(), schema::ParameterValue::Number(n))),
+        );
+
+        let parameters: Parameters =
+            serde_json::from_str(&encode_parameters(&values).unwrap()).unwrap();
+
+        assert_eq!(parameters.speed, 2.0);
+        assert_eq!(parameters.ratio, 0.5);
+        assert_eq!(parameters.inner.count, 3);
+        assert_eq!(parameters.inner.offset, -4);
+    }
+
+    #[test]
+    fn plugins_can_import_exit_with_code() {
+        let mut config = Config::new();
+        config.async_support(true);
+        let engine = Engine::new(&config).unwrap();
+        let component = Component::new(
+            &engine,
+            r#"(component
+                (import "wasi:cli/exit@0.2.4" (instance
+                    (export "exit-with-code" (func (param "status-code" u8))))))"#,
+        )
+        .unwrap();
+
+        linker(&engine)
+            .unwrap()
+            .instantiate_pre(&component)
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn component_without_animation_interface_is_an_error() {
+        /// The smallest valid component: just the header, with no exports.
+        const EMPTY_COMPONENT: &[u8] = b"\0asm\x0d\0\x01\0";
+
+        let dir = std::env::temp_dir().join(format!("rustmas-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = dir.join("manifest.json");
+        let wasm = dir.join("plugin.wasm");
+        let crab = dir.join("plugin.crab");
+        std::fs::write(
+            &manifest,
+            r#"{"id":"io.test.empty","display_name":"Empty","author":"test",
+                "api_version":"0.9","version":"1.0","tags":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(&wasm, EMPTY_COMPONENT).unwrap();
+        wrap::wrap_plugin(&crab, &wasm, &manifest).unwrap();
+
+        let result = AnimationPlugin::new(&crab, Vec::new()).await;
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(matches!(
+            result,
+            Err(AnimationPluginError::WasmtimeError(_))
+        ));
     }
 }

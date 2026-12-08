@@ -5,6 +5,7 @@ use tokio::sync::mpsc;
 use webapi_model::GetPointsResponse;
 
 use super::frame_broadcaster::{FrameBroadcaster, FrameBroadcasterSession};
+use crate::points::PointsStore;
 
 #[get("/frames/")]
 async fn frames(
@@ -20,9 +21,13 @@ async fn frames(
 }
 
 #[get("/points/")]
-async fn points(points_data: web::Data<Vec<(f32, f32, f32)>>) -> HttpResponse {
+async fn points(points_store: web::Data<PointsStore>) -> HttpResponse {
     HttpResponse::Ok().json(GetPointsResponse {
-        points: (**points_data).clone(),
+        points: points_store
+            .current()
+            .iter()
+            .map(|&(x, y, z)| (x as f32, y as f32, z as f32))
+            .collect(),
     })
 }
 

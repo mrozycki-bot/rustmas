@@ -1,0 +1,395 @@
+//! Replays a historical capture of all four views through the API, on a backend without lights,
+//! rejects the detections which the owner had rejected by hand and compares the positions with
+//! those of the old code. It also prints how the measurements compare and what the session needs
+//! on disk. Of the detections only aggregates and counts are printed, also in failures.
+//!
+//! The captures aren't part of the repository (see [`historical`](super::historical)), so the test
+//! is ignored. To run it, from the root of the repository:
+//!
+//! ```sh
+//! LIGHT_CAPTURES_DIR="$PWD/captures" cargo test --release -p rustmas-webapi \
+//!     --no-default-features replays_a_historical_capture -- --ignored --nocapture
+//! ```
+//!
+//! With `LIGHT_CAPTURES_DEBUG_IMAGES=1` the session keeps debug images, to measure their size.
+//!
+//! The session holds copies of the pictures and needs about 1.9 GB of disk, 3.6 GB with debug
+//! images; a fresh release build of the tests needs another 1.5 GB (on the Mac). It is made in the
+//! private directory `target/private-capture-run` and removed at the end, also if the test fails. An
+//! interrupted run leaves the copies there until the next run, or until they are deleted with
+//! `rm -rf target/private-capture-run`: see [`manual`](super::manual).
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    os::unix::fs::MetadataExt,
+    path::Path,
+    time::Instant,
+};
+
+use rustmas_light_detection::{Detection, read_coordinates};
+use serde_json::json;
+
+use super::{
+    harness::*,
+    historical::{Captures, DIRECTORY_VARIABLE, light_picture, parse_view, read, view_file},
+    manual::{RunDirectory, median},
+};
+
+const DEBUG_IMAGES_VARIABLE: &str = "LIGHT_CAPTURES_DEBUG_IMAGES";
+/// How far a light may be from where the old code puts it, with the same detections rejected.
+const MAX_DISTANCE: f64 = 0.01;
+/// Pixel positions this close count as the same.
+const MAX_PIXELS: f64 = 3.0;
+
+#[actix_web::test]
+#[ignore = "needs the private historical captures, see LIGHT_CAPTURES_DIR"]
+async fn replays_a_historical_capture() {
+    let captures = Captures::from_environment().unwrap_or_else(|| {
+        panic!(
+            "set {DIRECTORY_VARIABLE} to the absolute path of the directory with the historical \
+             captures, which has a reference-opencv4 directory; they aren't in the repository"
+        )
+    });
+    let run = RunDirectory::create(true);
+    let debug_images = env::var(DEBUG_IMAGES_VARIABLE).is_ok_and(|value| value == "1");
+    let expected = captures.reference_positions("lights-with-hand-edits.csv");
+    let light_count = expected.len();
+    let edited = VIEWS.map(|view| hand_edited(&captures, view, light_count));
+    assert!(
+        edited.iter().any(|lights| !lights.is_empty()),
+        "the reference folder shows no detections edited by hand"
+    );
+
+    let dir = run.test_dir();
+    let backend = Backend::start(&dir).await;
+    let request = json!({ "kind": "3d", "light_count": light_count, "debug_images": debug_images });
+    let session = ok(
+        "create",
+        backend.post_json("/capture/sessions/", request).await,
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let base = format!("/capture/sessions/{session}");
+
+    let started = Instant::now();
+    let mut attempts = Vec::new();
+    for view in VIEWS {
+        attempts
+            .push(replay_view(&backend, &captures.view(view), &session, view, light_count).await);
+        println!(
+            "{view}: uploaded, {:.0} s so far",
+            started.elapsed().as_secs_f64()
+        );
+    }
+    backend.act(&format!("{base}/release/")).await;
+
+    println!("\nMeasurements, {light_count} lights per view");
+    let mut original = Agreement::default();
+    let mut regenerated = Agreement::default();
+    for (view, edited) in VIEWS.into_iter().zip(&edited) {
+        let csv = backend.view_csv(&session, view).await;
+        let new = parse_view(&csv, "the view CSV of the session");
+        let old = view_file(&captures.view(view), view);
+        println!(
+            "  {view}: {} rows in the original view CSV, {} now, {} edited by hand",
+            old.len(),
+            new.len(),
+            edited.len()
+        );
+        original.add(&old, &new, edited);
+        regenerated.add(&captures.reference_view("views", view), &new, edited);
+    }
+    original.print("original view CSVs (computed before saving as JPEG, with the hand edits)");
+    regenerated.print("old code on the saved pictures (reference-opencv4/views)");
+
+    let unedited = positions(&backend, &session).await;
+    println!("\nPositions, distances in units of the points file");
+    Distances::between(&unedited, &captures.reference_positions("lights.csv"))
+        .print("nothing rejected, against lights.csv");
+
+    for ((view, lights), attempt) in VIEWS.into_iter().zip(&edited).zip(attempts) {
+        let request = json!({ "lights": lights, "attempt": attempt });
+        let path = format!("{base}/views/{view}/reject/");
+        let answer = ok("reject", backend.post_json(&path, request).await);
+        let rejected = answer["detections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|detection| detection["rejected"] == true)
+            .count();
+        assert_eq!(rejected, lights.len(), "{view}");
+    }
+    let result = positions(&backend, &session).await;
+    let distances = Distances::between(&result, &expected);
+    distances.print("hand edits rejected, against lights-with-hand-edits.csv");
+    // The original view CSVs differ from what is in the saved pictures. The old code gives that
+    // difference too.
+    let from_original = captures.reference_positions("lights-from-original-csvs.csv");
+    Distances::between(&result, &from_original)
+        .print("hand edits rejected, against lights-from-original-csvs.csv (information)");
+    Distances::between(&expected, &from_original).print(
+        "the old code alone: lights-with-hand-edits.csv against lights-from-original-csvs.csv",
+    );
+
+    print_disk_usage(&backend, &dir.session(&session), light_count, debug_images).await;
+    backend.stop().await;
+
+    assert!(
+        distances.max() <= MAX_DISTANCE,
+        "a light is {} units from its expected position, more than {MAX_DISTANCE}",
+        distances.max()
+    );
+}
+
+/// The detections of a view which the owner had set to a confidence of 0: the rows in which the
+/// two kinds of reference views differ.
+fn hand_edited(captures: &Captures, view: &str, light_count: usize) -> BTreeSet<usize> {
+    let measured = captures.reference_view("views", view);
+    let edited = captures.reference_view("views-with-hand-edits", view);
+    assert_eq!(measured.len(), light_count, "{view}");
+    assert_eq!(edited.len(), light_count, "{view}");
+    let differing: Vec<_> = measured
+        .iter()
+        .zip(&edited)
+        .enumerate()
+        .filter(|(_, (measured, edited))| measured != edited)
+        .collect();
+    let others = differing
+        .iter()
+        .filter(|(_, (measured, edited))| {
+            !(edited.inner == measured.inner && edited.confidence == 0.0)
+        })
+        .count();
+    assert_eq!(
+        others,
+        0,
+        "{view}: {others} of the {} edited rows aren't rejections",
+        differing.len()
+    );
+    differing.into_iter().map(|(light, _)| light).collect()
+}
+
+/// Uploads the saved pictures of a view, and returns the number of the attempt.
+async fn replay_view(
+    backend: &Backend,
+    pictures: &Path,
+    session: &str,
+    view: &str,
+    light_count: usize,
+) -> u64 {
+    let attempt = backend.start_view(session, view).await["attempt"]
+        .as_u64()
+        .unwrap();
+    for index in 0..light_count {
+        for picture in ["off", "on"] {
+            let bytes = light_picture(pictures, picture, index);
+            let answer = ok(
+                &format!("{view} light {index} {picture}"),
+                backend
+                    .upload_light(session, view, index, picture, bytes)
+                    .await,
+            );
+            // The answer isn't printed, as it has the detection.
+            assert!(
+                answer["lights_ready"] == true,
+                "{view}: the lights weren't ready after an upload: {}",
+                answer["light_error"]
+            );
+        }
+    }
+    // The saved reference picture has the old marks, which makes no difference to the positions.
+    let bytes = read(&pictures.join("reference.jpg"));
+    let answer = ok(
+        "reference",
+        backend.upload_reference(session, view, bytes).await,
+    );
+    assert_eq!(answer["step"], complete_step());
+    attempt
+}
+
+async fn positions(backend: &Backend, session: &str) -> Vec<(f64, f64, f64)> {
+    read_coordinates(backend.result_csv(session).await.as_slice()).unwrap()
+}
+
+/// How far apart the positions of two points files are, light by light.
+struct Distances(Vec<f64>);
+
+impl Distances {
+    fn between(a: &[(f64, f64, f64)], b: &[(f64, f64, f64)]) -> Self {
+        assert_eq!(a.len(), b.len(), "light counts");
+        // A light without a position is written as this.
+        let unknown = (-1.0, -1.0, -1.0);
+        Self(
+            a.iter()
+                .zip(b)
+                .map(|(&a, &b)| match (a == unknown, b == unknown) {
+                    (false, false) => {
+                        ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt()
+                    }
+                    (true, true) => 0.0,
+                    _ => f64::INFINITY,
+                })
+                .collect(),
+        )
+    }
+
+    fn max(&self) -> f64 {
+        self.0.iter().copied().fold(0.0, f64::max)
+    }
+
+    fn print(&self, what: &str) {
+        let above = |limit: f64| self.0.iter().filter(|&&d| d > limit).count();
+        println!(
+            "  {what}:\n    maximum {:.6}, median {:.6}, mean {:.6}; of {} lights, {} are more than \
+             0.01 apart and {} more than 0.05",
+            self.max(),
+            median(&self.0),
+            self.0.iter().sum::<f64>() / self.0.len() as f64,
+            self.0.len(),
+            above(0.01),
+            above(0.05),
+        );
+    }
+}
+
+/// How old measurements compare with new ones.
+#[derive(Default)]
+struct Agreement {
+    rows: usize,
+    both: usize,
+    neither: usize,
+    only_old: usize,
+    only_new: usize,
+    only_new_edited: usize,
+    /// Distances in pixels of the detections found by both.
+    pixels: Vec<f64>,
+    max_confidence_difference: f64,
+}
+
+impl Agreement {
+    /// Compares the rows which both have, which is all of them if the lengths agree.
+    fn add(&mut self, old: &[Detection], new: &[Detection], edited: &BTreeSet<usize>) {
+        for (light, (old, new)) in old.iter().zip(new).enumerate() {
+            self.rows += 1;
+            match (old.confident(), new.confident()) {
+                (true, true) => {
+                    self.both += 1;
+                    let dx = old.inner.0 as f64 - new.inner.0 as f64;
+                    let dy = old.inner.1 as f64 - new.inner.1 as f64;
+                    self.pixels.push(dx.hypot(dy));
+                }
+                (false, false) => self.neither += 1,
+                (true, false) => self.only_old += 1,
+                (false, true) => {
+                    self.only_new += 1;
+                    self.only_new_edited += usize::from(edited.contains(&light));
+                }
+            }
+            // A confidence set to 0 by hand says nothing about the measurement.
+            if !(edited.contains(&light) && old.confidence == 0.0) {
+                let difference = (old.confidence - new.confidence).abs();
+                self.max_confidence_difference = self.max_confidence_difference.max(difference);
+            }
+        }
+    }
+
+    fn print(&self, what: &str) {
+        let near = self.pixels.iter().filter(|&&d| d <= MAX_PIXELS).count();
+        println!(
+            "  against the {what}, {} rows:\n    detections found by both {}, by neither {}, only \
+             then {}, only now {} (of which edited by hand {})\n    of those found by both, {near} are within \
+             {MAX_PIXELS} px; median {:.1} px, maximum {:.1} px\n    maximum difference of \
+             confidence, hand edits aside: {:.1} levels of 255",
+            self.rows,
+            self.both,
+            self.neither,
+            self.only_old,
+            self.only_new,
+            self.only_new_edited,
+            median(&self.pixels),
+            self.pixels.iter().copied().fold(0.0, f64::max),
+            self.max_confidence_difference * 255.0,
+        );
+    }
+}
+
+/// The sizes of the files of a kind.
+#[derive(Default)]
+struct Files {
+    sizes: Vec<u64>,
+    /// What they take on disk.
+    allocated: u64,
+}
+
+fn add_files(directory: &Path, session: &Path, kinds: &mut BTreeMap<String, Files>) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            add_files(&path, session, kinds);
+            continue;
+        }
+        let parts: Vec<_> = path
+            .strip_prefix(session)
+            .unwrap()
+            .iter()
+            .map(|part| part.to_string_lossy().into_owned())
+            .collect();
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let parts: Vec<_> = parts.iter().map(String::as_str).collect();
+        let kind = match parts.as_slice() {
+            [_, _, "img", picture, _] => (*picture).to_owned(),
+            [_, _, "debug", _, _] => format!("debug {stem}"),
+            [_, _, file] if file.ends_with(".csv") => "view CSV".to_owned(),
+            _ => stem,
+        };
+        let metadata = fs::metadata(&path).unwrap();
+        let files = kinds.entry(kind).or_default();
+        files.sizes.push(metadata.len());
+        files.allocated += metadata.blocks() * 512;
+    }
+}
+
+async fn print_disk_usage(
+    backend: &Backend,
+    session: &Path,
+    light_count: usize,
+    debug_images: bool,
+) {
+    let mut kinds = BTreeMap::new();
+    add_files(session, session, &mut kinds);
+    println!(
+        "\nDisk usage of the session, debug images {}; sizes in bytes",
+        if debug_images { "on" } else { "off" }
+    );
+    println!(
+        "  {:<22} {:>6} {:>13} {:>9} {:>9} {:>9}",
+        "files", "count", "total", "mean", "smallest", "largest"
+    );
+    let (mut count, mut total, mut allocated) = (0, 0, 0);
+    for (kind, files) in &kinds {
+        let sum: u64 = files.sizes.iter().sum();
+        println!(
+            "  {kind:<22} {:>6} {sum:>13} {:>9} {:>9} {:>9}",
+            files.sizes.len(),
+            sum / files.sizes.len() as u64,
+            files.sizes.iter().min().unwrap(),
+            files.sizes.iter().max().unwrap(),
+        );
+        count += files.sizes.len();
+        total += sum;
+        allocated += files.allocated;
+    }
+    let per_light = total as f64 / light_count as f64;
+    println!(
+        "  all {count} files: {total} bytes ({:.2} GB), {allocated} bytes allocated\n  for each \
+         light, all views together: {:.2} MB; so {:.2} GB for 500 lights",
+        total as f64 / 1e9,
+        per_light / 1e6,
+        per_light * 500.0 / 1e9,
+    );
+
+    let list = backend.read("/capture/sessions/").await;
+    assert_eq!(list["sessions"][0]["size_bytes"], total);
+}

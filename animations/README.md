@@ -8,6 +8,7 @@ and modified in place even while Web API is running. We recommend that you
 build the starting plugins using the provided script:
 
 ```
+rustup target add wasm32-wasip2
 cargo install --path animation-wrapper
 cd animations
 ./build_all.sh
@@ -17,13 +18,17 @@ This will build, package and gather all the starting plugins under `target/anima
 in the root of the Rustmas repository. You can then point your Web API to
 that directory by setting `plugin_path` in `Rustmas.yaml` to `target/animations/`.
 
+Web API does not scan the directory on its own. After the first build, or after
+adding more plugin files to it, open the WebUI, go to Settings, Animations, and
+press *Refresh list*.
+
 
 Docker
 ------
 
 In case you're running Rustmas under docker (see [`docker/README.md`](../docker/README.md)),
-the animations will already be built for you, and there's nothing more
-you need to do.
+the animations will already be built for you. You only need to press
+*Refresh list* as described above.
 
 
 Your own animations

@@ -17,7 +17,8 @@ Local development without Docker
 
 ### Installing necessary tools
 
-If you don't already have a Rust toolchain installed, you can install it using rustup:
+The dependencies of Rustmas need at least Rust 1.88 (CI uses 1.90.0). If you don't already have a
+Rust toolchain installed, you can install it using rustup:
 
 ```
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
@@ -38,7 +39,7 @@ You may also need to install additional dependencies. For example on ubuntu:
 sudo apt install libxinerama-dev libxcursor-dev xorg-dev libgl1 libgl1-mesa-dev libudev-dev clang libclang-dev
 ```
 
-Optionally, if you want to use animations with audio support:
+Optionally, if you want to use animations with audio or MIDI support:
 
 ```
 sudo apt install libasound2-dev
@@ -72,22 +73,35 @@ file. Simply make a copy of it and adjust it however you need.
 cp Rustmas.example.yaml Rustmas.yaml
 ```
 
+WebAPI also needs the CSV file with the light positions, which the configuration points to, in order
+to start. Unless you have captured your own, copy the example:
+
+```
+cp lights.csv.example lights.csv
+```
+
 ### Building animations
 
-Animations are provided as separate binaries and have to be built separately.
-You can do it with:
+Animations are WebAssembly plugins, which have to be built and packaged
+separately. Add the WASM target they are compiled for, install the `crabwrap`
+packaging tool, and run the build script:
 
 ```
-cargo build --release -p animations
+rustup target add wasm32-wasip2
+cargo install --path animation-wrapper
+cd animations
+./build_all.sh
 ```
 
-The `plugin` directory, where the WebAPI will be looking for plugins, has been
-provided for you. It contains manifests for all the provided animations and symbolic
-links to the appropriate binaries in the target directory.
+This puts all the provided animations in `target/animations/`, which is the
+plugin directory set in the example configuration file. See the
+[animations directory](../animations/README.md) for more, including how to
+create your own.
 
-If you add more animations while the app is running, you can re-run animation
-discovery using the *Refresh list* button at the top of the animations list
-in the WebUI. If you rebuild an animation that is already on the list and running,
+WebAPI does not scan the plugin directory on its own, so on the first run the list
+of animations is empty. Once the app is running, press the *Refresh list* button
+on the *Animations* page of the WebUI settings. Do the same whenever you add more
+animations to the directory. If you rebuild an animation that is already on the list and running,
 you can load the new version by clicking the *Reload* button at the bottom
 of the parameters list on the right.
 
@@ -136,6 +150,16 @@ you may choose to omit it:
 ```
 trunk serve --features local
 ```
+
+Capturing light positions
+-------------------------
+
+WebAPI also finds the positions of the lights: a client takes pictures, and WebAPI drives the lights,
+stores the pictures, computes the positions and, on request, makes them the active ones without a
+restart. The client for this is the [configurator](../configurator/README.md); the HTTP API is
+described in [CAPTURE_API.md](CAPTURE_API.md). While a capture session holds the lights, changing the
+animation or its parameters is refused. Sessions are stored in the `captures` directory, which the
+optional `capture` section of `Rustmas.yaml` can change.
 
 Deployment
 ----------

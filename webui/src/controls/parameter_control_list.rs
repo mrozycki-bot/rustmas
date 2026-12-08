@@ -65,7 +65,7 @@ pub fn parameter_control_list(props: &ParameterControlListProps) -> Html {
         let change_debouncer = yew::use_mut_ref(|| Debouncer::new(Duration::from_millis(100)));
         let parameters_dirty = props.parameters_dirty.clone();
         move |form: Option<HtmlFormElement>, force: bool| {
-            if !force && change_debouncer.borrow_mut().poll() {
+            if !force && !change_debouncer.borrow_mut().poll() {
                 return;
             }
 

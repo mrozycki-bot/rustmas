@@ -12,3 +12,5 @@ services:
       - ../db.sqlite:/rustmas/db.sqlite:rw,z
       - ../Rustmas.yaml:/rustmas/Rustmas.yaml:z
       - ../lights.csv:/rustmas/lights.csv:z
+      # capture sessions with their pictures, and backups of lights.csv
+      - ../captures:/rustmas/captures:z
