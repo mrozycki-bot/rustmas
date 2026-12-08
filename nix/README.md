@@ -1,0 +1,159 @@
+Rustmas on NixOS
+================
+
+The flake in the root of the repository builds Rustmas from source and provides a NixOS module
+which runs it natively:
+
+* the web API as the systemd service `rustmas`, listening on `127.0.0.1` only,
+* the web UI as static files served by nginx on its own virtual host, which also passes `/api/`
+  on to the web API,
+* the 31 bundled animations, ready to be listed in the web UI.
+
+The machine builds everything itself on the first `nixos-rebuild`, which takes a while: the web UI
+with its 3D visualizer is the largest part. The packages are made for `x86_64-linux` and
+`aarch64-linux`.
+
+Adding it to your configuration
+-------------------------------
+
+In the `flake.nix` of your system, add the repository as an input and the module to your machine:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
+
+    rustmas = {
+      url = "github:mrozycki/rustmas";
+      # Builds against the nixpkgs of your system rather than the one in Rustmas' flake.lock.
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { nixpkgs, rustmas, ... }: {
+    nixosConfigurations.my-machine = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        ./configuration.nix
+        rustmas.nixosModules.default
+      ];
+    };
+  };
+}
+```
+
+Until the Nix files are on the default branch, name the branch in the URL:
+`github:mrozycki/rustmas/feature/nix-support`.
+
+Then enable it, for example in `configuration.nix`:
+
+```nix
+{
+  services.rustmas = {
+    enable = true;
+
+    # Lights reached over Wi-Fi, as in Rustmas.example.yaml. TCP and UDP endpoints need a port:
+    # "udp://192.168.0.4:1234" rather than "udp://192.168.0.4".
+    lights = [
+      { remote = "http://192.168.0.2"; byte_order = "GRB"; }
+    ];
+
+    nginx = {
+      hostName = "rustmas";     # name of the virtual host and the server name it answers to
+      port = 54034;             # the default
+      openFirewall = true;      # to reach the web UI from other computers
+    };
+  };
+}
+```
+
+Apply it with `sudo nixos-rebuild switch --flake .#my-machine`, and open
+`http://<machine>:54034/`. On the first run the list of animations is empty: go to Settings,
+Animations, and press *Refresh list*.
+
+To update Rustmas later, run `nix flake update rustmas` in your configuration and rebuild.
+
+Options
+-------
+
+All options are under `services.rustmas`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `enable` | `false` | Run Rustmas. |
+| `lights` | `[ ]` | Light endpoints (`controller.lights` in `Rustmas.example.yaml`): `remote` with `http://`, or `tcp://` or `udp://` with a port, and optionally `byte_order`. With none, the animations show only in the visualizer. |
+| `port` | `8081` | Port of the web API on `127.0.0.1`. It is not opened in the firewall. |
+| `initialPoints` | `lights.csv.example` | Light positions used on the first start. Later ones come from capturing positions. |
+| `captureIdleTimeout` | `600` | Seconds after which an idle capture session gives the lights back. |
+| `settings` | | The whole `Rustmas.yaml` as Nix values. The options above fill it in; values set here win. |
+| `nginx.enable` | `true` | Serve the web UI and `/api/` with nginx. |
+| `nginx.hostName` | `"rustmas"` | Name of the virtual host. |
+| `nginx.port` | `54034` | Port of the virtual host. |
+| `nginx.openFirewall` | `false` | Open that port in the firewall. |
+| `user`, `group` | `"rustmas"` | Account of the service, created if left at the default. |
+| `packages` | the flake's | The packages `rustmas-webapi`, `rustmas-animations` and `rustmas-webui`. |
+
+`Rustmas.yaml` is generated from these options. Further nginx settings of the virtual host, such as
+TLS, go to `services.nginx.virtualHosts.rustmas` (or the name you chose), which NixOS merges with the
+module's:
+
+```nix
+services.nginx.virtualHosts.rustmas = {
+  serverName = "rustmas.example.org";
+  # The web API itself has no authentication. A file made with htpasswd, outside the Nix store.
+  basicAuthFile = "/etc/nixos/secrets/rustmas.htpasswd";
+};
+```
+
+Where things are
+----------------
+
+Everything the service changes is in `/var/lib/rustmas`:
+
+* `Rustmas.yaml`, a link to the generated configuration,
+* `db.sqlite`, the animation list and saved parameters, created from `db.sqlite.example`,
+* `lights.csv`, the light positions, copied from `initialPoints` if it does not exist,
+* `animations/`, links to the bundled animations, next to the ones installed through the web UI,
+* `captures/`, capture sessions with their pictures, and backups of `lights.csv`. They are never
+  removed automatically, and a session can take a few gigabytes.
+
+The bundled animations are linked again at every start of the service. An animation of a newer
+version replaces the old one, and a bundled animation removed in the web UI comes back at the next
+*Refresh list*.
+
+Logs: `journalctl -u rustmas`.
+
+Capturing light positions
+-------------------------
+
+The configurator is not part of the NixOS module. Run it on a computer with a camera and point it at
+the web API through nginx:
+
+```
+cargo run --release --bin rustmas-configurator -- capture --server http://<machine>:54034/api/
+```
+
+Applying a capture replaces `/var/lib/rustmas/lights.csv` and starts the running animation again
+with the new positions; no restart is needed.
+
+Audio and MIDI
+--------------
+
+The web API is built with the audio and MIDI events, and its service user is in the `audio` group,
+so it can open ALSA devices. Without the ALSA sequencer (`/dev/snd/seq`, kernel module `snd_seq`)
+there are no MIDI events, and the log says so once at startup. On a machine with PipeWire or PulseAudio, the default ALSA device
+belongs to the session of a logged in user, which a system service cannot reach: if the audio
+events get no input, choose a hardware device in the settings of the events in the web UI.
+
+Building the packages by hand
+-----------------------------
+
+```
+nix build github:mrozycki/rustmas/feature/nix-support#rustmas-webapi
+nix build .#rustmas-animations    # in a checkout: one .crab file per animation
+nix build .#rustmas-webui
+```
+
+The toolchain is Rust 1.90.0 from `rust-overlay`, as in CI and the dockerfiles. When
+`animation-template` moves to another revision of this repository, the hash of that checkout in
+`nix/packages.nix` changes: set it to the one the failing build reports.

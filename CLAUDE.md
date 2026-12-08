@@ -26,7 +26,7 @@ at least 1.88.
 | `events` | `events` | Event generators: beat and FFT (feature `audio`), MIDI (feature `midi`). |
 | `light-client` | `rustmas-light-client` | HTTP/TCP/UDP/USB-serial output, byte order, gamma correction, reconnect backoff. |
 | `light-detection` | `rustmas-light-detection` | Picture detection, position math and their CSV files, as pure functions: a native port of the former OpenCV configurator code. Used by `webapi`. |
-| `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081`, SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (replaces the active points). |
+| `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (replaces the active points). |
 | `webapi-model` | `webapi-model` | Request/response types shared by backend and clients (capture API in `capture`). |
 | `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer; feature `capture` is the capture API client of the configurator. |
 | `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`. Uses `style_dark.css`. |
@@ -34,6 +34,7 @@ at least 1.88.
 | `configurator` | `rustmas-configurator` | Client of the capture API: takes pictures with a camera (OpenCV, with a preview), uploads them, saves or applies the result. |
 
 Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `docker/`,
+`flake.nix` and `nix/` (packages and a NixOS module, guide in `nix/README.md`),
 `webapi/deployment/` (systemd and nginx examples), `webapi/CAPTURE_API.md` (capture protocol and
 API), `docs/light-capture-plan.md` (its design, the choices made and what was verified).
 `captures/` (ignored by git and Docker) is where the backend keeps capture sessions, and may hold
@@ -142,6 +143,11 @@ just skip_configurator=true ci       # without OpenCV
   rev `1d54de9`, so resolving the workspace needs that checkout (a cold `--offline` build fails).
   After changing the guest-facing API (`animation-api`, `animation-utils`, `lightfx`, the
   guest bindings), bump that rev to a published commit and update the template to match.
+- Status on 2026-12-08, Nix: in the `nixos/nix` container on arm64 (aarch64-linux, nixpkgs 26.11),
+  the three packages build (31 animations), a NixOS system with the module evaluates and builds,
+  and its generated service (pre-start script and binary) and nginx configuration, run by hand,
+  served the web UI, which a browser loaded and switched animations in, with the visualizer.
+  Not run under systemd, on NixOS or on x86_64.
 - Status on 2026-12-04: `just ci` passes on macOS (Rust 1.100.1, not CI's 1.90.0; Homebrew OpenCV
   5.1.0, `opencv` 0.102.0, no `OPENCV_PKGCONFIG_NAME` needed, see `configurator/README.md`). The
   configurator has run end to end against the backend, also through nginx with the example
@@ -160,6 +166,13 @@ just skip_configurator=true ci       # without OpenCV
 - After changing a `sqlx::query!` call, regenerate `.sqlx/` (`cargo sqlx prepare --workspace`).
   Parameter storage uses unchecked `sqlx::query`.
 - Do not edit or rename applied migrations (including the `intial-db` typo).
+- Nix (`flake.nix`, `nix/packages.nix`): CI does not build it. It builds with Rust 1.90.0 from
+  `rust-overlay` and vendors from `Cargo.lock`. A new native library behind a `-sys` crate goes into
+  `buildInputs` of `rustmas-webapi` (they link to the system's: zstd, OpenSSL, SQLite). Updating
+  `wasm-bindgen` needs the matching `wasm-bindgen-cli_X_Y_Z` of nixpkgs in the web UI package, and
+  moving `animation-template` to another rev needs the new hash in `nix/packages.nix`. To check
+  without NixOS, run `nix build .#rustmas-webapi` (and the other packages) in the `nixos/nix`
+  container. Uncommitted changes to tracked files are built; new files must be `git add`ed first.
 
 ## Open issues and unverified areas
 
@@ -182,7 +195,8 @@ As of 2026-12-04.
 - Docker mounts the points file by itself: it is overwritten in place, and replacing it on the host
   needs a restart of the backend.
 - Never exercised by an agent: USB serial output on real hardware, real lights, the configurator with
-  a real camera, its preview window on a real screen, the WebUI in a browser, anything on x86_64 or
+  a real camera, its preview window on a real screen, the WebUI in a browser other than through the
+  Nix setup, the NixOS module under systemd or on NixOS, anything on x86_64 or
   a Linux host (containers only), the deployment guide or `build_all.sh` on a Raspberry Pi or other
   Linux, capturing on a Pi 4, the upload benchmark on a Pi 4 (the owner's to run), the replay of the
   historical captures on Linux, and CI on the capture work.
