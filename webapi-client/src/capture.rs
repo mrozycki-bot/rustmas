@@ -10,8 +10,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 use webapi_model::GetPointsResponse;
 use webapi_model::capture::{
-    CapturePicture, CaptureSessionList, CaptureSessionStatus, CaptureStepResponse, CaptureView,
-    CaptureViewDetections, CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
+    CaptureLightsRequest, CapturePicture, CaptureResult, CaptureSessionList, CaptureSessionStatus,
+    CaptureStepResponse, CaptureView, CaptureViewDetections, CenterPointsRequest,
+    CreateCaptureSessionRequest, ReplacePointsResponse,
 };
 
 /// How much of an unexpected answer is quoted in an error.
@@ -221,6 +222,50 @@ impl CaptureClient {
     pub async fn detections(&self, id: &str, view: CaptureView) -> Result<CaptureViewDetections> {
         let path = format!("views/{view}/detections/");
         self.session_request(Method::GET, id, &path, self.timeouts.upload)
+            .await
+    }
+
+    /// Rejects detections of the latest completed attempt of a view, which are then treated as
+    /// not found. Safe to repeat. Answers with the detections as they are now.
+    pub async fn reject_lights(
+        &self,
+        id: &str,
+        view: CaptureView,
+        request: &CaptureLightsRequest,
+    ) -> Result<CaptureViewDetections> {
+        let path = format!("views/{view}/reject/");
+        let http = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
+        json(with_json(http, request)).await
+    }
+
+    /// Takes back the rejection of detections. Safe to repeat.
+    pub async fn restore_lights(
+        &self,
+        id: &str,
+        view: CaptureView,
+        request: &CaptureLightsRequest,
+    ) -> Result<CaptureViewDetections> {
+        let path = format!("views/{view}/restore/");
+        let http = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
+        json(with_json(http, request)).await
+    }
+
+    /// The reference picture of a view without marks, as uploaded: its bytes and content type.
+    pub async fn reference_raw(&self, id: &str, view: CaptureView) -> Result<(String, Vec<u8>)> {
+        let path = format!("views/{view}/reference/raw/");
+        let request = self.session_path(Method::GET, id, &path, self.timeouts.slow)?;
+        let (status, content_type, body) = send(request).await?;
+        // Whatever else answers with success must not be taken for a picture.
+        if content_type.starts_with("image/") {
+            Ok((content_type, body))
+        } else {
+            Err(unexpected(status, &body))
+        }
+    }
+
+    /// The computed positions, as JSON. A light without a position is at `(-1, -1, -1)`.
+    pub async fn result(&self, id: &str) -> Result<CaptureResult> {
+        self.session_request(Method::GET, id, "result/", self.timeouts.upload)
             .await
     }
 

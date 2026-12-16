@@ -320,3 +320,89 @@ fn the_default_timeouts_outlast_the_backend() {
     assert!(timeouts.upload >= Duration::from_secs(20));
     assert!(timeouts.slow >= Duration::from_secs(60));
 }
+
+const DETECTIONS: &str = r#"{"attempt":2,"width":4,"height":3,"detections":[{"index":0,"x":1,"y":2,"confidence":0.9,"detected":true,"skipped":false,"rejected":true}]}"#;
+
+#[tokio::test]
+async fn rejecting_and_restoring_send_the_lights_and_the_attempt() {
+    let (url, mut requests) = server("200 OK", "application/json", DETECTIONS).await;
+    let client = CaptureClient::new(url).unwrap();
+    let request = CaptureLightsRequest {
+        lights: vec![0, 5],
+        attempt: Some(2),
+    };
+
+    let detections = client
+        .reject_lights("1", CaptureView::Front, &request)
+        .await
+        .unwrap();
+    client
+        .restore_lights("1", CaptureView::Front, &request)
+        .await
+        .unwrap();
+
+    assert_eq!(detections.attempt, 2);
+    assert!(detections.detections[0].rejected);
+    for action in ["reject", "restore"] {
+        let received = requests.recv().await.unwrap();
+        assert_eq!(
+            received.request_line,
+            format!("POST /capture/sessions/1/views/front/{action}/ HTTP/1.1")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&received.body).unwrap(),
+            serde_json::json!({"lights": [0, 5], "attempt": 2})
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_raw_reference_is_returned_with_its_type() {
+    let (url, mut requests) = server("200 OK", "image/jpeg", "JPEG").await;
+    let client = CaptureClient::new(url).unwrap();
+
+    let (content_type, bytes) = client.reference_raw("1", CaptureView::Back).await.unwrap();
+
+    assert_eq!(content_type, "image/jpeg");
+    assert_eq!(bytes, b"JPEG");
+    assert_eq!(
+        requests.recv().await.unwrap().request_line,
+        "GET /capture/sessions/1/views/back/reference/raw/ HTTP/1.1"
+    );
+}
+
+#[tokio::test]
+async fn a_page_is_not_taken_for_the_reference() {
+    let (url, _requests) = server("200 OK", "text/html", "<html>").await;
+    let client = CaptureClient::new(url).unwrap();
+
+    let error = client
+        .reference_raw("1", CaptureView::Back)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(
+        error,
+        CaptureClientError::Unexpected { status: 200, .. }
+    ));
+}
+
+#[tokio::test]
+async fn the_result_is_read_as_json() {
+    let (url, mut requests) = server(
+        "200 OK",
+        "application/json",
+        r#"{"points":[[1.0,2.0,3.0],[-1.0,-1.0,-1.0]]}"#,
+    )
+    .await;
+    let client = CaptureClient::new(url).unwrap();
+
+    let result = client.result("1").await.unwrap();
+
+    assert_eq!(result.points.len(), 2);
+    assert_eq!(result.points[1], (-1.0, -1.0, -1.0));
+    assert_eq!(
+        requests.recv().await.unwrap().request_line,
+        "GET /capture/sessions/1/result/ HTTP/1.1"
+    );
+}
