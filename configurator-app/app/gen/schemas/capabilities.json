@@ -1,1 +1,0 @@
-{"default":{"identifier":"default","description":"What the web view may do: call the commands of the app","local":true,"windows":["main"],"permissions":["core:default"]}}

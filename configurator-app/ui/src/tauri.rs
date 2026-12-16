@@ -90,25 +90,6 @@ pub async fn call_bytes(command: &str, args: serde_json::Value) -> Result<Vec<u8
     Err("the answer is not bytes".to_owned())
 }
 
-/// Sends raw bytes with headers, to `capture_picture`.
-pub async fn send_bytes(
-    command: &str,
-    bytes: &[u8],
-    headers: &[(&str, String)],
-) -> Result<bool, String> {
-    let options = Object::new();
-    let header_object = Object::new();
-    for (name, value) in headers {
-        Reflect::set(&header_object, &(*name).into(), &value.into())
-            .map_err(|e| format!("{e:?}"))?;
-    }
-    Reflect::set(&options, &"headers".into(), &header_object).map_err(|e| format!("{e:?}"))?;
-    let answer = invoke_js(command, Uint8Array::from(bytes).into(), options.into())
-        .await
-        .map_err(error_text)?;
-    from_json(&answer)
-}
-
 /// A channel for a capture. The closure is kept alive by the channel's handler, which lives as
 /// long as the page.
 pub fn capture_channel(mut on_message: impl FnMut(CaptureMessage) + 'static) -> Channel {

@@ -253,8 +253,8 @@ async fn next_frame(video: &HtmlVideoElement) -> Result<(), String> {
 }
 
 /// A JPEG of the first frame presented after this call, scaled to at most
-/// [`MAX_PICTURE_SIDE`] pixels on its long side. Returns the bytes and the size.
-pub async fn grab(video: &HtmlVideoElement) -> Result<(Vec<u8>, u32, u32), String> {
+/// [`MAX_PICTURE_SIDE`] pixels on its long side. Returns it as base64, and its size.
+pub async fn grab(video: &HtmlVideoElement) -> Result<(String, u32, u32), String> {
     next_frame(video).await?;
     let (source_width, source_height) = (video.video_width(), video.video_height());
     if source_width == 0 || source_height == 0 {
@@ -282,29 +282,12 @@ pub async fn grab(video: &HtmlVideoElement) -> Result<(Vec<u8>, u32, u32), Strin
             f64::from(height),
         )
         .map_err(text)?;
-    let promise = Promise::new(&mut |resolve, reject| {
-        let rejecting = reject.clone();
-        let callback = Closure::once_into_js(move |blob: JsValue| {
-            if blob.is_null() {
-                let _ = rejecting.call1(
-                    &JsValue::UNDEFINED,
-                    &"the picture could not be encoded".into(),
-                );
-            } else {
-                let _ = resolve.call1(&JsValue::UNDEFINED, &blob);
-            }
-        });
-        if let Err(error) = canvas.to_blob_with_type_and_encoder_options(
-            callback.unchecked_ref(),
-            "image/jpeg",
-            &JPEG_QUALITY.into(),
-        ) {
-            let _ = reject.call1(&JsValue::UNDEFINED, &error);
-        }
-    });
-    let blob: web_sys::Blob = within(promise, FRAME_TIMEOUT_MS, "encoding the picture")
-        .await?
-        .unchecked_into();
-    let buffer = JsFuture::from(blob.array_buffer()).await.map_err(text)?;
-    Ok((js_sys::Uint8Array::new(&buffer).to_vec(), width, height))
+    // Synchronous, and base64 already, which is how the picture travels.
+    let url = canvas
+        .to_data_url_with_type_and_encoder_options("image/jpeg", &JPEG_QUALITY.into())
+        .map_err(text)?;
+    let data = url
+        .strip_prefix("data:image/jpeg;base64,")
+        .ok_or("the picture could not be encoded as a JPEG")?;
+    Ok((data.to_owned(), width, height))
 }

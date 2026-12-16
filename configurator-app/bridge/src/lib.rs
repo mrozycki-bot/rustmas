@@ -4,18 +4,14 @@
 //! A capture is a conversation. The UI starts it with the driver's `Options` and a channel. Over
 //! the channel the core sends [`CaptureMessage`]s: what the driver reports, requests for the
 //! camera and the person (every with an ID), and the end. The UI answers a request with
-//! `capture_reply` ([`Reply`]), except a picture, which goes as raw bytes to `capture_picture`
-//! with the [`HEADER_REQUEST`], [`HEADER_WIDTH`] and [`HEADER_HEIGHT`] headers.
+//! `capture_reply` ([`Reply`]), except a picture, which goes to `capture_picture` as a base64
+//! string (Tauri cannot pass raw bytes to a command on Android) with the ID of the request and
+//! its size.
 
 use rustmas_capture_driver::{Aim, Answer, CameraInfo, Event, Question};
 use serde::{Deserialize, Serialize};
 
 pub use rustmas_capture_driver as driver;
-
-/// Headers of `capture_picture`.
-pub const HEADER_REQUEST: &str = "request-id";
-pub const HEADER_WIDTH: &str = "width";
-pub const HEADER_HEIGHT: &str = "height";
 
 /// The longest side of a picture which is uploaded.
 pub const MAX_PICTURE_SIDE: u32 = 1920;

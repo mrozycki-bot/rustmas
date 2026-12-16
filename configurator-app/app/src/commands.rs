@@ -3,10 +3,7 @@
 use std::sync::Arc;
 
 use rustmas_capture_driver::{Capture, Options, Stop, explain};
-use rustmas_configurator_app_bridge::{
-    CaptureMessage, HEADER_HEIGHT, HEADER_REQUEST, HEADER_WIDTH, Outcome, Reply, ResultOutcome,
-    Settings,
-};
+use rustmas_configurator_app_bridge::{CaptureMessage, Outcome, Reply, ResultOutcome, Settings};
 use rustmas_webapi_client::capture::{CaptureClient, CaptureClientError};
 use tauri::{Manager, State, ipc::Channel};
 use tauri_plugin_rustmas_device::DeviceExt;
@@ -245,31 +242,24 @@ pub fn capture_reply(state: State<'_, AppState>, request_id: u64, reply: Reply) 
     state.deliver(request_id, Incoming::Reply(reply))
 }
 
-/// A picture for a request of the running capture, as raw JPEG bytes. The headers say which
-/// request it answers and how large it is.
+/// A picture for a request of the running capture: a JPEG as base64 (Android cannot pass raw
+/// bytes to a command), and the size which the web view says it has.
 #[tauri::command]
 pub fn capture_picture(
     state: State<'_, AppState>,
-    request: tauri::ipc::Request<'_>,
+    request_id: u64,
+    width: u32,
+    height: u32,
+    data: String,
 ) -> Result<bool> {
-    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err("expected the bytes of a JPEG".to_owned());
-    };
-    let number = |name: &str| -> Result<u64> {
-        request
-            .headers()
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.parse().ok())
-            .ok_or_else(|| format!("the header {name} is missing or not a number"))
-    };
-    let id = number(HEADER_REQUEST)?;
-    let width = u32::try_from(number(HEADER_WIDTH)?).map_err(|e| e.to_string())?;
-    let height = u32::try_from(number(HEADER_HEIGHT)?).map_err(|e| e.to_string())?;
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.trim())
+        .map_err(|e| format!("the picture is not base64: {e}"))?;
     Ok(state.deliver(
-        id,
+        request_id,
         Incoming::Picture {
-            bytes: bytes.clone(),
+            bytes,
             width,
             height,
         },

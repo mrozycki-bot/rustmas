@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">"Rustmas Configurator"</string>
+    <string name="main_activity_title">"Rustmas Configurator"</string>
+</resources>

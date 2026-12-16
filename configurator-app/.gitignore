@@ -1,3 +1,4 @@
 target/
 ui/dist/
 gen/schemas/
+app/gen/schemas/

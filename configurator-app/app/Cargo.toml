@@ -19,7 +19,8 @@ tauri-plugin-rustmas-device.workspace = true
 webapi-model.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tauri = "2.13"
+base64 = "0.22"
+tauri = { version = "2.13", features = [] }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 url = "2"
 

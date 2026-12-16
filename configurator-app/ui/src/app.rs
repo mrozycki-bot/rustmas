@@ -160,7 +160,7 @@ fn server(props: &ServerProps) -> Html {
             <h1>{"Rustmas Configurator"}</h1>
             <p>{"Captures the positions of the lights with this phone's camera. Connect to the Rustmas backend, which has to be reachable from the phone."}</p>
             <label>{"Address of the backend"}
-                <input type="url" inputmode="url" autocapitalize="none" autocomplete="off"
+                <input type="text" inputmode="url" spellcheck="false" autocapitalize="none" autocomplete="off"
                     placeholder="http://192.168.1.10:8081/" value={(*server).clone()} oninput={on_server} />
             </label>
             <label>{"Wait after setting the lights (milliseconds)"}
@@ -365,24 +365,13 @@ fn start_capture(
                         return;
                     };
                     match camera::grab(&element).await {
-                        Ok((bytes, width, height)) => {
-                            let headers = [
-                                (
-                                    rustmas_configurator_app_bridge::HEADER_REQUEST,
-                                    id.to_string(),
-                                ),
-                                (
-                                    rustmas_configurator_app_bridge::HEADER_WIDTH,
-                                    width.to_string(),
-                                ),
-                                (
-                                    rustmas_configurator_app_bridge::HEADER_HEIGHT,
-                                    height.to_string(),
-                                ),
-                            ];
-                            if let Err(error) =
-                                tauri::send_bytes("capture_picture", &bytes, &headers).await
-                            {
+                        Ok((data, width, height)) => {
+                            let sent = tauri::call::<bool>(
+                                "capture_picture",
+                                json!({ "requestId": id, "width": width, "height": height, "data": data }),
+                            )
+                            .await;
+                            if let Err(error) = sent {
                                 reply(id, Reply::Failed(error)).await;
                             }
                         }
