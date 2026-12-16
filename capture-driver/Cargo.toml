@@ -1,0 +1,23 @@
+[package]
+name = "rustmas-capture-driver"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+webapi-model = { path = "../webapi-model" }
+serde = { version = "1.0.193", features = ["derive"] }
+
+# Only with `runtime`: the types which cross to a user interface need nothing else, so that a
+# WebAssembly UI can use them without building tokio or reqwest.
+rustmas-webapi-client = { path = "../webapi-client", features = ["capture"], optional = true }
+tokio = { version = "1", features = ["macros", "sync", "time"], optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
+
+[features]
+default = ["runtime"]
+# The driver itself.
+runtime = ["dep:rustmas-webapi-client", "dep:tokio"]
+# Stand-ins for the backend and the camera, for the tests of frontends.
+testing = ["runtime"]

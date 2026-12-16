@@ -8,6 +8,7 @@ members = [
     "animation-wrapper",
     "light-client",
     "light-detection",
+    "capture-driver",
     "configurator",
     "animator",
     "lightfx",

@@ -51,26 +51,7 @@ struct OffPicture {
     questions: u64,
 }
 
-/// Why an on picture taken now cannot be compared with the off picture of its light.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Spoiled {
-    /// It hasn't been taken here, so nothing is known about it.
-    Unknown,
-    CameraReopened,
-    UserAsked,
-    TooOld,
-}
-
-impl Spoiled {
-    fn reason(self) -> &'static str {
-        match self {
-            Spoiled::Unknown => "nothing is known about its off picture",
-            Spoiled::CameraReopened => "the camera has been opened again",
-            Spoiled::UserAsked => "things may have changed while you were asked",
-            Spoiled::TooOld => "more than a minute has passed since the off picture",
-        }
-    }
-}
+pub(super) use crate::types::Spoiled;
 
 /// Where the capture of an attempt at a view stands.
 struct Steps {
@@ -159,8 +140,12 @@ impl<B: Backend, R: Rig> Capture<B, R> {
                 CaptureStep::Light { index, .. } => index,
                 CaptureStep::Reference | CaptureStep::Complete => light_count,
             };
-            self.ui
-                .progress(view.name(), done, light_count, steps.found);
+            self.report(Event::Progress {
+                view,
+                done,
+                total: light_count,
+                found: steps.found,
+            });
             if steps.step == CaptureStep::Complete {
                 return Ok(ViewEnd::Complete);
             }
@@ -273,19 +258,17 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             && steps.retakes.add(index) > RETAKES_BEFORE_ASKING
         {
             steps.retakes = PerLight::default();
-            self.confirm(format!(
-                "The pictures of light {index} of the {} view have to be taken again and again, \
-                 as {}. Please check the camera, the lights, the network and the backend, keeping \
-                 the camera where it is",
-                steps.view,
-                spoiled.reason()
-            ))
+            self.confirm(Problem::PicturesRetakenOften {
+                view: steps.view,
+                index,
+                reason: spoiled,
+            })
             .await?;
         }
-        self.ui.say(format!(
-            "Taking both pictures of light {index} again, as {}",
-            spoiled.reason()
-        ));
+        self.report(Event::Retaking {
+            index,
+            reason: spoiled,
+        });
         let id = self.id();
         let (view, attempt) = (steps.view, steps.attempt);
         let result = self
@@ -293,7 +276,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             .await?;
         match result {
             Ok(response) => {
-                self.outage.over(&mut self.ui);
+                self.outage_over();
                 let off = CaptureStep::Light {
                     index,
                     picture: CapturePicture::Off,
@@ -320,17 +303,20 @@ impl<B: Backend, R: Rig> Capture<B, R> {
         steps.step = response.step;
         steps.ready = response.lights_ready;
         if !response.lights_ready && response.step != CaptureStep::Complete {
-            self.ui.warn(format!(
-                "The lights could not be set for {}: {}",
-                response.step,
-                response.light_error.as_deref().unwrap_or("unknown reason")
-            ));
+            self.report(Event::LightsNotSet {
+                step: response.step,
+                reason: response
+                    .light_error
+                    .as_deref()
+                    .unwrap_or("unknown reason")
+                    .to_owned(),
+            });
         }
     }
 
     /// Takes over the answer to an accepted upload or skip.
     fn accept(&mut self, steps: &mut Steps, response: CaptureStepResponse) {
-        self.outage.over(&mut self.ui);
+        self.outage_over();
         if let Some(detection) = &response.detection
             && detection.confidence > 0.3
         {
@@ -357,7 +343,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             return Ok(Refreshed::Complete);
         }
         if !status.active {
-            self.ui.say("Taking the lights again");
+            self.report(Event::TakingLightsAgain);
             status = self.activate().await?;
             if completed(&status) {
                 return Ok(Refreshed::Complete);
@@ -397,7 +383,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             .await?;
         match result {
             Ok(response) => {
-                self.outage.over(&mut self.ui);
+                self.outage_over();
                 steps.light_failures = 0;
                 steps.stale = response.attempt != steps.attempt || response.step != steps.step;
                 steps.step = response.step;
@@ -405,7 +391,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             }
             // The backend has tried and the lights have not accepted the frame.
             Err(error) if failure(&error) == Failure::Refused(503) => {
-                self.outage.over(&mut self.ui);
+                self.outage_over();
                 let failures = match steps.step {
                     // Counted for the light as a whole: neither a success in between nor taking
                     // its pictures anew starts this over.
@@ -423,24 +409,27 @@ impl<B: Backend, R: Rig> Capture<B, R> {
                         index,
                         picture: CapturePicture::On,
                     } if failures >= ON_ATTEMPTS => {
-                        self.ui.warn(format!(
-                            "Light {index} could not be turned on in {failures} attempts, \
-                             skipping it: {error}"
-                        ));
+                        self.report(Event::LightGivingUp {
+                            index,
+                            attempts: failures,
+                            error: error.to_string(),
+                        });
                         self.skip(steps, index).await?;
                     }
                     step if failures >= LIGHT_ATTEMPTS => {
                         steps.light_failures = 0;
-                        self.confirm(format!(
-                            "The lights cannot be set for {step} of the {view} view: {error}. \
-                             Please check them"
-                        ))
+                        self.confirm(Problem::LightsCannotBeSetFor {
+                            step,
+                            view,
+                            error: error.to_string(),
+                        })
                         .await?;
                     }
                     step => {
-                        self.ui.warn(format!(
-                            "Cannot set the lights for {step}: {error}. Trying again..."
-                        ));
+                        self.report(Event::CannotSetLights {
+                            step,
+                            error: error.to_string(),
+                        });
                         self.pause(PAUSE).await?;
                     }
                 }
@@ -462,8 +451,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             .await?;
         match result {
             Ok(response) => {
-                self.ui
-                    .warn(format!("Skipped light {index} of the {view} view"));
+                self.report(Event::LightSkipped { view, index });
                 self.accept(steps, response);
             }
             Err(error) => {
@@ -485,29 +473,32 @@ impl<B: Backend, R: Rig> Capture<B, R> {
         let view = steps.view;
         match failure(error) {
             Failure::Unreachable | Failure::Refused(503) => {
-                let pause = self.outage.failed(&mut self.ui, error);
+                let pause = self.outage_failed(error);
                 self.pause(pause).await?;
                 steps.setbacks.lost += 1;
                 if steps.setbacks.lost >= LOST_STEPS_BEFORE_ASKING {
                     steps.setbacks.lost = 0;
-                    self.confirm(format!(
-                        "Requests for {step} of the {view} view keep failing: {}",
-                        explain(error)
-                    ))
+                    self.confirm(Problem::RequestsKeepFailing {
+                        step,
+                        view,
+                        error: explain(error),
+                    })
                     .await?;
                 }
             }
             Failure::Refused(409) => {
-                self.outage.over(&mut self.ui);
+                self.outage_over();
                 steps.setbacks.conflicts += 1;
-                self.ui
-                    .say(format!("Looking at the session again: {error}"));
+                self.report(Event::LookingAgain {
+                    error: error.to_string(),
+                });
                 if steps.setbacks.conflicts >= CONFLICTS_BEFORE_ASKING {
                     steps.setbacks.conflicts = 0;
-                    self.confirm(format!(
-                        "The backend keeps refusing {step} of the {view} view: {error}. Is \
-                         something else using it, or is its idle timeout very short?"
-                    ))
+                    self.confirm(Problem::BackendKeepsRefusing {
+                        step,
+                        view,
+                        error: error.to_string(),
+                    })
                     .await?;
                 } else {
                     let pause = Duration::from_millis(250) * steps.setbacks.conflicts;
@@ -516,37 +507,35 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             }
             // The next picture won't be any smaller.
             Failure::Refused(413) => {
-                self.outage.over(&mut self.ui);
-                self.confirm(format!(
-                    "{step} of the {view} view was refused as too large: {}. Please fix that, \
-                     keeping the camera where it is",
-                    explain(error)
-                ))
+                self.outage_over();
+                self.confirm(Problem::PictureTooLarge {
+                    step,
+                    view,
+                    error: explain(error),
+                })
                 .await?;
             }
             Failure::Refused(status) => {
-                self.outage.over(&mut self.ui);
+                self.outage_over();
                 steps.setbacks.refusals += 1;
-                self.ui.warn(format!("{step} of the {view} view: {error}"));
+                self.report(Event::StepRefused {
+                    step,
+                    view,
+                    error: error.to_string(),
+                });
                 if steps.setbacks.refusals < REFUSALS_BEFORE_ASKING {
                     self.pause(PAUSE).await?;
                     return Ok(Remedy::Retry);
                 }
                 steps.setbacks.refusals = 0;
-                let problem = format!(
-                    "This keeps failing: {error}. Check the camera, keeping it where it was, and \
-                     the backend"
-                );
+                let problem = Problem::UploadKeepsFailing {
+                    error: error.to_string(),
+                };
                 match step {
                     // Not if the backend itself fails: skipping wouldn't help.
                     CaptureStep::Light { index, .. } if status != 500 => {
-                        let answer = self
-                            .ask(format!(
-                                "{problem}.\nPress Return to try again, or type s and press Return \
-                                 to skip light {index}..."
-                            ))
-                            .await?;
-                        if answer.eq_ignore_ascii_case("s") {
+                        let answer = self.ask(Question::RetryOrSkip { problem, index }).await?;
+                        if answer == Answer::Skip {
                             return Ok(Remedy::Skip(index));
                         }
                     }
@@ -568,7 +557,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
                 .ok_or(Stop::Interrupted)?;
             match taken {
                 Ok(shot) => return Ok(Some(shot)),
-                Err(reason) => self.ui.warn(format!("Cannot take a picture: {reason}")),
+                Err(reason) => self.report(Event::PictureFailed { reason }),
             }
             if failures < CAMERA_FAILURES_BEFORE_REOPENING {
                 self.pause(Duration::from_millis(200) * failures).await?;
@@ -580,7 +569,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
     /// Opens the camera again after it has failed, and has the user look at the preview before the
     /// view goes on. Returns how the view ends, if it cannot go on.
     async fn recover_camera(&mut self, steps: &mut Steps) -> Result<Option<ViewEnd>, Stop> {
-        self.ui.finish_progress();
+        self.report(Event::ProgressEnd);
         let info = self.reopen_camera().await?;
         if let Some(end) = steps.other_size(info.size) {
             return Ok(Some(end));
@@ -588,14 +577,8 @@ impl<B: Backend, R: Rig> Capture<B, R> {
         // So that there is something to see.
         self.activate().await?;
         self.aim(steps.view).await?;
-        self.preview(
-            "The camera has been opened again, and it may not be the same one as before. Check in \
-             the preview window that it is the right camera, exactly where it was: all pictures of \
-             a view must be taken from the same spot. (If it isn't, stop with Ctrl-C: resuming \
-             captures this view again.)\n\
-             Press Return (here, or any key in the preview window) to continue capturing...",
-        )
-        .await?;
+        self.position_camera(steps.view, AimReason::CameraReopened)
+            .await?;
         steps.stale = true;
         Ok(None)
     }
@@ -603,7 +586,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
 
 /// The step which follows when the upload for `step` is accepted. Skipping a light leads to the
 /// same step as its on picture.
-pub(super) fn successor(step: CaptureStep, light_count: usize) -> CaptureStep {
+pub(crate) fn successor(step: CaptureStep, light_count: usize) -> CaptureStep {
     match step {
         CaptureStep::Light {
             index,

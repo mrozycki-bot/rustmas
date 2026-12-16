@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+rustmas-capture-driver = { path = "../capture-driver" }
 rustmas-webapi-client = { path = "../webapi-client", features = ["capture"] }
 webapi-model = { path = "../webapi-model" }
 
@@ -15,4 +16,5 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "syn
 url = "2.5.4"
 
 [dev-dependencies]
+rustmas-capture-driver = { path = "../capture-driver", features = ["testing"] }
 tokio = { version = "1", features = ["test-util"] }

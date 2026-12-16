@@ -7074,6 +7074,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustmas-capture-driver"
+version = "0.1.0"
+dependencies = [
+ "rustmas-webapi-client",
+ "serde",
+ "tokio",
+ "webapi-model",
+]
+
+[[package]]
 name = "rustmas-configurator"
 version = "0.1.0"
 dependencies = [
@@ -7081,6 +7091,7 @@ dependencies = [
  "clap",
  "indicatif",
  "opencv",
+ "rustmas-capture-driver",
  "rustmas-webapi-client",
  "tokio",
  "url",

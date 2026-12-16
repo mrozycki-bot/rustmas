@@ -8,18 +8,20 @@ mod console;
 mod output;
 mod session;
 mod studio;
+mod wording;
 
 use std::{path::PathBuf, process::ExitCode, time::Duration};
 
 use clap::{Args, Parser, Subcommand};
+use rustmas_capture_driver::{Capture, Stop};
 use rustmas_webapi_client::capture::CaptureClient;
 use url::Url;
 use webapi_model::capture::{CaptureKind, CaptureView, CenterPointsRequest};
 
 use crate::{
     camera::Source,
-    console::{INTERRUPTED_EXIT_CODE, Interrupt, Ui},
-    session::{Capture, DEFAULT_SERVER, Options, Stop},
+    console::{INTERRUPTED_EXIT_CODE, Interrupt, SharedUi, Ui},
+    session::{DEFAULT_SERVER, Options},
     studio::Studio,
 };
 
@@ -140,14 +142,16 @@ impl CaptureArgs {
             }
         }
         Options {
-            kind,
-            light_count: self.number_of_lights,
-            session: self.session.clone(),
-            redo,
+            capture: rustmas_capture_driver::Options {
+                kind,
+                light_count: self.number_of_lights,
+                session: self.session.clone(),
+                redo,
+                settle: Duration::from_millis(self.settle_ms),
+                debug_images: self.debug_images,
+            },
             output: self.output.clone().unwrap_or_else(|| default_output.into()),
             apply: self.apply,
-            settle: Duration::from_millis(self.settle_ms),
-            debug_images: self.debug_images,
             server,
         }
     }
@@ -157,8 +161,15 @@ async fn capture(client: CaptureClient, args: CaptureArgs, kind: CaptureKind) ->
     let options = args.options(kind, client.server().clone());
     output::check(&options.output).map_err(Stop::Failed)?;
     let interrupt = Interrupt::listen();
-    let studio = Studio::new(Source::parse(args.camera.as_deref()));
-    Capture::new(client, studio, interrupt, options).run().await
+    let ui = SharedUi::default();
+    let studio = Studio::new(
+        Source::parse(args.camera.as_deref()),
+        ui.clone(),
+        interrupt.clone(),
+        options.server.clone(),
+    );
+    let mut capture = Capture::new(client, studio, interrupt.cancel(), options.capture.clone());
+    session::run(&mut capture, &options, &ui).await
 }
 
 async fn run(cli: Cli) -> Result<(), Stop> {
@@ -222,14 +233,14 @@ mod tests {
     fn capture_has_the_documented_defaults() {
         let options = capture_options(&["capture"]);
         assert_eq!(options.server.as_str(), "http://localhost:8081/");
-        assert_eq!(options.light_count, None);
-        assert_eq!(options.session, None);
+        assert_eq!(options.capture.light_count, None);
+        assert_eq!(options.capture.session, None);
         assert_eq!(options.output, PathBuf::from("lights.csv"));
-        assert_eq!(options.settle, Duration::from_millis(100));
-        assert!(!options.apply && !options.debug_images);
+        assert_eq!(options.capture.settle, Duration::from_millis(100));
+        assert!(!options.apply && !options.capture.debug_images);
 
         let options = capture_options(&["capture2d"]);
-        assert_eq!(options.kind, CaptureKind::TwoD);
+        assert_eq!(options.capture.kind, CaptureKind::TwoD);
         assert_eq!(options.output, PathBuf::from("lights_2d.csv"));
     }
 
@@ -260,12 +271,15 @@ mod tests {
         ]);
 
         assert_eq!(options.server.as_str(), "http://pi.local/api/");
-        assert_eq!(options.light_count, Some(50));
-        assert_eq!(options.session.as_deref(), Some("123"));
-        assert_eq!(options.redo, [CaptureView::Back, CaptureView::Front]);
+        assert_eq!(options.capture.light_count, Some(50));
+        assert_eq!(options.capture.session.as_deref(), Some("123"));
+        assert_eq!(
+            options.capture.redo,
+            [CaptureView::Back, CaptureView::Front]
+        );
         assert_eq!(options.output, PathBuf::from("out.csv"));
-        assert_eq!(options.settle, Duration::from_millis(250));
-        assert!(options.apply && options.debug_images);
+        assert_eq!(options.capture.settle, Duration::from_millis(250));
+        assert!(options.apply && options.capture.debug_images);
     }
 
     #[test]

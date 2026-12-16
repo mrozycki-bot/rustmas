@@ -31,7 +31,8 @@ at least 1.88.
 | `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer; feature `capture` is the capture API client of the configurator. |
 | `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`. Uses `style_dark.css`. |
 | `visualizer` | `rustmas-visualizer` | Bevy 0.14 view of the lights, embedded in WebUI (feature `visualizer`). Standalone binary is unsupported. |
-| `configurator` | `rustmas-configurator` | Client of the capture API: takes pictures with a camera (OpenCV, with a preview), uploads them, saves or applies the result. |
+| `capture-driver` | `rustmas-capture-driver` | The capture protocol driven from a client (retries, outages, resuming, questions to the user), without terminal or camera library: a frontend implements `Rig` and receives `Event`s. Its `types` need only serde (feature `runtime` off), for WASM UIs. |
+| `configurator` | `rustmas-configurator` | Terminal frontend of `capture-driver`: takes pictures with a camera (OpenCV, with a preview), uploads them, saves or applies the result. Words of the driver's events in `wording.rs`. |
 
 Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `docker/`,
 `flake.nix` and `nix/` (packages and a NixOS module, guide in `nix/README.md`),

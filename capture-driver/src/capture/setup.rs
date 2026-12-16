@@ -20,19 +20,18 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             })
             .await?;
         if status.kind != self.options.kind {
-            let command = match status.kind {
-                CaptureKind::ThreeD => "capture",
-                CaptureKind::TwoD => "capture2d",
+            let kind = match status.kind {
+                CaptureKind::ThreeD => "3D",
+                CaptureKind::TwoD => "2D",
             };
-            return Err(Stop::Failed(format!(
-                "session {id} has to be captured with the `{command}` command"
-            )));
+            return Err(Stop::Failed(format!("session {id} is a {kind} session")));
         }
         if let Some(count) = self.options.light_count
             && count != status.light_count
         {
             return Err(Stop::Failed(format!(
-                "session {id} has {} lights, not {count}; leave out -n to resume it",
+                "session {id} has {} lights, not {count}; the number of a resumed session cannot \
+                 be changed",
                 status.light_count
             )));
         }
@@ -45,15 +44,10 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             return Err(Stop::Failed(format!("session {id} has no {view} view")));
         }
         if self.options.debug_images && !status.debug_images {
-            self.ui.warn(
-                "The session was created without --debug-images, which cannot be changed anymore",
-            );
+            self.report(Event::DebugImagesUnavailable);
         }
         if status.active {
-            self.ui.warn(
-                "The session is active already. Make sure that nothing else is capturing it right \
-                 now",
-            );
+            self.report(Event::SessionAlreadyActive);
         }
         self.remember(&status.id);
         Ok(status)
@@ -93,7 +87,9 @@ impl<B: Backend, R: Rig> Capture<B, R> {
                     // Creating again without knowing could leave a second session behind.
                     Err(error) => {
                         last_error = explain(&error);
-                        self.ui.warn(format!("Listing the sessions: {last_error}"));
+                        self.report(Event::ListingFailed {
+                            error: last_error.clone(),
+                        });
                         if let Err(stop) = self.pause(PAUSE * 2).await {
                             self.find_before_stopping(&before, &request).await;
                             return Err(stop);
@@ -127,13 +123,15 @@ impl<B: Backend, R: Rig> Capture<B, R> {
                         Failure::Refused(409) if lost => {}
                         Failure::Refused(409) => {
                             return Err(Stop::Failed(format!(
-                                "cannot create a session: {last_error}. Resume that one with \
-                                 --session, delete it, or wait until it gives up the lights"
+                                "cannot create a session: {last_error}. Resume that one, delete it, \
+                                 or wait until it gives up the lights"
                             )));
                         }
                         _ => break,
                     }
-                    self.ui.warn(format!("Creating the session: {last_error}"));
+                    self.report(Event::CreateFailed {
+                        error: last_error.clone(),
+                    });
                 }
             }
             if let Err(stop) = self.pause(PAUSE * 2).await {
@@ -145,8 +143,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             if let Ok(Some(status)) = self.find_created(&before, &request).await {
                 return Ok(status);
             }
-            last_error
-                .push_str(". A session may have been created nevertheless, see `sessions list`");
+            last_error.push_str(". A session may have been created nevertheless");
         }
         Err(Stop::Failed(format!(
             "cannot create a session: {last_error}"
@@ -159,7 +156,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
         before: &[String],
         request: &CreateCaptureSessionRequest,
     ) {
-        let _ = timeout(PATIENCE_AFTER_INTERRUPT, self.find_created(before, request)).await;
+        let _ = timeout(PATIENCE_AFTER_CANCEL, self.find_created(before, request)).await;
     }
 
     /// Looks for the session which a request without an answer may have created.
@@ -187,24 +184,22 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             self.forget();
             return Ok(None);
         }
-        self.ui.say(format!(
-            "The session had been created although the answer got lost: {}",
-            found.id
-        ));
+        self.report(Event::SessionRecovered {
+            session: found.id.clone(),
+        });
         Ok(Some(status))
     }
 
     pub(super) fn remember(&mut self, id: &str) {
         self.session = Some(id.to_owned());
-        self.interrupt.set_parting_words(format!(
-            "Session {id} may still hold the lights until its idle timeout; resume with --session \
-             {id}."
-        ));
+        self.report(Event::SessionKnown {
+            session: id.to_owned(),
+        });
     }
 
     fn forget(&mut self) {
         self.session = None;
-        self.interrupt.set_parting_words(String::new());
+        self.report(Event::SessionForgotten);
     }
 
     pub(super) fn views_to_capture(&mut self, status: &CaptureSessionStatus) -> Vec<CaptureView> {
@@ -219,20 +214,15 @@ impl<B: Backend, R: Rig> Capture<B, R> {
                 _ if self.options.redo.contains(&view) => views.push(view),
                 None => views.push(view),
                 Some(_) if unfinished => {
-                    self.ui.say(format!(
-                        "Capturing the {view} view again was not finished, so it is done now"
-                    ));
+                    self.report(Event::UnfinishedViewRedone { view });
                     views.push(view);
                 }
                 Some(completed) => {
-                    let detected = completed
-                        .detected
-                        .map_or_else(|| "?".to_owned(), |count| count.to_string());
-                    self.ui.say(format!(
-                        "The {view} view is complete already, with {detected} of {} lights \
-                         detected (use --redo {view} to capture it again)",
-                        status.light_count
-                    ));
+                    self.report(Event::ViewAlreadyComplete {
+                        view,
+                        detected: completed.detected,
+                        light_count: status.light_count,
+                    });
                 }
             }
         }

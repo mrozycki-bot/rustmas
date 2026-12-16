@@ -1,13 +1,15 @@
 //! The terminal: messages, the progress bar, lines typed by the user and Ctrl-C.
 
 use std::{
+    cell::RefCell,
     fmt::Write,
-    future::Future,
     io::BufRead,
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 
 use indicatif::{ProgressBar, ProgressState, ProgressStyle};
+use rustmas_capture_driver::Cancel;
 use tokio::sync::{mpsc, watch};
 
 /// The exit code after Ctrl-C.
@@ -16,7 +18,7 @@ pub const INTERRUPTED_EXIT_CODE: u8 = 130;
 /// Whether the user has pressed Ctrl-C.
 #[derive(Clone)]
 pub struct Interrupt {
-    set: watch::Receiver<bool>,
+    cancel: Cancel,
     /// What to say if the user doesn't want to wait for the program to finish.
     parting_words: Arc<Mutex<String>>,
 }
@@ -46,38 +48,22 @@ impl Interrupt {
 
     /// An interrupt which is set through the returned sender.
     pub fn manual() -> (watch::Sender<bool>, Self) {
-        let (sender, set) = watch::channel(false);
+        let (sender, cancel) = Cancel::manual();
         let interrupt = Self {
-            set,
+            cancel,
             parting_words: Arc::default(),
         };
         (sender, interrupt)
     }
 
+    /// For the driver.
+    pub fn cancel(&self) -> Cancel {
+        self.cancel.clone()
+    }
+
     pub fn set_parting_words(&self, words: String) {
         if let Ok(mut current) = self.parting_words.lock() {
             *current = words;
-        }
-    }
-
-    pub fn is_set(&self) -> bool {
-        *self.set.borrow()
-    }
-
-    /// Returns once interrupted.
-    pub async fn wait(&self) {
-        if self.set.clone().wait_for(|&set| set).await.is_err() {
-            // Nothing can interrupt anymore.
-            std::future::pending::<()>().await;
-        }
-    }
-
-    /// Runs `future` until it is done or the user interrupts, which drops it and gives `None`.
-    pub async fn guard<F: Future>(&self, future: F) -> Option<F::Output> {
-        tokio::select! {
-            biased;
-            () = self.wait() => None,
-            output = future => Some(output),
         }
     }
 }
@@ -128,6 +114,9 @@ impl Input {
         }
     }
 }
+
+/// What the user gets to see, which the driver's rig and the end of the capture share.
+pub type SharedUi = Rc<RefCell<Ui>>;
 
 /// What the user gets to see.
 #[derive(Default)]

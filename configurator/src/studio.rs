@@ -3,12 +3,14 @@
 use std::time::Duration;
 
 use opencv::prelude::MatTraitConst;
+use rustmas_capture_driver::{Aim, Answer, CameraInfo, Event, Level, Question, Rig, Shot};
 use tokio::time::{Instant, sleep};
+use url::Url;
 
 use crate::{
     camera::{Camera, Display, Source, downscale, encode_for_upload, upload_size},
-    console::Input,
-    session::{CameraInfo, Rig, Shot},
+    console::{Input, Interrupt, SharedUi},
+    wording,
 };
 
 /// Failures in a row after which the preview opens the camera again.
@@ -18,14 +20,24 @@ pub struct Studio {
     source: Source,
     camera: Option<Camera>,
     input: Input,
+    ui: SharedUi,
+    interrupt: Interrupt,
+    /// What the words depend on.
+    context: wording::Context,
 }
 
 impl Studio {
-    pub fn new(source: Source) -> Self {
+    pub fn new(source: Source, ui: SharedUi, interrupt: Interrupt, server: Url) -> Self {
         Self {
             source,
             camera: None,
             input: Input::stdin(),
+            ui,
+            interrupt,
+            context: wording::Context {
+                server,
+                session: None,
+            },
         }
     }
 
@@ -68,6 +80,62 @@ impl Rig for Studio {
         })
     }
 
+    async fn aim(&mut self, request: Aim) -> Result<(), String> {
+        // What was typed before doesn't count for this.
+        self.input.discard();
+        self.ui.borrow_mut().say(wording::aim(&request));
+        self.preview().await
+    }
+
+    async fn ask(&mut self, question: Question) -> Result<Answer, String> {
+        self.input.discard();
+        let words = wording::question(&self.context, &question);
+        self.ui.borrow_mut().say(words);
+        let Some(line) = self.input.line().await else {
+            return Err("cannot wait for an answer, as standard input is closed".to_owned());
+        };
+        Ok(match question {
+            Question::RetryOrSkip { .. } if line.trim().eq_ignore_ascii_case("s") => Answer::Skip,
+            _ => Answer::Continue,
+        })
+    }
+
+    fn report(&mut self, event: Event) {
+        match &event {
+            Event::SessionKnown { session } => {
+                self.interrupt
+                    .set_parting_words(wording::parting_words(session));
+                self.context.session = Some(session.clone());
+            }
+            Event::SessionForgotten => {
+                self.interrupt.set_parting_words(String::new());
+                self.context.session = None;
+            }
+            Event::Progress {
+                view,
+                done,
+                total,
+                found,
+            } => self
+                .ui
+                .borrow_mut()
+                .progress(view.name(), *done, *total, *found),
+            Event::ProgressEnd => self.ui.borrow_mut().finish_progress(),
+            event => {
+                if let Some(words) = wording::event(&self.context, event) {
+                    let mut ui = self.ui.borrow_mut();
+                    match event.level() {
+                        Level::Info => ui.say(words),
+                        Level::Warning => ui.warn(words),
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Studio {
+    /// Shows the live picture until the user is ready.
     async fn preview(&mut self) -> Result<(), String> {
         let window = |e: opencv::Error| format!("cannot show the preview window: {e}");
         let display = Display::new("Preview").map_err(window)?;
@@ -115,14 +183,6 @@ impl Rig for Studio {
         }
         Ok(())
     }
-
-    fn discard_input(&mut self) {
-        self.input.discard();
-    }
-
-    async fn read_line(&mut self) -> Option<String> {
-        self.input.line().await
-    }
 }
 
 #[cfg(test)]
@@ -135,10 +195,17 @@ mod tests {
     #[tokio::test]
     async fn a_picture_is_of_a_frame_delivered_after_the_moment_asked_for() {
         let (camera, log) = fake::live().await;
+        let (_, interrupt) = Interrupt::manual();
         let mut studio = Studio {
             source: Source::Index(0),
             camera: Some(camera),
             input: Input::closed(),
+            ui: SharedUi::default(),
+            interrupt,
+            context: wording::Context {
+                server: Url::parse("http://localhost:8081/").unwrap(),
+                session: None,
+            },
         };
         // As the settle delay asks for it.
         let not_before = Instant::now() + Duration::from_millis(300);
