@@ -175,6 +175,15 @@ pub async fn view_restore(
         .map_err(|e| failed("restore the detections", &e))
 }
 
+/// Frees the place for a capture when dropped.
+struct FreeSlot(tauri::AppHandle);
+
+impl Drop for FreeSlot {
+    fn drop(&mut self) {
+        self.0.state::<AppState>().end_capture();
+    }
+}
+
 struct PhoneDevice(tauri::AppHandle);
 
 impl Device for PhoneDevice {
@@ -214,6 +223,8 @@ pub fn capture_start(
                 .enable_all()
                 .build()
                 .expect("a runtime can be built");
+            // Whatever happens, even a panic, the next capture can start.
+            let _free = FreeSlot(handle.clone());
             runtime.block_on(async move {
                 let mut capture = Capture::new(client, rig, cancel, options);
                 let result = capture.run().await;

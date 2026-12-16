@@ -31,6 +31,15 @@ pub fn app() -> Html {
     let screen = use_state(|| Screen::Server);
     let list = use_state(|| None::<CaptureSessionList>);
 
+    // A page which has been reloaded must not leave a capture running which nobody sees: it would
+    // keep the lights. Stopping one which is not there does nothing.
+    use_effect_with((), |()| {
+        spawn_local(async {
+            let _ = tauri::call::<()>("capture_cancel", json!({})).await;
+        });
+        || ()
+    });
+
     let go = {
         let screen = screen.clone();
         Callback::from(move |next: Screen| screen.set(next))
