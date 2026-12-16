@@ -111,3 +111,32 @@ the position), and another session holding the lights (the reason is shown).
 3. Whether `app/gen/*` (generated, committed as the plan said) should stay in the repository.
 4. The deviations of WP-B (see above), most visibly the hints in the driver's `Stop::Failed`
    texts, which are no longer about CLI flags.
+
+## WP-I: the native camera (branch `feature/native-camera-plugin`)
+
+Started from `feature/configurator-app` at the owner's request, so that both cameras can be tried
+on the real devices without waiting for an implementation. Chosen at run time on the first screen
+(`Settings.camera`, saved with the other settings; the default stays the web view).
+
+- **Android (Camera2), run on the emulator:** the preview shows behind the page, upright and
+  cropped to fill; a 2D capture of 6 lights ran to the result and the review picture is upright
+  (960x1280 on the emulator's `virtualscene`). The locks are *verified* from the capture results,
+  not taken from the availability flags: on the emulator exposure and white balance report
+  locked, focus stays automatic. Exposure is held by manual time and sensitivity if the camera has
+  `MANUAL_SENSOR`, else by the AE lock; focus by manual distance with `MANUAL_SENSOR`, or counts as
+  locked for a fixed-focus camera. The camera is closed when the app pauses (the system takes it
+  anyway); the driver then reopens it and asks for confirmation, as with the web view.
+- **iOS (AVFoundation):** written against the documented API and **compiled for the simulator
+  only** (it has no camera; the app launches with the plugin). Never run on a camera: the preview
+  layer behind the web view, the locks (`exposureMode`, `whiteBalanceMode`, `focusMode` = `.locked`
+  where supported), frame timing with the presentation time against the host clock, and the
+  rotation of the frames are all unverified. If the first run shows a blank page or no preview,
+  suspect the preview layer's place (it goes into the web view's superview, below it).
+- Pictures cross as base64 again (Android: no raw bytes), in both directions of the plugin
+  calls. Not measured on a phone.
+- Camera2 details to check on real phones: the largest YUV size up to 1920 on the long side is
+  used for preview and stream; frames are converted YUV to JPEG to bitmap, rotated, and encoded again
+  (two JPEG generations, the first at quality 100); the sensor timestamp source decides how
+  freshness is judged; `lastResult` is used to read auto exposure's values after 1.5 s.
+- Not done: choosing another lens (wide, telephoto), manual exposure controls in the UI, a native
+  camera on a computer.

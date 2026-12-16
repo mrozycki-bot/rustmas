@@ -69,6 +69,22 @@ android dev` and `cargo tauri ios dev` use `trunk serve` on port 1420.
 
 `cargo check` of the core needs `ui/dist` to exist (`mkdir -p ui/dist`, which the recipes do).
 
+## Two cameras
+
+The first screen has **Use the native camera**, and both are always built in, so a poor result with
+one can be tried again with the other without a new build:
+
+* **Web view camera** (default): `getUserMedia`, in `ui/src/camera.rs`. Works everywhere; locks what
+  the web view offers.
+* **Native camera**: `plugin/` talks to Camera2 (`NativeCamera.kt`) or AVFoundation
+  (`NativeCamera.swift`). The preview is a native view *behind* the web view (which is made
+  see-through while capturing), exposure, white balance and focus are locked after 1.5 s of
+  settling and the capture screen says which locks were verified, frames are asked for by time
+  (the first one exposed after the request; on Android through the sensor timestamp when it is
+  comparable, otherwise three frames are let go by), and the JPEG is made upright and at most 1920
+  pixels on the long side. The core (`app/src/rig.rs`, trait `NativeCamera`) calls it instead of
+  asking the web view, so the driver and everything else are the same for both.
+
 ## Using it
 
 1. **Server:** the address of the backend, and how long to wait after setting the lights before a

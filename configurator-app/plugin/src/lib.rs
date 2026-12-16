@@ -23,6 +23,27 @@ use mobile::Device;
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// What an opened native camera delivers and which locks it got.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NativeInfo {
+    /// Width and height of the pictures, after scaling: the long side is at most 1920.
+    pub width: u32,
+    pub height: u32,
+    /// What is locked (exposure, white balance, focus), and what stays automatic.
+    pub locked: Vec<String>,
+    pub automatic: Vec<String>,
+    /// Which camera, for the user.
+    pub name: String,
+}
+
+/// A picture taken by the native camera: a JPEG as base64 (bytes cannot cross as such on Android).
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NativeShot {
+    pub data: String,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Extension of [`tauri::App`], [`tauri::AppHandle`] and others to reach the device functions.
 pub trait DeviceExt<R: Runtime> {
     fn device(&self) -> &Device<R>;

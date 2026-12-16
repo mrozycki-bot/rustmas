@@ -206,6 +206,8 @@ As of 2026-12-04.
   the Mac with `lights: []` (2D and 3D captures, apply, review, stop, kill and resume, backend
   restart, background and back), and its UI run on the iOS simulator. See
   `docs/configurator-app-notes.md` for the findings and deviations from the plan.
+- The phone app has two cameras, chosen on its first screen: the web view's and a native one in the
+  device plugin (Camera2 run on the emulator; AVFoundation compiled for the simulator only).
 - Never exercised by an agent: the phone app on a real phone (camera locks, frame timing, iOS camera
   access from `tauri://localhost`, the iOS orientation lock), USB serial output on real hardware, real lights, the configurator with
   a real camera, its preview window on a real screen, the WebUI in a browser other than through the

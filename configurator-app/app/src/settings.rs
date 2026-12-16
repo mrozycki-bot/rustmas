@@ -39,6 +39,7 @@ pub fn validate(settings: &Settings) -> Result<Settings, String> {
     Ok(Settings {
         server,
         settle_ms: settings.settle_ms,
+        camera: settings.camera,
     })
 }
 
@@ -63,6 +64,8 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use rustmas_configurator_app_bridge::CameraSource;
+
     use super::*;
 
     #[test]
@@ -86,13 +89,15 @@ mod tests {
         let settings = validate(&Settings {
             server: "10.0.2.2:8081".to_owned(),
             settle_ms: 250,
+            camera: CameraSource::Native,
         })
         .unwrap();
         assert_eq!(settings.server, "http://10.0.2.2:8081/");
         assert!(
             validate(&Settings {
                 server: String::new(),
-                settle_ms: 99_999
+                settle_ms: 99_999,
+                camera: CameraSource::WebView,
             })
             .is_err()
         );

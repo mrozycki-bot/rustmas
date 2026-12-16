@@ -9,6 +9,38 @@ class OnOff: Decodable {
 
 /// Functions which the web view cannot do. The Rust side of the app calls them.
 class DevicePlugin: Plugin {
+  private var webView: WKWebView?
+  private let camera = NativeCamera()
+
+  override func load(webview: WKWebView) {
+    webView = webview
+  }
+
+  @objc public func cameraOpen(_ invoke: Invoke) throws {
+    camera.open(webView: webView) { result in
+      switch result {
+      case .success(let opened): invoke.resolve(opened)
+      case .failure(let error): invoke.reject(error.localizedDescription)
+      }
+    }
+  }
+
+  @objc public func cameraTakePicture(_ invoke: Invoke) throws {
+    camera.take { result in
+      switch result {
+      case .success(let shot): invoke.resolve(shot)
+      case .failure(let error): invoke.reject(error.localizedDescription)
+      }
+    }
+  }
+
+  @objc public func cameraClose(_ invoke: Invoke) throws {
+    DispatchQueue.global().async {
+      self.camera.stop()
+      invoke.resolve()
+    }
+  }
+
   /// The system asks for the local network permission by itself, on first use (the text is
   /// NSLocalNetworkUsageDescription), so there is nothing to request.
   @objc public func requestLocalNetwork(_ invoke: Invoke) throws {

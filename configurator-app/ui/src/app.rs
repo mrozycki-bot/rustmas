@@ -1,7 +1,7 @@
 //! The screens. Their state is a plain enum in the root component; no router is needed.
 
 use rustmas_configurator_app_bridge::{
-    CaptureMessage, Outcome, Reply, Request, ResultOutcome, Settings,
+    CameraSource, CaptureMessage, Outcome, Reply, Request, ResultOutcome, Settings,
     driver::{Answer, Level, Options, Question},
 };
 use serde_json::json;
@@ -116,17 +116,20 @@ struct ServerProps {
 fn server(props: &ServerProps) -> Html {
     let server = use_state(String::new);
     let settle = use_state(|| "300".to_owned());
+    let native = use_state(|| false);
     let busy = use_state(|| false);
     let error = use_state(|| None::<String>);
 
     {
         let server = server.clone();
         let settle = settle.clone();
+        let native = native.clone();
         use_effect_with((), move |()| {
             spawn_local(async move {
                 if let Ok(settings) = tauri::call::<Settings>("settings_get", json!({})).await {
                     server.set(settings.server);
                     settle.set(settings.settle_ms.to_string());
+                    native.set(settings.camera == CameraSource::Native);
                 }
             });
             || ()
@@ -136,17 +139,18 @@ fn server(props: &ServerProps) -> Html {
     let connect = {
         let server = server.clone();
         let settle = settle.clone();
+        let native = native.clone();
         let busy = busy.clone();
         let error = error.clone();
         let on_connected = props.on_connected.clone();
         Callback::from(move |event: SubmitEvent| {
             event.prevent_default();
-            let (server, settle) = ((*server).clone(), (*settle).clone());
+            let (server, settle, native) = ((*server).clone(), (*settle).clone(), *native);
             let (busy, error, on_connected) = (busy.clone(), error.clone(), on_connected.clone());
             busy.set(true);
             error.set(None);
             spawn_local(async move {
-                let result = connect(server, settle).await;
+                let result = connect(server, settle, native).await;
                 busy.set(false);
                 match result {
                     Ok(list) => on_connected.emit(list),
@@ -176,6 +180,14 @@ fn server(props: &ServerProps) -> Html {
                 <input type="number" min="0" max="10000" value={(*settle).clone()} oninput={on_settle} />
             </label>
             <p class="hint">{"Raise it if the pictures lag behind the lights."}</p>
+            <label>
+                <input type="checkbox" checked={*native}
+                    onchange={let native = native.clone(); Callback::from(move |e: Event| {
+                        native.set(e.target_dyn_into::<web_sys::HtmlInputElement>().is_some_and(|i| i.checked()))
+                    })} />
+                {" Use the native camera (locks exposure, white balance and focus where the phone allows)"}
+            </label>
+            <p class="hint">{"If the pictures are poor or the lights are not found, try the other camera."}</p>
             <button type="submit" disabled={*busy}>{ if *busy { "Connecting..." } else { "Connect" } }</button>
             if let Some(message) = &*error {
                 <p class="error">{ message.clone() }</p>
@@ -191,7 +203,11 @@ fn input_value(event: &InputEvent) -> String {
         .unwrap_or_default()
 }
 
-async fn connect(server: String, settle: String) -> Result<CaptureSessionList, String> {
+async fn connect(
+    server: String,
+    settle: String,
+    native: bool,
+) -> Result<CaptureSessionList, String> {
     let settle_ms: u64 = settle
         .trim()
         .parse()
@@ -202,7 +218,11 @@ async fn connect(server: String, settle: String) -> Result<CaptureSessionList, S
         .unwrap_or(true);
     tauri::call::<Settings>(
         "settings_set",
-        json!({ "settings": { "server": server, "settle_ms": settle_ms } }),
+        json!({ "settings": {
+            "server": server,
+            "settle_ms": settle_ms,
+            "camera": if native { CameraSource::Native } else { CameraSource::WebView },
+        } }),
     )
     .await?;
     tauri::call::<CaptureSessionList>("sessions_list", json!({}))
@@ -229,6 +249,28 @@ struct CaptureProps {
 fn capture_screen(props: &CaptureProps) -> Html {
     let state = use_reducer(CaptureState::default);
     let video = use_node_ref();
+
+    // The native camera shows its preview behind the web view, which then has to be see-through.
+    use_effect_with((), |()| {
+        spawn_local(async {
+            if let Ok(settings) = tauri::call::<Settings>("settings_get", json!({})).await
+                && settings.camera == CameraSource::Native
+                && let Some(body) = web_sys::window()
+                    .and_then(|w| w.document())
+                    .and_then(|d| d.document_element())
+            {
+                let _ = body.class_list().add_1("native-camera");
+            }
+        });
+        || {
+            if let Some(root) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.document_element())
+            {
+                let _ = root.class_list().remove_1("native-camera");
+            }
+        }
+    });
 
     {
         let state = state.clone();

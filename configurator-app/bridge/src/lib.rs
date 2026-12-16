@@ -18,6 +18,17 @@ pub const MAX_PICTURE_SIDE: u32 = 1920;
 /// The quality of the JPEG the web view makes of a frame.
 pub const JPEG_QUALITY: f64 = 0.92;
 
+/// Which camera takes the pictures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CameraSource {
+    /// `getUserMedia` in the web view: works everywhere, locks what the web view allows.
+    #[default]
+    WebView,
+    /// The plugin's own camera (Camera2, AVFoundation): a preview behind the web view, exposure,
+    /// white balance and focus locked, frames with timestamps.
+    Native,
+}
+
 /// Kept by the core, in a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Settings {
@@ -25,6 +36,9 @@ pub struct Settings {
     pub server: String,
     /// How long the lights and the camera get to catch up after the lights have been set.
     pub settle_ms: u64,
+    /// Missing in files of earlier versions.
+    #[serde(default)]
+    pub camera: CameraSource,
 }
 
 impl Default for Settings {
@@ -32,6 +46,7 @@ impl Default for Settings {
         Self {
             server: String::new(),
             settle_ms: 300,
+            camera: CameraSource::default(),
         }
     }
 }

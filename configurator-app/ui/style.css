@@ -86,3 +86,8 @@ button:disabled { opacity: 0.45; }
 .ring.missing { stroke: #ff5252; }
 .ring.rejected { stroke: #ffb300; stroke-dasharray: 4 3; }
 .cross { stroke: #ffb300; stroke-width: 2.5; }
+
+/* The native camera is behind the web view. */
+html.native-camera, html.native-camera body, html.native-camera main { background: transparent; }
+html.native-camera .capture { background: transparent; }
+html.native-camera .capture video { display: none; }

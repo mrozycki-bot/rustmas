@@ -2,6 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use rustmas_capture_driver::CameraInfo;
 use rustmas_configurator_app_bridge::Outcome;
 use tokio::sync::mpsc;
 use webapi_model::capture::{CaptureKind, CaptureView};
@@ -41,7 +42,7 @@ fn setup() -> Setup {
     let pending = Arc::new(Pending::default());
     let device = FakeDevice::default();
     Setup {
-        rig: AppRig::new(Channel(sender), pending.clone(), device.clone()),
+        rig: AppRig::new(Channel(sender), pending.clone(), device.clone(), None),
         web_view,
         pending,
         device,
@@ -228,4 +229,110 @@ async fn the_screen_is_kept_on_and_the_orientation_locked_for_the_views() {
         Some(CaptureMessage::Finished(Outcome::Complete { .. }))
     ));
     assert_eq!(messages.len(), 3);
+}
+
+type NativeShot = Result<(Vec<u8>, u32, u32), String>;
+
+/// A native camera which says what it was asked.
+#[derive(Default)]
+struct FakeNative {
+    log: Mutex<Vec<&'static str>>,
+    shot: Mutex<Option<NativeShot>>,
+}
+
+impl NativeCamera for FakeNative {
+    fn open(&self) -> Result<CameraInfo, String> {
+        self.log.lock().unwrap().push("open");
+        Ok(CameraInfo {
+            description: "native".to_owned(),
+            size: (1280, 720),
+        })
+    }
+
+    fn take(&self) -> Result<(Vec<u8>, u32, u32), String> {
+        self.log.lock().unwrap().push("take");
+        self.shot.lock().unwrap().take().expect("a shot was set")
+    }
+
+    fn close(&self) {
+        self.log.lock().unwrap().push("close");
+    }
+}
+
+fn native_setup(native: Arc<FakeNative>) -> Setup {
+    let (sender, web_view) = mpsc::unbounded_channel();
+    let pending = Arc::new(Pending::default());
+    let device = FakeDevice::default();
+    Setup {
+        rig: AppRig::new(
+            Channel(sender),
+            pending.clone(),
+            device.clone(),
+            Some(native),
+        ),
+        web_view,
+        pending,
+        device,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_native_camera_needs_no_web_view_and_its_pictures_are_checked() {
+    let native = Arc::new(FakeNative::default());
+    let Setup {
+        mut rig,
+        mut web_view,
+        ..
+    } = native_setup(native.clone());
+
+    let info = rig.open_camera().await.unwrap();
+    assert_eq!(info.description, "native");
+
+    *native.shot.lock().unwrap() = Some(Ok((jpeg(1280, 720), 1280, 720)));
+    let shot = rig.take_picture(Instant::now()).await.unwrap();
+    assert_eq!(shot.size, (1280, 720));
+
+    // What it says about a picture is checked like what the web view says.
+    *native.shot.lock().unwrap() = Some(Ok((jpeg(640, 480), 1280, 720)));
+    assert!(
+        rig.take_picture(Instant::now())
+            .await
+            .unwrap_err()
+            .contains("640x480")
+    );
+    *native.shot.lock().unwrap() = Some(Err("no frame".to_owned()));
+    assert_eq!(
+        rig.take_picture(Instant::now()).await.unwrap_err(),
+        "no frame"
+    );
+
+    assert!(web_view.try_recv().is_err(), "the web view was not asked");
+    assert_eq!(
+        *native.log.lock().unwrap(),
+        ["open", "take", "take", "take"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_native_picture_waits_for_the_moment_asked_for() {
+    let native = Arc::new(FakeNative::default());
+    *native.shot.lock().unwrap() = Some(Ok((jpeg(10, 10), 10, 10)));
+    let Setup { mut rig, .. } = native_setup(native);
+    let started = Instant::now();
+
+    rig.take_picture(started + Duration::from_millis(300))
+        .await
+        .unwrap();
+
+    assert!(started.elapsed() >= Duration::from_millis(300));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_native_camera_is_closed_when_the_capture_ends() {
+    let native = Arc::new(FakeNative::default());
+    let Setup { rig, .. } = native_setup(native.clone());
+
+    rig.finish(Outcome::Stopped { session: None });
+
+    assert_eq!(*native.log.lock().unwrap(), ["close"]);
 }

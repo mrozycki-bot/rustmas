@@ -4,7 +4,7 @@ use tauri::{
     plugin::{PluginApi, PluginHandle},
 };
 
-use crate::Result;
+use crate::{NativeInfo, NativeShot, Result};
 
 #[cfg(target_os = "ios")]
 tauri::ios_plugin_binding!(init_plugin_rustmas_device);
@@ -57,6 +57,27 @@ impl<R: Runtime> Device<R> {
     pub fn lock_orientation(&self, lock: bool) -> Result<()> {
         self.0
             .run_mobile_plugin("lockOrientation", OnOff { on: lock })
+            .map_err(|e| e.to_string())
+    }
+
+    /// Opens the back camera with a preview behind the web view, and locks exposure, white
+    /// balance and focus as far as the camera allows. Asks for the camera permission.
+    pub fn camera_open(&self) -> Result<NativeInfo> {
+        self.0
+            .run_mobile_plugin("cameraOpen", ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// The first picture whose frame was captured after this call.
+    pub fn camera_take_picture(&self) -> Result<NativeShot> {
+        self.0
+            .run_mobile_plugin("cameraTakePicture", ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn camera_close(&self) -> Result<()> {
+        self.0
+            .run_mobile_plugin("cameraClose", ())
             .map_err(|e| e.to_string())
     }
 }

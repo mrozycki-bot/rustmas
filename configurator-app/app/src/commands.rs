@@ -3,7 +3,9 @@
 use std::sync::Arc;
 
 use rustmas_capture_driver::{Capture, Options, Stop, explain};
-use rustmas_configurator_app_bridge::{CaptureMessage, Outcome, Reply, ResultOutcome, Settings};
+use rustmas_configurator_app_bridge::{
+    CameraSource, CaptureMessage, Outcome, Reply, ResultOutcome, Settings,
+};
 use rustmas_webapi_client::capture::{CaptureClient, CaptureClientError};
 use tauri::{Manager, State, ipc::Channel};
 use tauri_plugin_rustmas_device::DeviceExt;
@@ -13,7 +15,7 @@ use webapi_model::capture::{
 };
 
 use crate::{
-    rig::{AppRig, Device, Incoming, Pending},
+    rig::{AppRig, Device, Incoming, NativeCamera, Pending},
     settings,
     state::{AppState, Running},
 };
@@ -184,6 +186,51 @@ impl Drop for FreeSlot {
     }
 }
 
+/// The camera of the device plugin.
+struct PhoneCamera(tauri::AppHandle);
+
+impl NativeCamera for PhoneCamera {
+    fn open(&self) -> Result<rustmas_capture_driver::CameraInfo> {
+        let info = self.0.device().camera_open()?;
+        let mut description = format!(
+            "The camera ({}) delivers {}x{} pictures",
+            info.name, info.width, info.height
+        );
+        description.push_str(&match (info.locked.is_empty(), info.automatic.is_empty()) {
+            (true, _) => {
+                ". Nothing could be locked: exposure, white balance and focus are automatic"
+                    .to_owned()
+            }
+            (false, true) => format!(". Locked: {}", info.locked.join(", ")),
+            (false, false) => format!(
+                ". Locked: {}. Automatic: {}",
+                info.locked.join(", "),
+                info.automatic.join(", ")
+            ),
+        });
+        Ok(rustmas_capture_driver::CameraInfo {
+            description,
+            size: (
+                i32::try_from(info.width).map_err(|e| e.to_string())?,
+                i32::try_from(info.height).map_err(|e| e.to_string())?,
+            ),
+        })
+    }
+
+    fn take(&self) -> Result<(Vec<u8>, u32, u32)> {
+        use base64::Engine;
+        let shot = self.0.device().camera_take_picture()?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(shot.data.trim())
+            .map_err(|e| format!("the picture is not base64: {e}"))?;
+        Ok((bytes, shot.width, shot.height))
+    }
+
+    fn close(&self) {
+        let _ = self.0.device().camera_close();
+    }
+}
+
 struct PhoneDevice(tauri::AppHandle);
 
 impl Device for PhoneDevice {
@@ -212,7 +259,11 @@ pub fn capture_start(
         cancel: cancel_sender,
         pending: pending.clone(),
     })?;
-    let rig = AppRig::new(on_message, pending, PhoneDevice(app.clone()));
+    let native: Option<std::sync::Arc<dyn NativeCamera>> = match state.settings().camera {
+        CameraSource::Native => Some(std::sync::Arc::new(PhoneCamera(app.clone()))),
+        CameraSource::WebView => None,
+    };
+    let rig = AppRig::new(on_message, pending, PhoneDevice(app.clone()), native);
     let handle = app.clone();
     // On a thread of its own, with a runtime which needs no `Send` futures: the driver's futures
     // are not provably `Send` (they use `AsyncFn` closures), and need not be.

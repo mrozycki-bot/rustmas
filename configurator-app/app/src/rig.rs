@@ -87,19 +87,36 @@ pub trait Device: Send {
     fn lock_orientation(&self, lock: bool);
 }
 
+/// A camera of the plugin, which needs no web view. Calls block, so they run on the blocking pool.
+pub trait NativeCamera: Send + Sync + 'static {
+    /// Opens (or reopens) the camera. The description says what is locked.
+    fn open(&self) -> Result<CameraInfo, String>;
+    /// A JPEG of the first frame captured after this call, and its size.
+    fn take(&self) -> Result<(Vec<u8>, u32, u32), String>;
+    fn close(&self);
+}
+
 pub struct AppRig<M, D> {
     messages: M,
     pending: std::sync::Arc<Pending>,
     device: D,
+    /// Takes the pictures instead of the web view.
+    native: Option<std::sync::Arc<dyn NativeCamera>>,
 }
 
 impl<M: Messages, D: Device> AppRig<M, D> {
-    pub fn new(messages: M, pending: std::sync::Arc<Pending>, device: D) -> Self {
+    pub fn new(
+        messages: M,
+        pending: std::sync::Arc<Pending>,
+        device: D,
+        native: Option<std::sync::Arc<dyn NativeCamera>>,
+    ) -> Self {
         device.keep_screen_on(true);
         Self {
             messages,
             pending,
             device,
+            native,
         }
     }
 
@@ -140,6 +157,11 @@ const GONE: &str = "the app does not answer anymore";
 
 impl<M: Messages, D: Device> Rig for AppRig<M, D> {
     async fn open_camera(&mut self) -> Result<CameraInfo, String> {
+        if let Some(native) = self.native.clone() {
+            return tokio::task::spawn_blocking(move || native.open())
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         match self
             .request(Request::OpenCamera, Some(WEB_VIEW_PATIENCE))
             .await
@@ -154,6 +176,12 @@ impl<M: Messages, D: Device> Rig for AppRig<M, D> {
         // The web view returns the first frame presented after the request arrived: so that the
         // two clocks never need to be compared, it is asked only once the time has come.
         sleep_until(not_before).await;
+        if let Some(native) = self.native.clone() {
+            let (bytes, width, height) = tokio::task::spawn_blocking(move || native.take())
+                .await
+                .map_err(|e| e.to_string())??;
+            return self.shot(bytes, width, height);
+        }
         match self
             .request(Request::TakePicture, Some(WEB_VIEW_PATIENCE))
             .await
@@ -162,22 +190,7 @@ impl<M: Messages, D: Device> Rig for AppRig<M, D> {
                 bytes,
                 width,
                 height,
-            }) => {
-                let size = jpeg::size(&bytes).ok_or("the picture is not a JPEG")?;
-                if size != (width, height) {
-                    return Err(format!(
-                        "the picture is {}x{}, not the {width}x{height} that was said",
-                        size.0, size.1
-                    ));
-                }
-                Ok(Shot {
-                    picture: bytes,
-                    size: (
-                        i32::try_from(width).map_err(|e| e.to_string())?,
-                        i32::try_from(height).map_err(|e| e.to_string())?,
-                    ),
-                })
-            }
+            }) => self.shot(bytes, width, height),
             Some(Incoming::Reply(Reply::Failed(reason))) => Err(reason),
             _ => Err(GONE.to_owned()),
         }
@@ -212,8 +225,29 @@ impl<M: Messages, D: Device> Rig for AppRig<M, D> {
 }
 
 impl<M: Messages, D: Device> AppRig<M, D> {
+    /// A picture, once its size is known to be what was said.
+    fn shot(&self, bytes: Vec<u8>, width: u32, height: u32) -> Result<Shot, String> {
+        let size = jpeg::size(&bytes).ok_or("the picture is not a JPEG")?;
+        if size != (width, height) {
+            return Err(format!(
+                "the picture is {}x{}, not the {width}x{height} that was said",
+                size.0, size.1
+            ));
+        }
+        Ok(Shot {
+            picture: bytes,
+            size: (
+                i32::try_from(width).map_err(|e| e.to_string())?,
+                i32::try_from(height).map_err(|e| e.to_string())?,
+            ),
+        })
+    }
+
     /// The capture is over: the screen and the orientation are the user's again.
     pub fn finish(&self, outcome: rustmas_configurator_app_bridge::Outcome) {
+        if let Some(native) = &self.native {
+            native.close();
+        }
         self.device.lock_orientation(false);
         self.device.keep_screen_on(false);
         let _ = self.messages.send(CaptureMessage::Finished(outcome));

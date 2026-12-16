@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.view.WindowManager
+import android.webkit.WebView
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.Permission
@@ -28,10 +29,101 @@ class OnOff {
  */
 @TauriPlugin(
     permissions = [
-        Permission(strings = ["android.permission.ACCESS_LOCAL_NETWORK"], alias = "localNetwork")
+        Permission(strings = ["android.permission.ACCESS_LOCAL_NETWORK"], alias = "localNetwork"),
+        Permission(strings = [Manifest.permission.CAMERA], alias = "camera")
     ]
 )
 class DevicePlugin(private val activity: Activity) : Plugin(activity) {
+    private var webView: WebView? = null
+    private var camera: NativeCamera? = null
+    private val cameraThread = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    override fun load(webView: WebView) {
+        this.webView = webView
+    }
+
+    override fun onPause() {
+        // The system takes the camera from an app in the background.
+        camera?.close()
+        camera = null
+    }
+
+    private fun nativeCamera(): NativeCamera {
+        val existing = camera
+        if (existing != null) return existing
+        val created = NativeCamera(activity) { webView }
+        camera = created
+        return created
+    }
+
+    @Command
+    fun cameraOpen(invoke: Invoke) {
+        if (activity.checkSelfPermission(Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED) {
+            openCamera(invoke)
+        } else {
+            requestPermissionForAlias("camera", invoke, "cameraPermissionResult")
+        }
+    }
+
+    @PermissionCallback
+    fun cameraPermissionResult(invoke: Invoke) {
+        if (activity.checkSelfPermission(Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED) {
+            openCamera(invoke)
+        } else {
+            invoke.reject(
+                "The camera is not allowed. Allow the camera for this app in the settings of the " +
+                    "phone (Settings, Apps, Rustmas Configurator, Permissions), then try again",
+            )
+        }
+    }
+
+    private fun openCamera(invoke: Invoke) {
+        // Blocks until the camera has settled, which the main thread must not.
+        cameraThread.execute {
+            try {
+                val opened = nativeCamera().open()
+                val result = JSObject()
+                result.put("width", opened.width)
+                result.put("height", opened.height)
+                result.put("name", opened.name)
+                result.put("locked", org.json.JSONArray(opened.locked))
+                result.put("automatic", org.json.JSONArray(opened.automatic))
+                invoke.resolve(result)
+            } catch (e: Exception) {
+                camera?.close()
+                invoke.reject(e.message ?: "the camera could not be opened")
+            }
+        }
+    }
+
+    @Command
+    fun cameraTakePicture(invoke: Invoke) {
+        cameraThread.execute {
+            try {
+                val shot = nativeCamera().take()
+                val result = JSObject()
+                result.put("data", shot.data)
+                result.put("width", shot.width)
+                result.put("height", shot.height)
+                invoke.resolve(result)
+            } catch (e: Exception) {
+                invoke.reject(e.message ?: "no picture")
+            }
+        }
+    }
+
+    @Command
+    fun cameraClose(invoke: Invoke) {
+        // Not on the thread which may be waiting for a frame: closing ends that wait.
+        Thread {
+            camera?.close()
+            camera = null
+            invoke.resolve()
+        }.start()
+    }
+
     private fun hasLocalNetwork(): Boolean {
         // Earlier systems have no such permission, and don't need one.
         if (Build.VERSION.SDK_INT < 37) return true
