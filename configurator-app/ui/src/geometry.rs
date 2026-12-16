@@ -115,11 +115,11 @@ pub fn change_for(light: &CaptureLightDetection) -> Option<Change> {
 
 /// The light nearest to `tap` (in picture pixels) among those with something to change, if it is
 /// within `radius` pixels.
-pub fn light_at<'a>(
-    lights: &'a [CaptureLightDetection],
+pub fn light_at(
+    lights: &[CaptureLightDetection],
     tap: (f64, f64),
     radius: f64,
-) -> Option<&'a CaptureLightDetection> {
+) -> Option<&CaptureLightDetection> {
     lights
         .iter()
         .filter(|light| change_for(light).is_some())

@@ -261,7 +261,7 @@ fn capture_screen(props: &CaptureProps) -> Html {
     };
 
     let progress = state.progress.map(|(view, done, total, found)| {
-        let percent = if total == 0 { 0 } else { done * 100 / total };
+        let percent = (done * 100).checked_div(total).unwrap_or(0);
         html! {
             <div class="progress">
                 <div class="bar"><div class="fill" style={format!("width: {percent}%")}></div></div>

@@ -32,7 +32,7 @@ h2 { font-size: 1.1rem; margin: 0; word-break: break-all; }
 p { margin: 0; line-height: 1.4; }
 label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--text); }
 label:has(input[type=checkbox]), label:has(input[type=radio]) { flex-direction: row; align-items: center; gap: 0.5rem; }
-input[type=url], input[type=number] {
+input[type=text], input[type=url], input[type=number] {
     font: inherit; padding: 0.7rem; border-radius: 0.5rem; border: 1px solid #3a4152;
     background: #0f1218; color: var(--text); width: 100%;
     -webkit-user-select: text; user-select: text;

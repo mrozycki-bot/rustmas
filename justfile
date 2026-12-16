@@ -34,8 +34,11 @@ clippy-webui:
 test:
     cargo test --workspace {{ client_features }} --exclude rustmas-visualizer --exclude rustmas-webui {{ configurator_exclusion }}
 
-# The configurator app (configurator-app/, its own workspace): not part of `ci`. Needs the Rust of
-# its rust-toolchain.toml with the wasm32 target, and `trunk`. Add `app-android` for Android.
+# The configurator app (configurator-app/, its own workspace) is not part of `ci`. It needs the
+# Rust of its rust-toolchain.toml with the wasm32 target, and `trunk`. `app-android` and `app-ios`
+# build for the phones.
+
+# Check the configurator app: formatting, lints, tests, the UI build
 app: app-fmt-check app-clippy app-test app-ui
 
 # Check the formatting of the app
@@ -58,7 +61,15 @@ app-test:
 app-ui:
     cd configurator-app/ui && trunk build
 
-# Lint the core of the app and build an APK for the emulator (aarch64). Needs JAVA_HOME (JDK 21),
-# ANDROID_HOME and NDK_HOME.
+# Lint the app's core for Android and build an APK for the emulator
+# (needs JAVA_HOME with JDK 21, ANDROID_HOME and NDK_HOME)
 app-android:
+    cd configurator-app && \
+      CC_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/$(uname -s | tr A-Z a-z)-x86_64/bin/aarch64-linux-android24-clang" \
+      AR_aarch64_linux_android="$NDK_HOME/toolchains/llvm/prebuilt/$(uname -s | tr A-Z a-z)-x86_64/bin/llvm-ar" \
+      cargo clippy -p rustmas-configurator-app -p tauri-plugin-rustmas-device --target aarch64-linux-android
     cd configurator-app && cargo tauri android build --debug --apk --target aarch64 --ci
+
+# Build the app for the iOS simulator (needs Xcode, CocoaPods and xcodegen)
+app-ios:
+    cd configurator-app && LANG=en_US.UTF-8 cargo tauri ios build --debug --target aarch64-sim --ci
