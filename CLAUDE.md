@@ -34,7 +34,7 @@ at least 1.88.
 | `capture-driver` | `rustmas-capture-driver` | The capture protocol driven from a client (retries, outages, resuming, questions to the user), without terminal or camera library: a frontend implements `Rig` and receives `Event`s. Its `types` need only serde (feature `runtime` off), for WASM UIs. |
 | `configurator` | `rustmas-configurator` | Terminal frontend of `capture-driver`: takes pictures with a camera (OpenCV, with a preview), uploads them, saves or applies the result. Words of the driver's events in `wording.rs`. |
 
-Also: `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `docker/`,
+Also: `configurator-app/` (the phone app: **its own Cargo workspace**, outside the table above, with its own lock file and Rust toolchain; see its README and `docs/configurator-app-plan.md`), `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `docker/`,
 `flake.nix` and `nix/` (packages and a NixOS module, guide in `nix/README.md`),
 `webapi/deployment/` (systemd and nginx examples), `webapi/CAPTURE_API.md` (capture protocol and
 API), `docs/light-capture-plan.md` (its design, the choices made and what was verified).
@@ -133,6 +133,13 @@ just skip_configurator=true ci       # without OpenCV
   copies of the private pictures in the case of the replay and of the benchmark with real ones:
   the next run of either removes it, or delete it with `rm -rf target/private-capture-run`.
 - `just clippy` doesn't lint test code: use `cargo clippy --all-targets` for that.
+- `just app` checks the phone app (`configurator-app/`, not part of `ci`: it has its own workspace and
+  toolchain): fmt, clippy for the host and `wasm32`, tests, the `trunk` build. `just app-android` and
+  `just app-ios` build for the phones (JDK 21, Android SDK and NDK; Xcode). It needs `trunk` and
+  `cargo tauri` (tauri-cli 2.13).
+- The capture logic of the configurator is the `capture-driver` crate (its 52 tests run in `just ci`,
+  with a fake backend and camera, also exported as `capture_driver::testing`); the configurator and the
+  phone app are frontends which implement its `Rig`.
 - The configurator's tests need OpenCV but no camera. `skip_configurator=true` still lints and
   tests `webapi-client` with the `capture` feature.
 - CI does not build the Docker images: after changing the dockerfiles or the toolchain, run
@@ -189,13 +196,18 @@ As of 2026-12-04.
   default or the range is wrong is the owner's call.
 - A plugin that rejects parameters does so silently; the WIT interface cannot report it.
 - Capture sessions and backups of the points file are never removed automatically.
-- Rejecting detections has no client yet. The WebUI knows nothing about capture sessions (refused
+- Rejecting detections: the phone app has the client (review screen); the configurator never will. The WebUI knows nothing about capture sessions (refused
   changes only show in the browser console), and its visualizer needs a reload after new points.
 - UDP lights cannot confirm a capture frame, TCP lights only weakly, and two UDP endpoints cannot
   work, as both bind source port 1234.
 - Docker mounts the points file by itself: it is overwritten in place, and replacing it on the host
   needs a restart of the backend.
-- Never exercised by an agent: USB serial output on real hardware, real lights, the configurator with
+- Status on 2026-12-16, phone app: built and run on the Android emulator (API 37) against a backend on
+  the Mac with `lights: []` (2D and 3D captures, apply, review, stop, kill and resume, backend
+  restart, background and back), and its UI run on the iOS simulator. See
+  `docs/configurator-app-notes.md` for the findings and deviations from the plan.
+- Never exercised by an agent: the phone app on a real phone (camera locks, frame timing, iOS camera
+  access from `tauri://localhost`, the iOS orientation lock), USB serial output on real hardware, real lights, the configurator with
   a real camera, its preview window on a real screen, the WebUI in a browser other than through the
   Nix setup, the NixOS module under systemd or on NixOS, anything on x86_64 or
   a Linux host (containers only), the deployment guide or `build_all.sh` on a Raspberry Pi or other

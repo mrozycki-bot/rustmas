@@ -71,3 +71,43 @@ the position), and another session holding the lights (the reason is shown).
 - Not done on the emulator: a second client taking the lights *during* a view (the driver's tests
   cover it), a redo of a view from another client while reviewing (409 on reject: handled by
   reloading, not exercised), `adb shell pm revoke` of the camera permission.
+
+## WP-G: iOS
+
+- `cargo tauri ios init` generated `app/gen/apple` (committed; Xcode 27.2, deployment target
+  iOS 15). `app/Info.ios.plist` (camera and local network usage texts) is merged into the
+  generated `Info.plist` by `cargo tauri ios build`.
+- A debug build for the simulator (`just app-ios`, `--target aarch64-sim`) runs on the "iPhone 17"
+  simulator: the UI renders, and typing `localhost:8081` lists the sessions of the backend on the
+  Mac (so the Rust HTTP client works on iOS). The simulator has no camera: **nothing of the camera
+  was seen on iOS** (access from `tauri://localhost`, which locks apply, frame timing,
+  `requestVideoFrameCallback` in WKWebView), nor the local network prompt, keep-awake or the
+  background behaviour. These need the owner's iPhone.
+- **The team is not set** (no signing identity on this Mac: the owner has to add their Apple ID in
+  Xcode, then set `bundle.iOS.developmentTeam` in `app/tauri.conf.json`, or choose it in Xcode).
+  With a free account the bundle identifier `io.rustmas.configurator` may be taken by someone
+  else and need to be changed for a device build.
+- **The orientation lock of the iOS side of the plugin is not effective**: it records the
+  orientation, but nothing makes the view controller of the web view ask for it (that would need
+  a subclass or swizzling in the generated app). It is written and unverified. The driver's check
+  for another picture size stays the safety net, as the plan said. The keep-awake
+  (`isIdleTimerDisabled`) is plain and expected to work.
+- Not done: building for a device and installing (no team), TestFlight.
+
+## WP-H
+
+- `configurator-app/README.md`, `CLAUDE.md` (layout, checks, status, open issues) and the
+  feasibility report's status line are updated.
+- WP-I (a native camera in the plugin) was not started: the emulator cannot show whether automatic
+  exposure or focus spoils detections, so the decision belongs to the first runs on real phones.
+
+## For the owner to decide or check
+
+1. Run the app on the iPhone and on a real Android phone: what the capture screen says was
+   locked, whether detections are as good as the configurator's (compare the CSVs), frame timing
+   (raise the settle time if the lights lag).
+2. Whether the settle default of 300 ms is right, and whether base64 pictures are fast enough on
+   the phones (a full capture of 500 lights is 1000 pictures).
+3. Whether `app/gen/*` (generated, committed as the plan said) should stay in the repository.
+4. The deviations of WP-B (see above), most visibly the hints in the driver's `Stop::Failed`
+   texts, which are no longer about CLI flags.

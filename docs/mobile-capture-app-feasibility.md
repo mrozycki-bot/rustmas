@@ -5,6 +5,11 @@ Question (2026-12-08): how feasible is an application written in Rust with Tauri
 and Android, which takes the pictures of a light setup and sends them to the capture API of the
 backend (`webapi/CAPTURE_API.md`)?
 
+**Status, 2026-12-16:** implemented as planned in `docs/configurator-app-plan.md`; see
+`docs/configurator-app-notes.md` for what running it on the Android emulator showed. One claim
+below was wrong: Tauri cannot pass raw bytes from the web view to a command **on Android**
+(`InvokeBody::Raw` is not supported there), so pictures go as base64.
+
 **Short answer: feasible, with two caveats that decide the design.**
 
 1. *Camera control.* The API asks to "fix exposure, white balance and focus if the camera allows
