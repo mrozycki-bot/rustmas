@@ -1,0 +1,10 @@
+[package]
+name = "rustmas-configurator-app-bridge"
+version.workspace = true
+edition.workspace = true
+description = "Messages between the native core of the configurator app and its web view UI"
+
+[dependencies]
+rustmas-capture-driver.workspace = true
+webapi-model.workspace = true
+serde.workspace = true

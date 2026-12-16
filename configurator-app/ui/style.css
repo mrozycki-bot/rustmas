@@ -1,0 +1,88 @@
+:root {
+    color-scheme: dark;
+    --bg: #14171f;
+    --card: #1f2430;
+    --text: #e8eaf0;
+    --muted: #9aa3b5;
+    --accent: #4f8cff;
+    --danger: #d9534f;
+    --ok: #4caf50;
+    --warn: #f0ad4e;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 16px;
+    -webkit-user-select: none;
+    user-select: none;
+    overscroll-behavior: none;
+}
+
+main { min-height: 100%; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
+.screen { max-width: 40rem; margin: 0 auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem; }
+h1 { font-size: 1.5rem; margin: 0.5rem 0; }
+h2 { font-size: 1.1rem; margin: 0; word-break: break-all; }
+p { margin: 0; line-height: 1.4; }
+label { display: flex; flex-direction: column; gap: 0.25rem; color: var(--text); }
+label:has(input[type=checkbox]), label:has(input[type=radio]) { flex-direction: row; align-items: center; gap: 0.5rem; }
+input[type=url], input[type=number] {
+    font: inherit; padding: 0.7rem; border-radius: 0.5rem; border: 1px solid #3a4152;
+    background: #0f1218; color: var(--text); width: 100%;
+    -webkit-user-select: text; user-select: text;
+}
+input[type=checkbox], input[type=radio] { width: 1.3rem; height: 1.3rem; }
+
+button {
+    font: inherit; font-weight: 600; padding: 0.8rem 1rem; border: none; border-radius: 0.6rem;
+    background: var(--accent); color: white; min-height: 2.8rem;
+}
+button.secondary { background: #343c4f; }
+button.danger { background: var(--danger); }
+button:disabled { opacity: 0.45; }
+
+.card { background: var(--card); border-radius: 0.8rem; padding: 0.9rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.hint { color: var(--muted); font-size: 0.9rem; }
+.error { color: #ff8d88; }
+.ok { color: #9be39e; display: flex; flex-direction: column; gap: 0.4rem; }
+.views { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 0.5rem; }
+.views li { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+
+/* Capture: the preview fills the screen, with what is going on over it. */
+.capture { position: fixed; inset: 0; background: black; }
+.capture video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.capture .overlay {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 0.8rem 0.8rem calc(0.8rem + env(safe-area-inset-bottom));
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.85) 30%); display: flex; flex-direction: column; gap: 0.5rem;
+}
+.progress { display: flex; flex-direction: column; gap: 0.25rem; }
+.bar { height: 0.6rem; background: #333a4a; border-radius: 0.3rem; overflow: hidden; }
+.fill { height: 100%; background: var(--ok); }
+.detection { font-size: 0.85rem; color: #cfe7cf; }
+.log { list-style: none; margin: 0; padding: 0; font-size: 0.85rem; max-height: 8rem; overflow: hidden; display: flex; flex-direction: column; gap: 0.15rem; }
+.log li.warning { color: var(--warn); }
+.modal {
+    position: absolute; left: 1rem; right: 1rem; top: 50%; transform: translateY(-50%);
+    background: rgba(31, 36, 48, 0.96); border-radius: 0.8rem; padding: 1rem; display: flex; flex-direction: column; gap: 0.75rem;
+}
+
+/* Review. */
+.review { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.review .toolbar { display: flex; gap: 0.5rem; align-items: center; padding: 0.5rem; flex-wrap: wrap; }
+.review .toolbar button { min-height: 2.4rem; padding: 0.4rem 0.8rem; }
+.review .canvas { position: relative; flex: 1; overflow: hidden; touch-action: none; background: #05060a; }
+.review .canvas img { position: absolute; left: 0; top: 0; max-width: none; pointer-events: none; }
+.review .marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.review .hint, .review .error { padding: 0.4rem 0.8rem; }
+.ring { fill: none; stroke-width: 2.5; }
+.ring.found { stroke: #3ddc84; }
+.ring.missing { stroke: #ff5252; }
+.ring.rejected { stroke: #ffb300; stroke-dasharray: 4 3; }
+.cross { stroke: #ffb300; stroke-width: 2.5; }

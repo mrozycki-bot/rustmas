@@ -1,0 +1,13 @@
+[package]
+name = "tauri-plugin-rustmas-device"
+version.workspace = true
+edition.workspace = true
+description = "Device functions of the configurator app: local network permission, keeping the screen on, locking the orientation"
+links = "tauri-plugin-rustmas-device"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
+
+[dependencies]
+tauri = "2.13"
+serde.workspace = true

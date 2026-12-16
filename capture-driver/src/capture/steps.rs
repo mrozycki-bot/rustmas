@@ -317,10 +317,11 @@ impl<B: Backend, R: Rig> Capture<B, R> {
     /// Takes over the answer to an accepted upload or skip.
     fn accept(&mut self, steps: &mut Steps, response: CaptureStepResponse) {
         self.outage_over();
-        if let Some(detection) = &response.detection
-            && detection.confidence > 0.3
-        {
-            steps.found += 1;
+        if let Some(detection) = &response.detection {
+            if detection.confidence > 0.3 {
+                steps.found += 1;
+            }
+            self.report(Event::Detection(detection.clone()));
         }
         // Anything else means that something else has changed the session.
         steps.stale = response.attempt != steps.attempt

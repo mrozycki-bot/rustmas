@@ -1,0 +1,562 @@
+//! The screens. Their state is a plain enum in the root component; no router is needed.
+
+use rustmas_configurator_app_bridge::{
+    CaptureMessage, Outcome, Reply, Request, ResultOutcome, Settings,
+    driver::{Answer, Level, Options, Question},
+};
+use serde_json::json;
+use wasm_bindgen_futures::spawn_local;
+use webapi_model::capture::{CaptureKind, CaptureSessionList, CaptureView};
+use yew::prelude::*;
+
+use crate::{
+    camera,
+    capture::{CaptureAction, CaptureState},
+    review::Review,
+    sessions::Sessions,
+    tauri,
+};
+
+#[derive(Clone, PartialEq)]
+pub enum Screen {
+    Server,
+    Sessions,
+    Capture(Options),
+    Result { id: String },
+    Review { id: String, view: CaptureView },
+}
+
+#[function_component(App)]
+pub fn app() -> Html {
+    let screen = use_state(|| Screen::Server);
+    let list = use_state(|| None::<CaptureSessionList>);
+
+    let go = {
+        let screen = screen.clone();
+        Callback::from(move |next: Screen| screen.set(next))
+    };
+    let connected = {
+        let screen = screen.clone();
+        let list = list.clone();
+        Callback::from(move |new: CaptureSessionList| {
+            list.set(Some(new));
+            screen.set(Screen::Sessions);
+        })
+    };
+    let refresh = {
+        let list = list.clone();
+        let screen = screen.clone();
+        Callback::from(move |()| {
+            let list = list.clone();
+            let screen = screen.clone();
+            spawn_local(async move {
+                match tauri::call::<CaptureSessionList>("sessions_list", json!({})).await {
+                    Ok(new) => list.set(Some(new)),
+                    // Probably the server is gone: the first screen says what is wrong.
+                    Err(_) => screen.set(Screen::Server),
+                }
+            });
+        })
+    };
+
+    html! {
+        <main>
+            {
+                match (*screen).clone() {
+                    Screen::Server => html! { <Server on_connected={connected} /> },
+                    Screen::Sessions => html! {
+                        <Sessions
+                            list={(*list).clone().unwrap_or(CaptureSessionList { sessions: Vec::new() })}
+                            on_refresh={refresh.clone()}
+                            on_go={go.clone()}
+                        />
+                    },
+                    Screen::Capture(options) => {
+                        let back = {
+                            let go = go.clone();
+                            let refresh = refresh.clone();
+                            Callback::from(move |outcome: Outcome| {
+                                refresh.emit(());
+                                match outcome {
+                                    Outcome::Complete { session } => go.emit(Screen::Result { id: session }),
+                                    _ => go.emit(Screen::Sessions),
+                                }
+                            })
+                        };
+                        html! { <CaptureScreen options={options} on_done={back} /> }
+                    }
+                    Screen::Result { id } => html! {
+                        <ResultScreen id={id} on_go={go.clone()} />
+                    },
+                    Screen::Review { id, view } => html! {
+                        <Review id={id} view={view} on_go={go.clone()} />
+                    },
+                }
+            }
+        </main>
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct ServerProps {
+    on_connected: Callback<CaptureSessionList>,
+}
+
+/// Screen 1: where the backend is.
+#[function_component(Server)]
+fn server(props: &ServerProps) -> Html {
+    let server = use_state(String::new);
+    let settle = use_state(|| "300".to_owned());
+    let busy = use_state(|| false);
+    let error = use_state(|| None::<String>);
+
+    {
+        let server = server.clone();
+        let settle = settle.clone();
+        use_effect_with((), move |()| {
+            spawn_local(async move {
+                if let Ok(settings) = tauri::call::<Settings>("settings_get", json!({})).await {
+                    server.set(settings.server);
+                    settle.set(settings.settle_ms.to_string());
+                }
+            });
+            || ()
+        });
+    }
+
+    let connect = {
+        let server = server.clone();
+        let settle = settle.clone();
+        let busy = busy.clone();
+        let error = error.clone();
+        let on_connected = props.on_connected.clone();
+        Callback::from(move |event: SubmitEvent| {
+            event.prevent_default();
+            let (server, settle) = ((*server).clone(), (*settle).clone());
+            let (busy, error, on_connected) = (busy.clone(), error.clone(), on_connected.clone());
+            busy.set(true);
+            error.set(None);
+            spawn_local(async move {
+                let result = connect(server, settle).await;
+                busy.set(false);
+                match result {
+                    Ok(list) => on_connected.emit(list),
+                    Err(message) => error.set(Some(message)),
+                }
+            });
+        })
+    };
+    let on_server = {
+        let server = server.clone();
+        Callback::from(move |e: InputEvent| server.set(input_value(&e)))
+    };
+    let on_settle = {
+        let settle = settle.clone();
+        Callback::from(move |e: InputEvent| settle.set(input_value(&e)))
+    };
+
+    html! {
+        <form class="screen" onsubmit={connect}>
+            <h1>{"Rustmas Configurator"}</h1>
+            <p>{"Captures the positions of the lights with this phone's camera. Connect to the Rustmas backend, which has to be reachable from the phone."}</p>
+            <label>{"Address of the backend"}
+                <input type="url" inputmode="url" autocapitalize="none" autocomplete="off"
+                    placeholder="http://192.168.1.10:8081/" value={(*server).clone()} oninput={on_server} />
+            </label>
+            <label>{"Wait after setting the lights (milliseconds)"}
+                <input type="number" min="0" max="10000" value={(*settle).clone()} oninput={on_settle} />
+            </label>
+            <p class="hint">{"Raise it if the pictures lag behind the lights."}</p>
+            <button type="submit" disabled={*busy}>{ if *busy { "Connecting..." } else { "Connect" } }</button>
+            if let Some(message) = &*error {
+                <p class="error">{ message.clone() }</p>
+            }
+        </form>
+    }
+}
+
+fn input_value(event: &InputEvent) -> String {
+    event
+        .target_dyn_into::<web_sys::HtmlInputElement>()
+        .map(|input| input.value())
+        .unwrap_or_default()
+}
+
+async fn connect(server: String, settle: String) -> Result<CaptureSessionList, String> {
+    let settle_ms: u64 = settle
+        .trim()
+        .parse()
+        .map_err(|_| "the wait is a number of milliseconds".to_owned())?;
+    // Android 17 asks, and keeps the local network from an app which doesn't have the permission.
+    let allowed = tauri::call::<bool>("local_network_permission", json!({}))
+        .await
+        .unwrap_or(true);
+    tauri::call::<Settings>(
+        "settings_set",
+        json!({ "settings": { "server": server, "settle_ms": settle_ms } }),
+    )
+    .await?;
+    tauri::call::<CaptureSessionList>("sessions_list", json!({}))
+        .await
+        .map_err(|error| {
+            if allowed {
+                error
+            } else {
+                format!(
+                    "{error}. The app has no permission to reach the local network: allow it in the settings of the phone"
+                )
+            }
+        })
+}
+
+#[derive(Properties, PartialEq)]
+struct CaptureProps {
+    options: Options,
+    on_done: Callback<Outcome>,
+}
+
+/// Screen 3: the camera preview, and the capture.
+#[function_component(CaptureScreen)]
+fn capture_screen(props: &CaptureProps) -> Html {
+    let state = use_reducer(CaptureState::default);
+    let video = use_node_ref();
+
+    {
+        let state = state.clone();
+        let video = video.clone();
+        let options = props.options.clone();
+        let on_done = props.on_done.clone();
+        use_effect_with((), move |()| {
+            start_capture(options, video, state, on_done);
+            || ()
+        });
+    }
+
+    let reply_aim = {
+        let state = state.clone();
+        Callback::from(move |id: u64| {
+            state.dispatch(CaptureAction::Answered);
+            spawn_local(async move {
+                reply(id, Reply::Aimed(Ok(()))).await;
+            });
+        })
+    };
+    let reply_answer = {
+        let state = state.clone();
+        Callback::from(move |(id, answer): (u64, Answer)| {
+            state.dispatch(CaptureAction::Answered);
+            spawn_local(async move {
+                reply(id, Reply::Answer(answer)).await;
+            });
+        })
+    };
+    let stop = {
+        let state = state.clone();
+        Callback::from(move |_| {
+            state.dispatch(CaptureAction::Stopping);
+            spawn_local(async {
+                let _ = tauri::call::<()>("capture_cancel", json!({})).await;
+            });
+        })
+    };
+
+    let progress = state.progress.map(|(view, done, total, found)| {
+        let percent = if total == 0 { 0 } else { done * 100 / total };
+        html! {
+            <div class="progress">
+                <div class="bar"><div class="fill" style={format!("width: {percent}%")}></div></div>
+                <span>{ format!("{view}: light {done} of {total}, {found} found") }</span>
+            </div>
+        }
+    });
+
+    html! {
+        <div class="capture">
+            <video ref={video} autoplay=true muted=true playsinline=true></video>
+            <div class="overlay">
+                { for progress }
+                if let Some(detection) = &state.last_detection {
+                    <p class="detection">{ format!("Light {}: found at ({}, {}), confidence {:.2}", detection.index, detection.x, detection.y, detection.confidence) }</p>
+                }
+                if let Some(camera) = &state.camera {
+                    <p class="hint">{ camera.clone() }</p>
+                }
+                <ul class="log">
+                    { for state.log.iter().rev().take(6).map(|(level, line)| html! {
+                        <li class={ if *level == Level::Warning { "warning" } else { "" } }>{ line.clone() }</li>
+                    }) }
+                </ul>
+                <button class="danger" onclick={stop} disabled={state.stopping}>
+                    { if state.stopping { "Stopping..." } else { "Stop" } }
+                </button>
+            </div>
+            if let Some((id, aim)) = state.aim {
+                <div class="modal">
+                    <p>{ crate::words::aim(&aim) }</p>
+                    <button onclick={let reply_aim = reply_aim.clone(); Callback::from(move |_| reply_aim.emit(id))}>
+                        { match aim.reason { rustmas_configurator_app_bridge::driver::AimReason::Position => "Start", _ => "Continue" } }
+                    </button>
+                </div>
+            }
+            if let Some((id, question)) = &state.ask {
+                <div class="modal">
+                    <p>{ crate::words::question(question) }</p>
+                    <button onclick={let reply = reply_answer.clone(); let id = *id; Callback::from(move |_| reply.emit((id, Answer::Continue)))}>
+                        { match question { Question::RetryOrSkip { .. } => "Try again", Question::Confirm(_) => "Continue" } }
+                    </button>
+                    if let Question::RetryOrSkip { index, .. } = question {
+                        <button class="secondary" onclick={let reply = reply_answer.clone(); let id = *id; Callback::from(move |_| reply.emit((id, Answer::Skip)))}>
+                            { format!("Skip light {index}") }
+                        </button>
+                    }
+                </div>
+            }
+            if let Some(Outcome::Failed { reason, .. }) = &state.outcome {
+                <div class="modal"><p class="error">{ reason.clone() }</p></div>
+            }
+        </div>
+    }
+}
+
+async fn reply(id: u64, reply: Reply) {
+    let _ = tauri::call::<bool>("capture_reply", json!({ "requestId": id, "reply": reply })).await;
+}
+
+/// Starts the capture and answers its requests.
+fn start_capture(
+    options: Options,
+    video: NodeRef,
+    state: UseReducerHandle<CaptureState>,
+    on_done: Callback<Outcome>,
+) {
+    use std::{cell::RefCell, rc::Rc};
+    let camera: Rc<RefCell<Option<camera::Camera>>> = Rc::default();
+    let handler_state = state.clone();
+    let channel = tauri::capture_channel(move |message| match message {
+        CaptureMessage::Event(event) => handler_state.dispatch(CaptureAction::Event(event)),
+        CaptureMessage::Request { id, request } => match request {
+            Request::OpenCamera => {
+                let (video, camera, state) = (video.clone(), camera.clone(), handler_state.clone());
+                spawn_local(async move {
+                    let Some(element) = video.cast::<web_sys::HtmlVideoElement>() else {
+                        reply(
+                            id,
+                            Reply::Camera(Err("there is no video element".to_owned())),
+                        )
+                        .await;
+                        return;
+                    };
+                    let previous = camera.borrow_mut().take();
+                    match camera::open(&element, previous.as_ref()).await {
+                        Ok((opened, info)) => {
+                            *camera.borrow_mut() = Some(opened);
+                            state.dispatch(CaptureAction::Camera(info.description.clone()));
+                            reply(id, Reply::Camera(Ok(info))).await;
+                        }
+                        Err(reason) => reply(id, Reply::Camera(Err(reason))).await,
+                    }
+                });
+            }
+            Request::TakePicture => {
+                let video = video.clone();
+                spawn_local(async move {
+                    let Some(element) = video.cast::<web_sys::HtmlVideoElement>() else {
+                        reply(id, Reply::Failed("there is no video element".to_owned())).await;
+                        return;
+                    };
+                    match camera::grab(&element).await {
+                        Ok((bytes, width, height)) => {
+                            let headers = [
+                                (
+                                    rustmas_configurator_app_bridge::HEADER_REQUEST,
+                                    id.to_string(),
+                                ),
+                                (
+                                    rustmas_configurator_app_bridge::HEADER_WIDTH,
+                                    width.to_string(),
+                                ),
+                                (
+                                    rustmas_configurator_app_bridge::HEADER_HEIGHT,
+                                    height.to_string(),
+                                ),
+                            ];
+                            if let Err(error) =
+                                tauri::send_bytes("capture_picture", &bytes, &headers).await
+                            {
+                                reply(id, Reply::Failed(error)).await;
+                            }
+                        }
+                        Err(reason) => reply(id, Reply::Failed(reason)).await,
+                    }
+                });
+            }
+            Request::Aim(aim) => handler_state.dispatch(CaptureAction::Aim(id, aim)),
+            Request::Ask(question) => handler_state.dispatch(CaptureAction::Ask(id, question)),
+        },
+        CaptureMessage::Finished(outcome) => {
+            if let Some(open) = camera.borrow_mut().take() {
+                open.close();
+            }
+            handler_state.dispatch(CaptureAction::Finished(outcome.clone()));
+            match outcome {
+                // The reason is shown over the screen first.
+                Outcome::Failed { .. } => {
+                    let on_done = on_done.clone();
+                    spawn_local(async move {
+                        camera::sleep(4000).await;
+                        on_done.emit(outcome);
+                    });
+                }
+                outcome => on_done.emit(outcome),
+            }
+        }
+    });
+    spawn_local(async move {
+        let result = tauri::call_with_channel::<()>(
+            "capture_start",
+            json!({ "options": options }),
+            "onMessage",
+            &channel,
+        )
+        .await;
+        if let Err(reason) = result {
+            state.dispatch(CaptureAction::Finished(Outcome::Failed {
+                reason,
+                session: None,
+            }));
+        }
+    });
+}
+
+#[derive(Properties, PartialEq)]
+struct ResultProps {
+    id: String,
+    on_go: Callback<Screen>,
+}
+
+/// Screen 4: what has been captured, and applying it.
+#[function_component(ResultScreen)]
+fn result_screen(props: &ResultProps) -> Html {
+    use webapi_model::capture::CaptureSessionStatus;
+    let status = use_state(|| None::<Result<CaptureSessionStatus, String>>);
+    let result = use_state(|| None::<Result<ResultOutcome, String>>);
+    let applied = use_state(|| None::<Result<Vec<String>, String>>);
+    let busy = use_state(|| false);
+
+    {
+        let (status, result) = (status.clone(), result.clone());
+        use_effect_with(props.id.clone(), move |id| {
+            let id = id.clone();
+            spawn_local(async move {
+                status.set(Some(
+                    tauri::call("session_status", json!({ "id": id })).await,
+                ));
+                result.set(Some(
+                    tauri::call("session_result", json!({ "id": id })).await,
+                ));
+            });
+            || ()
+        });
+    }
+
+    let apply = {
+        let (id, applied, busy) = (props.id.clone(), applied.clone(), busy.clone());
+        Callback::from(move |_| {
+            let (id, applied, busy) = (id.clone(), applied.clone(), busy.clone());
+            busy.set(true);
+            spawn_local(async move {
+                let outcome = tauri::call::<webapi_model::capture::ReplacePointsResponse>(
+                    "session_apply",
+                    json!({ "id": id }),
+                )
+                .await
+                .map(|replaced| crate::words::applied(&replaced));
+                applied.set(Some(outcome));
+                busy.set(false);
+            });
+        })
+    };
+    let back = {
+        let on_go = props.on_go.clone();
+        Callback::from(move |_| on_go.emit(Screen::Sessions))
+    };
+
+    let positions = match &*result {
+        None => html! { <p>{"Computing the positions..."}</p> },
+        Some(Err(error)) => html! { <p class="error">{ error.clone() }</p> },
+        Some(Ok(ResultOutcome::NotAvailable(why))) => html! {
+            <p class="error">{ format!("The positions cannot be computed yet: {why}") }</p>
+        },
+        Some(Ok(ResultOutcome::Positions(points))) => {
+            let missing = points.iter().filter(|p| **p == (-1.0, -1.0, -1.0)).count();
+            html! {
+                <p>{ format!("{} lights have a position, {missing} have none.", points.len() - missing) }</p>
+            }
+        }
+    };
+    let can_apply = matches!(&*result, Some(Ok(ResultOutcome::Positions(_)))) && !*busy;
+
+    html! {
+        <div class="screen">
+            <h1>{ format!("Session {}", props.id) }</h1>
+            {
+                match &*status {
+                    None => html! { <p>{"Reading the session..."}</p> },
+                    Some(Err(error)) => html! { <p class="error">{ error.clone() }</p> },
+                    Some(Ok(status)) => html! {
+                        <ul class="views">
+                            { for status.views.iter().map(|view| {
+                                let line = match &view.completed {
+                                    None => "not captured".to_owned(),
+                                    Some(c) => format!(
+                                        "{} of {} detected, {} skipped, {} rejected",
+                                        c.detected.map_or_else(|| "?".to_owned(), |d| d.to_string()),
+                                        status.light_count, c.skipped, c.rejected
+                                    ),
+                                };
+                                let name = view.view;
+                                let id = props.id.clone();
+                                let on_go = props.on_go.clone();
+                                html! {
+                                    <li>
+                                        <strong>{ name.to_string() }</strong>{ format!(": {line}") }
+                                        if view.completed.is_some() {
+                                            <button class="secondary" onclick={Callback::from(move |_| on_go.emit(Screen::Review { id: id.clone(), view: name }))}>{"Review"}</button>
+                                        }
+                                    </li>
+                                }
+                            }) }
+                        </ul>
+                    },
+                }
+            }
+            { positions }
+            <button onclick={apply} disabled={!can_apply}>{"Apply: make these the active points"}</button>
+            if let Some(outcome) = &*applied {
+                {
+                    match outcome {
+                        Ok(lines) => html! { <div class="ok">{ for lines.iter().map(|l| html! { <p>{ l.clone() }</p> }) }</div> },
+                        Err(error) => html! { <p class="error">{ error.clone() }</p> },
+                    }
+                }
+            }
+            <button class="secondary" onclick={back}>{"Back to the sessions"}</button>
+        </div>
+    }
+}
+
+/// The kind of session as the user reads it.
+pub fn kind_name(kind: CaptureKind) -> &'static str {
+    match kind {
+        CaptureKind::ThreeD => "3D",
+        CaptureKind::TwoD => "2D",
+    }
+}
+
+impl Reducible for CaptureState {
+    type Action = CaptureAction;
+
+    fn reduce(self: std::rc::Rc<Self>, action: CaptureAction) -> std::rc::Rc<Self> {
+        std::rc::Rc::new(CaptureState::reduce(&self, action))
+    }
+}

@@ -1,0 +1,27 @@
+[package]
+name = "rustmas-configurator-app"
+version.workspace = true
+edition.workspace = true
+description = "Captures the positions of the Rustmas lights with a phone: the native core"
+
+[lib]
+name = "rustmas_configurator_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rustmas-capture-driver = { workspace = true, features = ["runtime"] }
+rustmas-configurator-app-bridge.workspace = true
+rustmas-webapi-client.workspace = true
+tauri-plugin-rustmas-device.workspace = true
+webapi-model.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = "2.13"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
