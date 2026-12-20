@@ -354,6 +354,13 @@ async fn connect(
         })
 }
 
+fn now_ms() -> u64 {
+    let ms = web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or_else(js_sys::Date::now, |p| p.now());
+    ms.max(0.0) as u64
+}
+
 #[derive(Properties, PartialEq)]
 struct CaptureProps {
     options: Options,
@@ -409,6 +416,36 @@ fn capture_screen(props: &CaptureProps) -> Html {
         });
     }
 
+    {
+        let state = state.clone();
+        use_effect_with(state.progress.is_some(), move |active| {
+            let active = *active;
+            let window = web_sys::window();
+            let interval = if active {
+                window.as_ref().and_then(|w| {
+                    let state = state.clone();
+                    let callback = Closure::<dyn FnMut()>::new(move || {
+                        state.dispatch(CaptureAction::Tick(now_ms()));
+                    });
+                    let handle = w
+                        .set_interval_with_callback_and_timeout_and_arguments_0(
+                            callback.as_ref().unchecked_ref(),
+                            1000,
+                        )
+                        .ok()?;
+                    Some((handle, callback))
+                })
+            } else {
+                None
+            };
+            move || {
+                if let (Some(w), Some((handle, _callback))) = (window, interval) {
+                    w.clear_interval_with_handle(handle);
+                }
+            }
+        });
+    }
+
     let reply_aim = {
         let state = state.clone();
         Callback::from(move |id: u64| {
@@ -437,12 +474,18 @@ fn capture_screen(props: &CaptureProps) -> Html {
         })
     };
 
-    let progress = state.progress.map(|(view, done, total, found)| {
-        let percent = (done * 100).checked_div(total).unwrap_or(0);
+    let progress = state.progress.map(|progress| {
+        let percent = (progress.done * 100)
+            .checked_div(progress.total)
+            .unwrap_or(0);
         html! {
             <div class="progress">
                 <div class="bar"><div class="fill" style={format!("width: {percent}%")}></div></div>
-                <span>{ words::progress_line(&t, view, done, total, found) }</span>
+                <span>{ words::progress_line(&t, progress.view, progress.done, progress.total, progress.found) }</span>
+                <div class="progress-timing">
+                    <span>{ words::elapsed_line(&t, progress.elapsed_secs()) }</span>
+                    <span>{ words::eta_line(&t, progress.eta_secs()) }</span>
+                </div>
             </div>
         }
     });
@@ -523,7 +566,9 @@ fn start_capture(
     let camera: Rc<RefCell<Option<camera::Camera>>> = Rc::default();
     let handler_state = state.clone();
     let channel = tauri::capture_channel(move |message| match message {
-        CaptureMessage::Event(event) => handler_state.dispatch(CaptureAction::Event(event)),
+        CaptureMessage::Event(event) => {
+            handler_state.dispatch(CaptureAction::Event(event, now_ms()))
+        }
         CaptureMessage::Request { id, request } => match request {
             Request::OpenCamera => {
                 let (video, camera, state, t) = (

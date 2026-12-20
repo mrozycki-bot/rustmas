@@ -421,6 +421,26 @@ pub fn progress_line(
     )
 }
 
+pub fn duration(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let secs = seconds % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes:02}:{secs:02}")
+    }
+}
+
+pub fn elapsed_line(t: &Translator, seconds: u64) -> String {
+    t.t_args("capture-elapsed", &[("elapsed", duration(seconds).into())])
+}
+
+pub fn eta_line(t: &Translator, seconds: Option<u64>) -> String {
+    let eta = seconds.map_or_else(|| "--:--".to_owned(), duration);
+    t.t_args("capture-eta", &[("eta", eta.into())])
+}
+
 pub fn detection_line(t: &Translator, index: usize, x: usize, y: usize, confidence: f64) -> String {
     t.t_args(
         "capture-detection",
@@ -773,5 +793,20 @@ mod tests {
             missing_views(&pl(), &[CaptureView::Front]),
             "Nie można jeszcze obliczyć pozycji: brakuje ukończonego widoku: przód"
         );
+    }
+
+    #[test]
+    fn duration_and_timing_lines_are_formatted() {
+        assert_eq!(duration(0), "00:00");
+        assert_eq!(duration(5), "00:05");
+        assert_eq!(duration(65), "01:05");
+        assert_eq!(duration(3661), "1:01:01");
+
+        assert_eq!(elapsed_line(&en(), 75), "Elapsed: 01:15");
+        assert_eq!(elapsed_line(&pl(), 75), "Czas: 01:15");
+        assert_eq!(eta_line(&en(), None), "ETA: --:--");
+        assert_eq!(eta_line(&en(), Some(125)), "ETA: 02:05");
+        assert_eq!(eta_line(&pl(), None), "Pozostało: --:--");
+        assert_eq!(eta_line(&pl(), Some(125)), "Pozostało: 02:05");
     }
 }

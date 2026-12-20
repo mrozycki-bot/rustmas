@@ -60,6 +60,8 @@ sessions-delete-cancel = No
 
 # Screen 3: Capture
 capture-progress = { $view }: light { $done } of { $total }, { $found } found
+capture-elapsed = Elapsed: { $elapsed }
+capture-eta = ETA: { $eta }
 capture-detection = Light { $index }: found at ({ $x }, { $y }), confidence { $confidence }
 capture-stop = Stop
 capture-stopping = Stopping...

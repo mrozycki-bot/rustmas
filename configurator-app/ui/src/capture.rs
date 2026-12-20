@@ -12,12 +12,98 @@ use crate::words;
 /// Lines of the log which are kept.
 const LOG_LINES: usize = 200;
 
+/// Progress and timing for the currently capturing view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureProgress {
+    pub view: CaptureView,
+    pub done: usize,
+    pub total: usize,
+    pub found: usize,
+    /// Monotonic timestamp (ms) when this progress run started.
+    pub started_at_ms: u64,
+    /// `done` count at `started_at_ms` (non-zero when resuming mid-view).
+    pub start_done: usize,
+    /// Monotonic timestamp (ms) when `done` last increased.
+    pub last_advance_at_ms: u64,
+    /// Latest monotonic timestamp (ms) observed.
+    pub now_ms: u64,
+}
+
+impl CaptureProgress {
+    fn new(view: CaptureView, done: usize, total: usize, found: usize, now_ms: u64) -> Self {
+        Self {
+            view,
+            done,
+            total,
+            found,
+            started_at_ms: now_ms,
+            start_done: done,
+            last_advance_at_ms: now_ms,
+            now_ms,
+        }
+    }
+
+    fn update(
+        &self,
+        view: CaptureView,
+        done: usize,
+        total: usize,
+        found: usize,
+        now_ms: u64,
+    ) -> Self {
+        if self.view != view || done < self.start_done {
+            return Self::new(view, done, total, found, now_ms);
+        }
+        let now_ms = now_ms.max(self.now_ms);
+        let last_advance_at_ms = if done > self.done {
+            now_ms
+        } else {
+            self.last_advance_at_ms
+        };
+        Self {
+            view,
+            done,
+            total,
+            found,
+            started_at_ms: self.started_at_ms,
+            start_done: self.start_done,
+            last_advance_at_ms,
+            now_ms,
+        }
+    }
+
+    /// Whole seconds elapsed since this capture run started.
+    pub fn elapsed_secs(&self) -> u64 {
+        self.now_ms.saturating_sub(self.started_at_ms) / 1000
+    }
+
+    /// Estimated remaining seconds for the current view, or `None` until at least one light
+    /// completes in this run.
+    pub fn eta_secs(&self) -> Option<u64> {
+        let remaining = self.total.saturating_sub(self.done);
+        if remaining == 0 {
+            return Some(0);
+        }
+        let completed = self.done.saturating_sub(self.start_done);
+        if completed == 0 {
+            return None;
+        }
+        let completed_elapsed_ms = self.last_advance_at_ms.saturating_sub(self.started_at_ms);
+        let rate_ms = completed_elapsed_ms as u128 / completed as u128;
+        let base_eta_ms = (completed_elapsed_ms as u128 * remaining as u128) / completed as u128;
+        let since_last_ms =
+            (self.now_ms.saturating_sub(self.last_advance_at_ms) as u128).min(rate_ms);
+        let eta_ms = base_eta_ms.saturating_sub(since_last_ms);
+        Some(((eta_ms + 500) / 1000) as u64)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CaptureState {
     pub translator: Translator,
     pub log: Vec<(Level, String)>,
-    /// The view, lights done, lights in all, and lights found.
-    pub progress: Option<(CaptureView, usize, usize, usize)>,
+    /// The view being captured, its light counts, and timing.
+    pub progress: Option<CaptureProgress>,
     pub last_detection: Option<CaptureDetection>,
     /// What the camera delivers and which locks apply.
     pub camera: Option<String>,
@@ -33,7 +119,8 @@ pub struct CaptureState {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptureAction {
     Translator(Translator),
-    Event(Event),
+    Event(Event, u64),
+    Tick(u64),
     Camera(String),
     Aim(u64, Aim),
     Ask(u64, Question),
@@ -55,13 +142,18 @@ impl CaptureState {
         let mut next = self.clone();
         match action {
             CaptureAction::Translator(translator) => next.translator = translator,
-            CaptureAction::Event(event) => match &event {
+            CaptureAction::Event(event, now_ms) => match &event {
                 Event::Progress {
                     view,
                     done,
                     total,
                     found,
-                } => next.progress = Some((*view, *done, *total, *found)),
+                } => {
+                    next.progress = Some(match next.progress {
+                        Some(prev) => prev.update(*view, *done, *total, *found, now_ms),
+                        None => CaptureProgress::new(*view, *done, *total, *found, now_ms),
+                    });
+                }
                 Event::ProgressEnd => next.progress = None,
                 Event::Detection(detection) => next.last_detection = Some(detection.clone()),
                 Event::SessionKnown { session } => next.session = Some(session.clone()),
@@ -76,6 +168,11 @@ impl CaptureState {
                     }
                 }
             },
+            CaptureAction::Tick(now_ms) => {
+                if let Some(progress) = &mut next.progress {
+                    progress.now_ms = progress.now_ms.max(now_ms);
+                }
+            }
             CaptureAction::Camera(description) => next.camera = Some(description),
             CaptureAction::Aim(id, aim) => {
                 next.ask = None;
@@ -91,6 +188,7 @@ impl CaptureState {
             }
             CaptureAction::Stopping => next.stopping = true,
             CaptureAction::Finished(outcome) => {
+                next.progress = None;
                 next.aim = None;
                 next.ask = None;
                 next.stopping = false;
@@ -118,25 +216,152 @@ mod tests {
 
     #[test]
     fn progress_is_shown_until_it_ends() {
-        let state = CaptureState::default().reduce(CaptureAction::Event(Event::Progress {
-            view: CaptureView::Front,
-            done: 3,
-            total: 10,
-            found: 2,
-        }));
-        assert_eq!(state.progress, Some((CaptureView::Front, 3, 10, 2)));
-        let state = state.reduce(CaptureAction::Event(Event::ProgressEnd));
+        let state = CaptureState::default().reduce(CaptureAction::Event(
+            Event::Progress {
+                view: CaptureView::Front,
+                done: 3,
+                total: 10,
+                found: 2,
+            },
+            1_000,
+        ));
+        let progress = state.progress.expect("progress should be present");
+        assert_eq!(
+            (progress.view, progress.done, progress.total, progress.found),
+            (CaptureView::Front, 3, 10, 2)
+        );
+        let state = state.reduce(CaptureAction::Event(Event::ProgressEnd, 2_000));
         assert_eq!(state.progress, None);
+    }
+
+    #[test]
+    fn elapsed_and_eta_track_capture_progress() {
+        let state = CaptureState::default().reduce(CaptureAction::Event(
+            Event::Progress {
+                view: CaptureView::Front,
+                done: 0,
+                total: 10,
+                found: 0,
+            },
+            1_000,
+        ));
+        let progress = state.progress.unwrap();
+        assert_eq!(progress.elapsed_secs(), 0);
+        assert_eq!(progress.eta_secs(), None);
+
+        // Tick before the first light completes: elapsed advances, ETA stays unknown.
+        let state = state.reduce(CaptureAction::Tick(2_500));
+        let progress = state.progress.unwrap();
+        assert_eq!(progress.elapsed_secs(), 1);
+        assert_eq!(progress.eta_secs(), None);
+
+        // First light finishes after 2s -> 9 remaining * 2s = 18s ETA.
+        let state = state.reduce(CaptureAction::Event(
+            Event::Progress {
+                view: CaptureView::Front,
+                done: 1,
+                total: 10,
+                found: 1,
+            },
+            3_000,
+        ));
+        let progress = state.progress.unwrap();
+        assert_eq!(progress.elapsed_secs(), 2);
+        assert_eq!(progress.eta_secs(), Some(18));
+
+        // Second tick mid-light counts ETA down smoothly without jumping up.
+        let state = state.reduce(CaptureAction::Tick(4_000));
+        let progress = state.progress.unwrap();
+        assert_eq!(progress.elapsed_secs(), 3);
+        assert_eq!(progress.eta_secs(), Some(17));
+
+        // If a light stalls longer than average, ETA clamps at the end of its slot instead of
+        // dropping to zero.
+        let state = state.reduce(CaptureAction::Tick(10_000));
+        let progress = state.progress.unwrap();
+        assert_eq!(progress.elapsed_secs(), 9);
+        assert_eq!(progress.eta_secs(), Some(16));
+
+        // Reaching total sets ETA to 0.
+        let state = state.reduce(CaptureAction::Event(
+            Event::Progress {
+                view: CaptureView::Front,
+                done: 10,
+                total: 10,
+                found: 9,
+            },
+            21_000,
+        ));
+        let progress = state.progress.unwrap();
+        assert_eq!(progress.elapsed_secs(), 20);
+        assert_eq!(progress.eta_secs(), Some(0));
+    }
+
+    #[test]
+    fn resuming_mid_view_bases_eta_on_lights_captured_in_this_run() {
+        let state = CaptureState::default()
+            .reduce(CaptureAction::Event(
+                Event::Progress {
+                    view: CaptureView::Front,
+                    done: 50,
+                    total: 100,
+                    found: 45,
+                },
+                5_000,
+            ))
+            .reduce(CaptureAction::Event(
+                Event::Progress {
+                    view: CaptureView::Front,
+                    done: 52,
+                    total: 100,
+                    found: 47,
+                },
+                9_000,
+            ));
+        let progress = state.progress.unwrap();
+        assert_eq!(progress.elapsed_secs(), 4);
+        // 2 lights in 4s = 2s/light; 48 remaining = 96s.
+        assert_eq!(progress.eta_secs(), Some(96));
+    }
+
+    #[test]
+    fn switching_views_resets_timing() {
+        let state = CaptureState::default()
+            .reduce(CaptureAction::Event(
+                Event::Progress {
+                    view: CaptureView::Front,
+                    done: 0,
+                    total: 10,
+                    found: 0,
+                },
+                1_000,
+            ))
+            .reduce(CaptureAction::Event(
+                Event::Progress {
+                    view: CaptureView::Right,
+                    done: 0,
+                    total: 10,
+                    found: 0,
+                },
+                15_000,
+            ));
+        let progress = state.progress.unwrap();
+        assert_eq!(progress.view, CaptureView::Right);
+        assert_eq!(progress.elapsed_secs(), 0);
+        assert_eq!(progress.eta_secs(), None);
     }
 
     #[test]
     fn warnings_are_logged_and_what_has_a_place_of_its_own_is_not() {
         let state = CaptureState::default()
-            .reduce(CaptureAction::Event(Event::LightsReleased))
-            .reduce(CaptureAction::Event(Event::Camera {
-                description: "1920x1080".to_owned(),
-            }))
-            .reduce(CaptureAction::Event(Event::NoPhysicalEndpoints));
+            .reduce(CaptureAction::Event(Event::LightsReleased, 0))
+            .reduce(CaptureAction::Event(
+                Event::Camera {
+                    description: "1920x1080".to_owned(),
+                },
+                0,
+            ))
+            .reduce(CaptureAction::Event(Event::NoPhysicalEndpoints, 0));
         assert_eq!(state.log.len(), 2);
         assert_eq!(state.log[1].0, Level::Warning);
         assert_eq!(state.camera.as_deref(), Some("1920x1080"));
@@ -146,7 +371,7 @@ mod tests {
     fn the_log_has_a_limit() {
         let mut state = CaptureState::default();
         for _ in 0..LOG_LINES + 10 {
-            state = state.reduce(CaptureAction::Event(Event::LightsReleased));
+            state = state.reduce(CaptureAction::Event(Event::LightsReleased, 0));
         }
         assert_eq!(state.log.len(), LOG_LINES);
     }

@@ -68,6 +68,8 @@ sessions-delete-cancel = Nie
 
 # Screen 3: Capture
 capture-progress = { $view }: lampka { $done } z { $total }, wykryto { $found }
+capture-elapsed = Czas: { $elapsed }
+capture-eta = Pozostało: { $eta }
 capture-detection = Lampka { $index }: wykryto w ({ $x }, { $y }), pewność { $confidence }
 capture-stop = Zatrzymaj
 capture-stopping = Zatrzymywanie...
