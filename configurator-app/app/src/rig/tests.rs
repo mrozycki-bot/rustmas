@@ -42,7 +42,13 @@ fn setup() -> Setup {
     let pending = Arc::new(Pending::default());
     let device = FakeDevice::default();
     Setup {
-        rig: AppRig::new(Channel(sender), pending.clone(), device.clone(), None),
+        rig: AppRig::new(
+            Channel(sender),
+            pending.clone(),
+            device.clone(),
+            None,
+            Lang::En,
+        ),
         web_view,
         pending,
         device,
@@ -269,6 +275,7 @@ fn native_setup(native: Arc<FakeNative>) -> Setup {
             pending.clone(),
             device.clone(),
             Some(native),
+            Lang::En,
         ),
         web_view,
         pending,

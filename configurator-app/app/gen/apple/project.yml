@@ -1,6 +1,7 @@
 name: rustmas-configurator-app
 options:
   bundleIdPrefix: io.rustmas.configurator
+  knownRegions: [Base, en, pl]
   deploymentTarget:
     iOS: 15.0
 fileGroups: [../../src]

@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Konfigurator Rustmas";
+"NSCameraUsageDescription" = "Aparat robi zdjęcia lampek, aby ustalić ich położenie.";
+"NSLocalNetworkUsageDescription" = "Aplikacja łączy się z serwerem Rustmas w sieci lokalnej, który steruje lampkami.";

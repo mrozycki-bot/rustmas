@@ -36,7 +36,21 @@ struct Granted {
     granted: bool,
 }
 
+#[derive(Deserialize)]
+struct Languages {
+    languages: Vec<String>,
+}
+
 impl<R: Runtime> Device<R> {
+    /// The operating system's preferred languages, in preference order (BCP 47 tags).
+    pub fn preferred_languages(&self) -> Result<Vec<String>> {
+        let response: Languages = self
+            .0
+            .run_mobile_plugin("preferredLanguages", ())
+            .map_err(|e| e.to_string())?;
+        Ok(response.languages)
+    }
+
     /// Asks for the permission to reach the local network, if the system wants one, and tells
     /// whether the app has it.
     pub fn request_local_network(&self) -> Result<bool> {

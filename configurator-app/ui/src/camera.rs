@@ -3,14 +3,14 @@
 //! `whiteBalanceMode`, `focusMode`, `requestVideoFrameCallback`), so those go through `Reflect`.
 
 use js_sys::{Array, Function, Promise, Reflect};
-use rustmas_configurator_app_bridge::{JPEG_QUALITY, MAX_PICTURE_SIDE, driver::CameraInfo};
+use rustmas_configurator_app_bridge::{JPEG_QUALITY, Lang, MAX_PICTURE_SIDE, driver::CameraInfo};
 use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     CanvasRenderingContext2d, HtmlCanvasElement, HtmlVideoElement, MediaStream, MediaStreamTrack,
 };
 
-use crate::geometry::fit_within;
+use crate::{geometry::fit_within, words};
 
 /// How long a frame may take to arrive before the camera is taken for stuck.
 const FRAME_TIMEOUT_MS: i32 = 5_000;
@@ -29,8 +29,14 @@ fn text(error: JsValue) -> String {
         .unwrap_or_else(|| format!("{error:?}"))
 }
 
-fn window() -> Result<web_sys::Window, String> {
-    web_sys::window().ok_or_else(|| "there is no window".to_owned())
+fn window(lang: Lang) -> Result<web_sys::Window, String> {
+    web_sys::window().ok_or_else(|| {
+        match lang {
+            Lang::En => "there is no window",
+            Lang::Pl => "brak okna przeglądarki",
+        }
+        .to_owned()
+    })
 }
 
 /// Resolves after `milliseconds`.
@@ -45,7 +51,13 @@ pub async fn sleep(milliseconds: i32) {
 }
 
 /// Waits for `promise`, but not longer than `milliseconds`.
-async fn within(promise: Promise, milliseconds: i32, what: &str) -> Result<JsValue, String> {
+async fn within(
+    promise: Promise,
+    milliseconds: i32,
+    what_en: &str,
+    what_pl: &str,
+    lang: Lang,
+) -> Result<JsValue, String> {
     let timeout = Promise::new(&mut |_, reject| {
         if let Some(window) = web_sys::window() {
             let _ =
@@ -55,7 +67,11 @@ async fn within(promise: Promise, milliseconds: i32, what: &str) -> Result<JsVal
     let race = Promise::race(&Array::of2(&promise, &timeout));
     JsFuture::from(race).await.map_err(|error| {
         if error.is_undefined() {
-            format!("{what} took more than {} seconds", milliseconds / 1000)
+            let seconds = milliseconds / 1000;
+            match lang {
+                Lang::En => format!("{what_en} took more than {seconds} seconds"),
+                Lang::Pl => format!("{what_pl} trwało dłużej niż {seconds} s"),
+            }
         } else {
             text(error)
         }
@@ -80,20 +96,34 @@ impl Camera {
 }
 
 /// What the user is told when the system refuses the camera.
-fn permission_hint(error: &JsValue) -> Option<String> {
+fn permission_hint(lang: Lang, error: &JsValue) -> Option<String> {
     let name = Reflect::get(error, &"name".into()).ok()?.as_string()?;
-    match name.as_str() {
-        "NotAllowedError" | "SecurityError" => Some(
+    match (lang, name.as_str()) {
+        (Lang::En, "NotAllowedError" | "SecurityError") => Some(
             "The camera is not allowed. Allow the camera for this app in the settings of the \
              phone (Settings, Apps, Rustmas Configurator, Permissions), then try again"
                 .to_owned(),
         ),
-        "NotFoundError" | "OverconstrainedError" => {
+        (Lang::Pl, "NotAllowedError" | "SecurityError") => Some(
+            "Brak uprawnień do aparatu. Zezwól tej aplikacji na dostęp do aparatu w ustawieniach \
+             telefonu (Ustawienia, Aplikacje, Konfigurator Rustmas, Uprawnienia), a następnie \
+             spróbuj ponownie"
+                .to_owned(),
+        ),
+        (Lang::En, "NotFoundError" | "OverconstrainedError") => {
             Some("This device has no camera which can be used".to_owned())
         }
-        "NotReadableError" | "AbortError" => Some(
+        (Lang::Pl, "NotFoundError" | "OverconstrainedError") => {
+            Some("To urządzenie nie ma aparatu, którego można użyć".to_owned())
+        }
+        (Lang::En, "NotReadableError" | "AbortError") => Some(
             "The camera cannot be used: another app may be using it. Close that app and try \
              again"
+                .to_owned(),
+        ),
+        (Lang::Pl, "NotReadableError" | "AbortError") => Some(
+            "Nie można użyć aparatu: prawdopodobnie korzysta z niego inna aplikacja. Zamknij ją \
+             i spróbuj ponownie"
                 .to_owned(),
         ),
         _ => None,
@@ -102,7 +132,7 @@ fn permission_hint(error: &JsValue) -> Option<String> {
 
 /// Sets one of the modes of the Image Capture extensions to manual, if the track offers it.
 /// Returns whether it is locked now.
-async fn lock(track: &MediaStreamTrack, capabilities: &JsValue, mode: &str) -> bool {
+async fn lock(track: &MediaStreamTrack, capabilities: &JsValue, mode: &str, lang: Lang) -> bool {
     // A mode the web view doesn't know is `undefined` (WebKit has no `exposureMode`), which must
     // not reach `Array.from`: that throws, and ends the whole task without a word.
     let offered = Reflect::get(capabilities, &mode.into())
@@ -121,7 +151,9 @@ async fn lock(track: &MediaStreamTrack, capabilities: &JsValue, mode: &str) -> b
     let constraints = js_sys::Object::new();
     let _ = Reflect::set(&constraints, &"advanced".into(), &Array::of1(&entry));
     match track.apply_constraints_with_constraints(&constraints.unchecked_into()) {
-        Ok(promise) => within(promise, SETTING_TIMEOUT_MS, "locking").await.is_ok(),
+        Ok(promise) => within(promise, SETTING_TIMEOUT_MS, "locking", "blokowanie", lang)
+            .await
+            .is_ok(),
         Err(_) => false,
     }
 }
@@ -130,15 +162,19 @@ async fn lock(track: &MediaStreamTrack, capabilities: &JsValue, mode: &str) -> b
 pub async fn open(
     video: &HtmlVideoElement,
     previous: Option<&Camera>,
+    lang: Lang,
 ) -> Result<(Camera, CameraInfo), String> {
     // The old one has to let go of the device first.
     if let Some(previous) = previous {
         previous.close();
     }
-    let devices = window()?
-        .navigator()
-        .media_devices()
-        .map_err(|_| "the web view has no camera access".to_owned())?;
+    let devices = window(lang)?.navigator().media_devices().map_err(|_| {
+        match lang {
+            Lang::En => "the web view has no camera access",
+            Lang::Pl => "widok sieciowy nie ma dostępu do aparatu",
+        }
+        .to_owned()
+    })?;
     let constraints = js_sys::JSON::parse(
         r#"{"video":{"facingMode":"environment","width":{"ideal":1920}},"audio":false}"#,
     )
@@ -148,7 +184,7 @@ pub async fn open(
         .map_err(text)?;
     let stream: MediaStream = JsFuture::from(promise)
         .await
-        .map_err(|error| permission_hint(&error).unwrap_or_else(|| text(error)))?
+        .map_err(|error| permission_hint(lang, &error).unwrap_or_else(|| text(error)))?
         .unchecked_into();
     let camera = Camera {
         stream: stream.clone(),
@@ -158,7 +194,14 @@ pub async fn open(
     video.set_attribute("playsinline", "").map_err(text)?;
     if let Ok(played) = video.play() {
         // Whether it plays shows below, by the size of the picture.
-        let _ = within(played, SETTING_TIMEOUT_MS, "starting the video").await;
+        let _ = within(
+            played,
+            SETTING_TIMEOUT_MS,
+            "starting the video",
+            "uruchamianie wideo",
+            lang,
+        )
+        .await;
     }
     // Until it delivers pictures.
     for _ in 0..50 {
@@ -170,14 +213,20 @@ pub async fn open(
     let (width, height) = (video.video_width(), video.video_height());
     if width == 0 || height == 0 {
         camera.close();
-        return Err("the camera does not deliver pictures".to_owned());
+        return Err(match lang {
+            Lang::En => "the camera does not deliver pictures",
+            Lang::Pl => "aparat nie dostarcza obrazu",
+        }
+        .to_owned());
     }
 
-    let track: MediaStreamTrack = stream
-        .get_video_tracks()
-        .get(0)
-        .dyn_into()
-        .map_err(|_| "the camera has no video track".to_owned())?;
+    let track: MediaStreamTrack = stream.get_video_tracks().get(0).dyn_into().map_err(|_| {
+        match lang {
+            Lang::En => "the camera has no video track",
+            Lang::Pl => "aparat nie ma ścieżki wideo",
+        }
+        .to_owned()
+    })?;
     let capabilities = Reflect::get(&track, &"getCapabilities".into())
         .ok()
         .and_then(|function| function.dyn_into::<Function>().ok())
@@ -185,37 +234,31 @@ pub async fn open(
         .unwrap_or(JsValue::UNDEFINED);
     let mut locked = Vec::new();
     let mut open_modes = Vec::new();
-    for (mode, name) in [
-        ("exposureMode", "exposure"),
-        ("whiteBalanceMode", "white balance"),
-        ("focusMode", "focus"),
+    for (mode, name_en, name_pl) in [
+        ("exposureMode", "exposure", "ekspozycja"),
+        ("whiteBalanceMode", "white balance", "balans bieli"),
+        ("focusMode", "focus", "ostrość"),
     ] {
-        if lock(&track, &capabilities, mode).await {
+        let name = match lang {
+            Lang::En => name_en,
+            Lang::Pl => name_pl,
+        };
+        if lock(&track, &capabilities, mode, lang).await {
             locked.push(name);
         } else {
             open_modes.push(name);
         }
     }
     let (upload_width, upload_height) = fit_within(width, height, MAX_PICTURE_SIDE);
-    let mut description = if (width, height) == (upload_width, upload_height) {
-        format!("The camera delivers {width}x{height} pictures")
-    } else {
-        format!(
-            "The camera delivers {width}x{height} pictures, which are uploaded as \
-             {upload_width}x{upload_height}"
-        )
-    };
-    description.push_str(&if locked.is_empty() {
-        ". Nothing could be locked: exposure, white balance and focus are automatic".to_owned()
-    } else if open_modes.is_empty() {
-        format!(". Locked: {}", locked.join(", "))
-    } else {
-        format!(
-            ". Locked: {}. Automatic: {}",
-            locked.join(", "),
-            open_modes.join(", ")
-        )
-    });
+    let description = words::webview_camera_description(
+        lang,
+        width,
+        height,
+        upload_width,
+        upload_height,
+        &locked,
+        &open_modes,
+    );
     Ok((
         camera,
         CameraInfo {
@@ -229,7 +272,7 @@ pub async fn open(
 }
 
 /// Resolves when the video has presented a frame after this call.
-async fn next_frame(video: &HtmlVideoElement) -> Result<(), String> {
+async fn next_frame(video: &HtmlVideoElement, lang: Lang) -> Result<(), String> {
     let function = Reflect::get(video, &"requestVideoFrameCallback".into())
         .ok()
         .and_then(|function| function.dyn_into::<Function>().ok());
@@ -253,21 +296,34 @@ async fn next_frame(video: &HtmlVideoElement) -> Result<(), String> {
             let _ = window.request_animation_frame(first.unchecked_ref());
         }
     });
-    within(promise, FRAME_TIMEOUT_MS, "the next frame")
-        .await
-        .map(drop)
+    within(
+        promise,
+        FRAME_TIMEOUT_MS,
+        "the next frame",
+        "oczekiwanie na kolejną klatkę",
+        lang,
+    )
+    .await
+    .map(drop)
 }
 
 /// A JPEG of the first frame presented after this call, scaled to at most
 /// [`MAX_PICTURE_SIDE`] pixels on its long side. Returns it as base64, and its size.
-pub async fn grab(video: &HtmlVideoElement) -> Result<(String, u32, u32), String> {
-    next_frame(video).await?;
+pub async fn grab(video: &HtmlVideoElement, lang: Lang) -> Result<(String, u32, u32), String> {
+    next_frame(video, lang).await?;
     let (source_width, source_height) = (video.video_width(), video.video_height());
     if source_width == 0 || source_height == 0 {
-        return Err("the camera does not deliver pictures".to_owned());
+        return Err(match lang {
+            Lang::En => "the camera does not deliver pictures",
+            Lang::Pl => "aparat nie dostarcza obrazu",
+        }
+        .to_owned());
     }
     let (width, height) = fit_within(source_width, source_height, MAX_PICTURE_SIDE);
-    let document = window()?.document().ok_or("there is no document")?;
+    let document = window(lang)?.document().ok_or(match lang {
+        Lang::En => "there is no document",
+        Lang::Pl => "brak dokumentu",
+    })?;
     let canvas: HtmlCanvasElement = document
         .create_element("canvas")
         .map_err(text)?
@@ -277,7 +333,10 @@ pub async fn grab(video: &HtmlVideoElement) -> Result<(String, u32, u32), String
     let context: CanvasRenderingContext2d = canvas
         .get_context("2d")
         .map_err(text)?
-        .ok_or("the canvas has no 2d context")?
+        .ok_or(match lang {
+            Lang::En => "the canvas has no 2d context",
+            Lang::Pl => "element canvas nie ma kontekstu 2D",
+        })?
         .unchecked_into();
     context
         .draw_image_with_html_video_element_and_dw_and_dh(
@@ -294,6 +353,9 @@ pub async fn grab(video: &HtmlVideoElement) -> Result<(String, u32, u32), String
         .map_err(text)?;
     let data = url
         .strip_prefix("data:image/jpeg;base64,")
-        .ok_or("the picture could not be encoded as a JPEG")?;
+        .ok_or(match lang {
+            Lang::En => "the picture could not be encoded as a JPEG",
+            Lang::Pl => "nie udało się zakodować zdjęcia jako JPEG",
+        })?;
     Ok((data.to_owned(), width, height))
 }

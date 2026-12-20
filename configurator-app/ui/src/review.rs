@@ -2,6 +2,7 @@
 //! detections (a reflection, something which moved) and to take a rejection back.
 
 use js_sys::{Array, Uint8Array};
+use rustmas_configurator_app_bridge::Lang;
 use serde_json::json;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, BlobPropertyBag, Element, PointerEvent, Url, WheelEvent};
@@ -11,7 +12,7 @@ use yew::prelude::*;
 use crate::{
     app::Screen,
     geometry::{Change, Mark, Viewport, change_for, light_at, mark_of},
-    tauri,
+    tauri, words,
 };
 
 /// How near to a ring a tap has to be, in screen pixels.
@@ -69,6 +70,7 @@ fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
 
 #[function_component(Review)]
 pub fn review(props: &ReviewProps) -> Html {
+    let lang = use_context::<Lang>().unwrap_or_default();
     let data = use_state(|| None::<Result<Loaded, String>>);
     let viewport = use_mut_ref(|| Viewport {
         scale: 1.0,
@@ -154,8 +156,11 @@ pub fn review(props: &ReviewProps) -> Html {
                     Err(error) if error.contains("HTTP 409") => {
                         // The view has been redone meanwhile: what was looked at is outdated.
                         notice.set(Some(
-                            "The view has been captured again meanwhile; the new detections are shown"
-                                .to_owned(),
+                            match lang {
+                                Lang::En => "The view has been captured again meanwhile; the new detections are shown",
+                                Lang::Pl => "W międzyczasie ten widok został nagrany ponownie; wyświetlono nowe wykrycia",
+                            }
+                            .to_owned(),
                         ));
                         let loaded = load(id, view).await;
                         data.set(Some(loaded));
@@ -318,7 +323,9 @@ pub fn review(props: &ReviewProps) -> Html {
 
     let view = *viewport.borrow();
     let body = match &*data {
-        None => html! { <p>{"Loading the picture..."}</p> },
+        None => {
+            html! { <p>{ match lang { Lang::En => "Loading the picture...", Lang::Pl => "Wczytywanie zdjęcia..." } }</p> }
+        }
         Some(Err(error)) => html! { <p class="error">{ error.clone() }</p> },
         Some(Ok(loaded)) => {
             let (width, height) = (loaded.detections.width, loaded.detections.height);
@@ -363,7 +370,7 @@ pub fn review(props: &ReviewProps) -> Html {
                 .count();
             let rejected = lights.iter().filter(|l| l.rejected).count();
             let missing = lights.iter().filter(|l| !l.detected && !l.skipped).count();
-            format!("{found} found, {missing} not found, {rejected} rejected")
+            words::review_counts(lang, found, missing, rejected)
         }
         _ => String::new(),
     };
@@ -371,14 +378,17 @@ pub fn review(props: &ReviewProps) -> Html {
     html! {
         <div class="review">
             <div class="toolbar">
-                <button class="secondary" onclick={back}>{"Back"}</button>
-                <strong>{ format!("{} view", props.view) }</strong>
+                <button class="secondary" onclick={back}>{ match lang { Lang::En => "Back", Lang::Pl => "Wstecz" } }</button>
+                <strong>{ words::review_view_heading(lang, props.view) }</strong>
                 <span>{ counts }</span>
                 <button class="secondary" onclick={zoom_button(0.8)}>{"-"}</button>
                 <button class="secondary" onclick={zoom_button(1.25)}>{"+"}</button>
             </div>
             { body }
-            <p class="hint">{"Green: found. Red: not found. Crossed: rejected. Tap a green ring to reject that detection (a reflection, something which moved), tap a crossed one to take it back."}</p>
+            <p class="hint">{ match lang {
+                Lang::En => "Green: found. Red: not found. Crossed: rejected. Tap a green ring to reject that detection (a reflection, something which moved), tap a crossed one to take it back.",
+                Lang::Pl => "Zielone: wykryte. Czerwone: niewykryte. Przekreślone: odrzucone. Stuknij zielony okrąg, aby odrzucić wykrycie (np. odbicie lub ruch), lub przekreślony, aby je przywrócić.",
+            } }</p>
             if let Some(message) = &*notice { <p class="error">{ message.clone() }</p> }
         </div>
     }

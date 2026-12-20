@@ -41,6 +41,11 @@ class DevicePlugin: Plugin {
     }
   }
 
+  /// The operating system's preferred languages, in preference order (BCP 47 tags).
+  @objc public func preferredLanguages(_ invoke: Invoke) throws {
+    invoke.resolve(["languages": Locale.preferredLanguages])
+  }
+
   /// The system asks for the local network permission by itself, on first use (the text is
   /// NSLocalNetworkUsageDescription), so there is nothing to request.
   @objc public func requestLocalNetwork(_ invoke: Invoke) throws {

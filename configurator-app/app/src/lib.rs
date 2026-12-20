@@ -20,6 +20,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::system_language,
             commands::settings_get,
             commands::settings_set,
             commands::local_network_permission,

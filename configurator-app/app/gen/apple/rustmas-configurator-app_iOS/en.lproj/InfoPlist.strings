@@ -1,0 +1,3 @@
+"CFBundleDisplayName" = "Rustmas Configurator";
+"NSCameraUsageDescription" = "The camera takes pictures of the lights, to find where they are.";
+"NSLocalNetworkUsageDescription" = "The app talks to the Rustmas backend on your network, which drives the lights.";

@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use rustmas_configurator_app_bridge::Settings;
+use rustmas_configurator_app_bridge::{Lang, Settings};
 use tokio::sync::watch;
 
 use crate::{
@@ -20,6 +20,7 @@ pub struct Running {
 pub struct AppState {
     settings_path: PathBuf,
     settings: Mutex<Settings>,
+    lang: Mutex<Lang>,
     capture: Mutex<Option<Running>>,
 }
 
@@ -28,8 +29,17 @@ impl AppState {
         Self {
             settings: Mutex::new(settings::load(&settings_path)),
             settings_path,
+            lang: Mutex::new(Lang::default()),
             capture: Mutex::new(None),
         }
+    }
+
+    pub fn lang(&self) -> Lang {
+        *self.lang.lock().expect("no panic under the lock")
+    }
+
+    pub fn set_lang(&self, lang: Lang) {
+        *self.lang.lock().expect("no panic under the lock") = lang;
     }
 
     pub fn settings(&self) -> Settings {
@@ -40,17 +50,23 @@ impl AppState {
     }
 
     pub fn set_settings(&self, new: Settings) -> Result<Settings, String> {
-        let new = settings::validate(&new)?;
-        settings::save(&self.settings_path, &new)?;
+        let lang = self.lang();
+        let new = settings::validate(&new, lang)?;
+        settings::save(&self.settings_path, &new, lang)?;
         *self.settings.lock().expect("no panic under the lock") = new.clone();
         Ok(new)
     }
 
     /// Makes room for a capture. At most one runs.
     pub fn begin_capture(&self, running: Running) -> Result<(), String> {
+        let lang = self.lang();
         let mut capture = self.capture.lock().expect("no panic under the lock");
         if capture.is_some() {
-            return Err("a capture is running already".to_owned());
+            return Err(match lang {
+                Lang::En => "a capture is running already",
+                Lang::Pl => "nagrywanie jest już w toku",
+            }
+            .to_owned());
         }
         *capture = Some(running);
         Ok(())

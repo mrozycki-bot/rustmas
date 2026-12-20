@@ -2,7 +2,7 @@
 //! the host.
 
 use rustmas_configurator_app_bridge::{
-    Outcome,
+    Lang, Outcome,
     driver::{Aim, Event, Level, Question},
 };
 use webapi_model::capture::{CaptureDetection, CaptureView};
@@ -14,6 +14,7 @@ const LOG_LINES: usize = 200;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CaptureState {
+    pub lang: Lang,
     pub log: Vec<(Level, String)>,
     /// The view, lights done, lights in all, and lights found.
     pub progress: Option<(CaptureView, usize, usize, usize)>,
@@ -31,6 +32,7 @@ pub struct CaptureState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptureAction {
+    Lang(Lang),
     Event(Event),
     Camera(String),
     Aim(u64, Aim),
@@ -42,9 +44,17 @@ pub enum CaptureAction {
 }
 
 impl CaptureState {
+    pub fn with_lang(lang: Lang) -> Self {
+        Self {
+            lang,
+            ..Self::default()
+        }
+    }
+
     pub fn reduce(&self, action: CaptureAction) -> Self {
         let mut next = self.clone();
         match action {
+            CaptureAction::Lang(lang) => next.lang = lang,
             CaptureAction::Event(event) => match &event {
                 Event::Progress {
                     view,
@@ -58,7 +68,7 @@ impl CaptureState {
                 Event::SessionForgotten => next.session = None,
                 Event::Camera { description } => next.camera = Some(description.clone()),
                 event => {
-                    if let Some(line) = words::event(event) {
+                    if let Some(line) = words::event(next.lang, event) {
                         next.log.push(line);
                         if next.log.len() > LOG_LINES {
                             next.log.remove(0);

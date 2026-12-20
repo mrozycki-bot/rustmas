@@ -21,6 +21,6 @@ web-sys = { version = "0.3", features = [
     "HtmlInputElement", "CanvasRenderingContext2d", "MediaDevices", "MediaStream",
     "MediaStreamTrack", "MediaStreamConstraints", "MediaTrackConstraints", "Navigator", "Blob",
     "BlobPropertyBag", "Url", "DomRect", "PointerEvent", "MouseEvent", "TouchEvent", "WheelEvent",
-    "Screen", "VisibilityState", "DomException", "ImageBitmap", "HtmlSelectElement", "Event", "UiEvent",
+    "Screen", "VisibilityState", "DomException", "ImageBitmap", "HtmlSelectElement", "Event", "EventTarget", "UiEvent",
     "FileReader", "Location", "DomTokenList",
 ] }
