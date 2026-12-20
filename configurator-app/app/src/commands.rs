@@ -263,7 +263,6 @@ pub fn capture_start(
         CameraSource::Native => Some(std::sync::Arc::new(PhoneCamera(app.clone()))),
         CameraSource::WebView => None,
     };
-    let rig = AppRig::new(on_message, pending, PhoneDevice(app.clone()), native);
     let handle = app.clone();
     // On a thread of its own, with a runtime which needs no `Send` futures: the driver's futures
     // are not provably `Send` (they use `AsyncFn` closures), and need not be.
@@ -276,6 +275,10 @@ pub fn capture_start(
                 .expect("a runtime can be built");
             // Whatever happens, even a panic, the next capture can start.
             let _free = FreeSlot(handle.clone());
+            // Built here, not in the command: it calls the plugin, which on iOS answers on the
+            // main thread. This command runs there, so waiting for the answer in it would hang
+            // the app for good.
+            let rig = AppRig::new(on_message, pending, PhoneDevice(handle.clone()), native);
             runtime.block_on(async move {
                 let mut capture = Capture::new(client, rig, cancel, options);
                 let result = capture.run().await;

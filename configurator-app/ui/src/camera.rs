@@ -14,6 +14,9 @@ use crate::geometry::fit_within;
 
 /// How long a frame may take to arrive before the camera is taken for stuck.
 const FRAME_TIMEOUT_MS: i32 = 5_000;
+/// How long the web view has for starting the video or changing a setting of the camera, so that
+/// a promise which is never settled cannot stall the capture.
+const SETTING_TIMEOUT_MS: i32 = 2_000;
 
 fn text(error: JsValue) -> String {
     error
@@ -100,14 +103,16 @@ fn permission_hint(error: &JsValue) -> Option<String> {
 /// Sets one of the modes of the Image Capture extensions to manual, if the track offers it.
 /// Returns whether it is locked now.
 async fn lock(track: &MediaStreamTrack, capabilities: &JsValue, mode: &str) -> bool {
+    // A mode the web view doesn't know is `undefined` (WebKit has no `exposureMode`), which must
+    // not reach `Array.from`: that throws, and ends the whole task without a word.
     let offered = Reflect::get(capabilities, &mode.into())
         .ok()
-        .map(|modes| {
-            Array::from(&modes)
+        .and_then(|modes| modes.dyn_into::<Array>().ok())
+        .is_some_and(|modes| {
+            modes
                 .iter()
                 .any(|value| value.as_string().as_deref() == Some("manual"))
-        })
-        .unwrap_or(false);
+        });
     if !offered {
         return false;
     }
@@ -116,7 +121,7 @@ async fn lock(track: &MediaStreamTrack, capabilities: &JsValue, mode: &str) -> b
     let constraints = js_sys::Object::new();
     let _ = Reflect::set(&constraints, &"advanced".into(), &Array::of1(&entry));
     match track.apply_constraints_with_constraints(&constraints.unchecked_into()) {
-        Ok(promise) => JsFuture::from(promise).await.is_ok(),
+        Ok(promise) => within(promise, SETTING_TIMEOUT_MS, "locking").await.is_ok(),
         Err(_) => false,
     }
 }
@@ -152,7 +157,8 @@ pub async fn open(
     video.set_muted(true);
     video.set_attribute("playsinline", "").map_err(text)?;
     if let Ok(played) = video.play() {
-        let _ = JsFuture::from(played).await;
+        // Whether it plays shows below, by the size of the picture.
+        let _ = within(played, SETTING_TIMEOUT_MS, "starting the video").await;
     }
     // Until it delivers pictures.
     for _ in 0..50 {

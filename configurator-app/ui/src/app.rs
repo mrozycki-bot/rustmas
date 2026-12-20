@@ -362,8 +362,14 @@ fn capture_screen(props: &CaptureProps) -> Html {
                     }
                 </div>
             }
-            if let Some(Outcome::Failed { reason, .. }) = &state.outcome {
-                <div class="modal"><p class="error">{ reason.clone() }</p></div>
+            if let Some(outcome @ Outcome::Failed { reason, .. }) = &state.outcome {
+                <div class="modal">
+                    <p class="error">{ reason.clone() }</p>
+                    <button onclick={
+                        let (on_done, outcome) = (props.on_done.clone(), outcome.clone());
+                        Callback::from(move |_| on_done.emit(outcome.clone()))
+                    }>{"OK"}</button>
+                </div>
             }
         </div>
     }
@@ -438,16 +444,9 @@ fn start_capture(
                 open.close();
             }
             handler_state.dispatch(CaptureAction::Finished(outcome.clone()));
-            match outcome {
-                // The reason is shown over the screen first.
-                Outcome::Failed { .. } => {
-                    let on_done = on_done.clone();
-                    spawn_local(async move {
-                        camera::sleep(4000).await;
-                        on_done.emit(outcome);
-                    });
-                }
-                outcome => on_done.emit(outcome),
+            // A failure stays on the screen until the user has read it.
+            if !matches!(outcome, Outcome::Failed { .. }) {
+                on_done.emit(outcome);
             }
         }
     });

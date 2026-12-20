@@ -140,3 +140,19 @@ on the real devices without waiting for an implementation. Chosen at run time on
   freshness is judged; `lastResult` is used to read auto exposure's values after 1.5 s.
 - Not done: choosing another lens (wide, telephoto), manual exposure controls in the UI, a native
   camera on a computer.
+
+## First run on an iPhone (2026-12-20)
+
+The app froze on starting a capture. Two faults, neither visible on Android, both reproduced and
+fixed in the iOS 27.2 simulator (which has a test camera for the web view, none for AVFoundation):
+
+- `capture_start` is a synchronous command, so it runs on the main thread, and it called the plugin
+  (keep the screen on), whose Swift side answers on the main thread: a deadlock. The rig is now
+  built on the capture thread. **Rule:** no synchronous command may call a mobile plugin.
+- The web view camera asked `Array.from` of `capabilities.exposureMode`, which WebKit does not
+  have: it threw and ended the task without a word, and the core gave up after 30 s. Waits for
+  `play()` and `applyConstraints` also have a time limit now.
+
+A failed capture now shows its reason until it is dismissed (it vanished after 4 s).
+In the simulator the web view camera reached uploads and detections, with white balance locked;
+the native camera reports that there is no camera.
