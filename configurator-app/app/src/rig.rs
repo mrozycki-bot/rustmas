@@ -158,19 +158,31 @@ impl Drop for Forget<'_> {
 
 impl<M: Messages, D: Device> Rig for AppRig<M, D> {
     async fn open_camera(&mut self) -> Result<CameraInfo, String> {
-        if let Some(native) = self.native.clone() {
-            return tokio::task::spawn_blocking(move || native.open())
+        let result = if let Some(native) = self.native.clone() {
+            tokio::task::spawn_blocking(move || native.open())
                 .await
-                .map_err(|e| e.to_string())?;
-        }
-        match self
-            .request(Request::OpenCamera, Some(WEB_VIEW_PATIENCE))
-            .await
+                .map_err(|e| e.to_string())?
+        } else {
+            match self
+                .request(Request::OpenCamera, Some(WEB_VIEW_PATIENCE))
+                .await
+            {
+                Some(Incoming::Reply(Reply::Camera(result))) => result,
+                Some(Incoming::Reply(Reply::Failed(reason))) => Err(reason),
+                _ => Err(self.translator.t("error-app-gone")),
+            }
+        };
+        if let Ok(info) = &result
+            && let (Ok(width), Ok(height)) =
+                (u32::try_from(info.size.0), u32::try_from(info.size.1))
+            && width > 0
+            && height > 0
         {
-            Some(Incoming::Reply(Reply::Camera(result))) => result,
-            Some(Incoming::Reply(Reply::Failed(reason))) => Err(reason),
-            _ => Err(self.translator.t("error-app-gone")),
+            let _ = self
+                .messages
+                .send(CaptureMessage::CameraSize { width, height });
         }
+        result
     }
 
     async fn take_picture(&mut self, not_before: Instant) -> Result<Shot, String> {

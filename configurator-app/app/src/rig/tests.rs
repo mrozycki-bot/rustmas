@@ -313,6 +313,13 @@ async fn the_native_camera_needs_no_web_view_and_its_pictures_are_checked() {
         "no frame"
     );
 
+    assert_eq!(
+        web_view.try_recv().ok(),
+        Some(CaptureMessage::CameraSize {
+            width: 1280,
+            height: 720,
+        })
+    );
     assert!(web_view.try_recv().is_err(), "the web view was not asked");
     assert_eq!(
         *native.log.lock().unwrap(),

@@ -95,6 +95,7 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum CaptureMessage {
     Event(Event),
+    CameraSize { width: u32, height: u32 },
     Request { id: u64, request: Request },
     Finished(Outcome),
 }

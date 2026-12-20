@@ -14,7 +14,7 @@ use yew::prelude::*;
 
 use crate::{
     camera,
-    capture::{CaptureAction, CaptureState},
+    capture::{self, CaptureAction, CaptureState},
     review::Review,
     sessions::Sessions,
     tauri, words,
@@ -490,9 +490,37 @@ fn capture_screen(props: &CaptureProps) -> Html {
         }
     });
 
+    let detection_mark = state
+        .progress
+        .zip(state.last_detection.as_ref())
+        .zip(state.camera_size)
+        .map(|((_, detection), (width, height))| {
+            let class = if capture::is_detected(detection) {
+                "ring found"
+            } else {
+                "ring missing"
+            };
+            let radius = f64::from(width.min(height)) * 0.025;
+            html! {
+                <svg
+                    class="viewfinder-marks"
+                    viewBox={format!("0 0 {width} {height}")}
+                    preserveAspectRatio="xMidYMid slice"
+                >
+                    <circle
+                        class={class}
+                        cx={detection.x.to_string()}
+                        cy={detection.y.to_string()}
+                        r={format!("{radius:.1}")}
+                    />
+                </svg>
+            }
+        });
+
     html! {
         <div class="capture">
             <video ref={video} autoplay=true muted=true playsinline=true></video>
+            { for detection_mark }
             <div class="overlay">
                 { for progress }
                 if let Some(detection) = &state.last_detection {
@@ -568,6 +596,9 @@ fn start_capture(
     let channel = tauri::capture_channel(move |message| match message {
         CaptureMessage::Event(event) => {
             handler_state.dispatch(CaptureAction::Event(event, now_ms()))
+        }
+        CaptureMessage::CameraSize { width, height } => {
+            handler_state.dispatch(CaptureAction::CameraSize(width, height))
         }
         CaptureMessage::Request { id, request } => match request {
             Request::OpenCamera => {

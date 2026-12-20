@@ -12,6 +12,13 @@ use crate::words;
 /// Lines of the log which are kept.
 const LOG_LINES: usize = 200;
 
+/// Minimum confidence for a light detection to count as found (matches the backend).
+pub const DETECTION_CONFIDENCE_THRESHOLD: f64 = 0.3;
+
+pub fn is_detected(detection: &CaptureDetection) -> bool {
+    detection.confidence > DETECTION_CONFIDENCE_THRESHOLD
+}
+
 /// Progress and timing for the currently capturing view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureProgress {
@@ -107,6 +114,8 @@ pub struct CaptureState {
     pub last_detection: Option<CaptureDetection>,
     /// What the camera delivers and which locks apply.
     pub camera: Option<String>,
+    /// Uploaded picture dimensions `(width, height)` for mapping detections onto the viewfinder.
+    pub camera_size: Option<(u32, u32)>,
     /// The user is to aim the phone: the request to answer.
     pub aim: Option<(u64, Aim)>,
     /// The user is asked something: the request to answer.
@@ -122,6 +131,7 @@ pub enum CaptureAction {
     Event(Event, u64),
     Tick(u64),
     Camera(String),
+    CameraSize(u32, u32),
     Aim(u64, Aim),
     Ask(u64, Question),
     /// The user has answered what was put to them.
@@ -154,12 +164,18 @@ impl CaptureState {
                         None => CaptureProgress::new(*view, *done, *total, *found, now_ms),
                     });
                 }
-                Event::ProgressEnd => next.progress = None,
+                Event::ProgressEnd => {
+                    next.progress = None;
+                    next.last_detection = None;
+                }
                 Event::Detection(detection) => next.last_detection = Some(detection.clone()),
                 Event::SessionKnown { session } => next.session = Some(session.clone()),
                 Event::SessionForgotten => next.session = None,
                 Event::Camera { description } => next.camera = Some(description.clone()),
                 event => {
+                    if matches!(event, Event::ViewStarted { .. }) {
+                        next.last_detection = None;
+                    }
                     if let Some(line) = words::event(&next.translator, event) {
                         next.log.push(line);
                         if next.log.len() > LOG_LINES {
@@ -174,6 +190,11 @@ impl CaptureState {
                 }
             }
             CaptureAction::Camera(description) => next.camera = Some(description),
+            CaptureAction::CameraSize(width, height) => {
+                if width > 0 && height > 0 {
+                    next.camera_size = Some((width, height));
+                }
+            }
             CaptureAction::Aim(id, aim) => {
                 next.ask = None;
                 next.aim = Some((id, aim));
@@ -189,6 +210,7 @@ impl CaptureState {
             CaptureAction::Stopping => next.stopping = true,
             CaptureAction::Finished(outcome) => {
                 next.progress = None;
+                next.last_detection = None;
                 next.aim = None;
                 next.ask = None;
                 next.stopping = false;
@@ -397,5 +419,32 @@ mod tests {
             .reduce(CaptureAction::Finished(Outcome::Stopped { session: None }));
         assert!(state.aim.is_none() && !state.stopping);
         assert_eq!(state.outcome, Some(Outcome::Stopped { session: None }));
+    }
+
+    #[test]
+    fn detection_success_uses_backend_threshold_and_clears_between_views() {
+        let ok = CaptureDetection {
+            index: 1,
+            x: 100,
+            y: 200,
+            confidence: 0.31,
+        };
+        let miss = CaptureDetection {
+            index: 2,
+            x: 150,
+            y: 250,
+            confidence: 0.3,
+        };
+        assert!(is_detected(&ok));
+        assert!(!is_detected(&miss));
+
+        let state = CaptureState::default()
+            .reduce(CaptureAction::CameraSize(1920, 1080))
+            .reduce(CaptureAction::Event(Event::Detection(ok.clone()), 1_000));
+        assert_eq!(state.camera_size, Some((1920, 1080)));
+        assert_eq!(state.last_detection, Some(ok));
+
+        let state = state.reduce(CaptureAction::Event(Event::ProgressEnd, 2_000));
+        assert_eq!(state.last_detection, None);
     }
 }
