@@ -478,7 +478,12 @@ file. The detected positions are scaled to about [-1, 1], with y pointing up; po
 extrapolated at the ends of the chain of lights can lie outside of that.
 
 422 if a view is missing, or if there are too few detections to compute positions (each view needs
-two found lights on different pixels, among other things); the message names the problem.
+two found lights on different pixels, among other things); the message names the problem. When views
+are missing, the error object also includes a machine-readable `code` and the missing `views`:
+
+```json
+{"error": "missing completed views: right, back, left", "code": "missing_views", "views": ["right", "back", "left"]}
+```
 
 ### Apply
 

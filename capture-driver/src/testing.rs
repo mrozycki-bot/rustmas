@@ -459,6 +459,7 @@ pub fn refused(status: u16, message: &str) -> CaptureClientError {
     CaptureClientError::Api {
         status,
         message: message.to_owned(),
+        detail: None,
     }
 }
 

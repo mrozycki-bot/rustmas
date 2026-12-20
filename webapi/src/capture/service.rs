@@ -101,6 +101,9 @@ fn error_response(error: &CaptureError) -> HttpResponse {
     if error.status() == StatusCode::INTERNAL_SERVER_ERROR {
         error!("{error}");
     }
+    if let Some(detail) = error.detail() {
+        return requests::structured_error_response(error.status(), error, &detail);
+    }
     requests::error_response(error.status(), error)
 }
 

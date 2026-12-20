@@ -249,6 +249,7 @@ mod tests {
         let api = |status| CaptureClientError::Api {
             status,
             message: String::new(),
+            detail: None,
         };
         let unexpected = |status| CaptureClientError::Unexpected {
             status,

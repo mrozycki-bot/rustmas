@@ -272,8 +272,11 @@ async fn a_2d_session_has_only_the_front_view() {
         );
     }
 
-    let message = assert_error(backend.get(&format!("{base}/result/")).await, 422);
+    let (status, body) = backend.get(&format!("{base}/result/")).await;
+    let message = assert_error((status, body.clone()), 422);
     assert!(message.contains("front"), "{message}");
+    assert_eq!(body["code"], "missing_views");
+    assert_eq!(body["views"], json!(["front"]));
 
     backend.capture_view(&session, "front", &lights).await;
 

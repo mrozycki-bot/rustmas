@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
 use webapi_model::GetPointsResponse;
 use webapi_model::capture::{
-    CaptureLightsRequest, CapturePicture, CaptureResult, CaptureSessionList, CaptureSessionStatus,
-    CaptureStepResponse, CaptureView, CaptureViewDetections, CenterPointsRequest,
-    CreateCaptureSessionRequest, ReplacePointsResponse,
+    CaptureErrorDetail, CaptureLightsRequest, CapturePicture, CaptureResult, CaptureSessionList,
+    CaptureSessionStatus, CaptureStepResponse, CaptureView, CaptureViewDetections,
+    CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
 };
 
 /// How much of an unexpected answer is quoted in an error.
@@ -50,7 +50,11 @@ pub enum CaptureClientError {
 
     /// The backend refused the request or failed, and said why.
     #[error("{message} (HTTP {status})")]
-    Api { status: u16, message: String },
+    Api {
+        status: u16,
+        message: String,
+        detail: Option<CaptureErrorDetail>,
+    },
 
     /// An answer which doesn't come from the capture API, for example the error page of a proxy or
     /// a page of some other server.
@@ -66,6 +70,8 @@ type Result<T> = std::result::Result<T, CaptureClientError>;
 #[derive(Deserialize)]
 struct ErrorBody {
     error: String,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone)]
@@ -391,10 +397,20 @@ async fn send(request: RequestBuilder) -> Result<(u16, String, Vec<u8>)> {
         return Ok((status.as_u16(), content_type, body));
     }
     Err(match serde_json::from_slice::<ErrorBody>(&body) {
-        Ok(ErrorBody { error }) => CaptureClientError::Api {
-            status: status.as_u16(),
-            message: error,
-        },
+        Ok(ErrorBody { error, extra }) => {
+            let detail = extra
+                .contains_key("code")
+                .then(|| {
+                    serde_json::from_value::<CaptureErrorDetail>(serde_json::Value::Object(extra))
+                        .ok()
+                })
+                .flatten();
+            CaptureClientError::Api {
+                status: status.as_u16(),
+                message: error,
+                detail,
+            }
+        }
         Err(_) => unexpected(status.as_u16(), &body),
     })
 }

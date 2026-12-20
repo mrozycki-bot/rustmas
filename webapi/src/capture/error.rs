@@ -1,7 +1,16 @@
 use actix_web::http::StatusCode;
+use webapi_model::capture::{CaptureErrorDetail, CaptureView};
 
 use super::storage::StorageError;
 use crate::points::ReplaceError;
+
+fn views_list(views: &[CaptureView]) -> String {
+    views
+        .iter()
+        .map(|view| view.name())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 /// Why a capture request failed.
 #[derive(Debug, thiserror::Error)]
@@ -21,6 +30,10 @@ pub enum CaptureError {
 
     #[error("{0}")]
     UnsupportedPicture(String),
+
+    /// One or more views of the session do not have a completed attempt yet.
+    #[error("missing completed views: {}", views_list(.0))]
+    MissingViews(Vec<CaptureView>),
 
     /// The request is fine as such, but the data it brings or needs can't be used.
     #[error("{0}")]
@@ -45,11 +58,23 @@ impl CaptureError {
             CaptureError::Conflict(_) => StatusCode::CONFLICT,
             CaptureError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             CaptureError::UnsupportedPicture(_) => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            CaptureError::Unprocessable(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            CaptureError::MissingViews(_) | CaptureError::Unprocessable(_) => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             CaptureError::LightsUnreachable(_) => StatusCode::SERVICE_UNAVAILABLE,
             CaptureError::Internal(_) | CaptureError::Replace(_) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
+        }
+    }
+
+    /// Optional machine-readable error payload included alongside `"error"`.
+    pub fn detail(&self) -> Option<CaptureErrorDetail> {
+        match self {
+            CaptureError::MissingViews(views) => Some(CaptureErrorDetail::MissingViews {
+                views: views.clone(),
+            }),
+            _ => None,
         }
     }
 }

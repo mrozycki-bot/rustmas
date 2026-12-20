@@ -3,11 +3,31 @@
 use std::future::Future;
 
 use actix_web::{HttpResponse, error::InternalError, http::StatusCode, web};
+use serde::Serialize;
 use serde_json::json;
 
 /// An error in the form the API reports errors in.
 pub fn error_response(status: StatusCode, message: impl ToString) -> HttpResponse {
     HttpResponse::build(status).json(json!({ "error": message.to_string() }))
+}
+
+#[derive(Serialize)]
+struct StructuredError<'a, D: Serialize> {
+    error: String,
+    #[serde(flatten)]
+    detail: &'a D,
+}
+
+/// An error with machine-readable fields flattened alongside `"error"`.
+pub fn structured_error_response(
+    status: StatusCode,
+    message: impl ToString,
+    detail: &impl Serialize,
+) -> HttpResponse {
+    HttpResponse::build(status).json(StructuredError {
+        error: message.to_string(),
+        detail,
+    })
 }
 
 /// Reports JSON bodies which cannot be read like other errors.

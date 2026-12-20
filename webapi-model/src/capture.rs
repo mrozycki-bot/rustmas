@@ -295,6 +295,15 @@ pub struct ReplacePointsResponse {
     pub animation: AnimationReload,
 }
 
+/// Optional machine-readable details included alongside `"error"` in capture API error responses.
+/// Serialized flattened into the error JSON object with a `"code"` tag.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum CaptureErrorDetail {
+    /// One or more views of the session do not have a completed attempt yet.
+    MissingViews { views: Vec<CaptureView> },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum AnimationReload {

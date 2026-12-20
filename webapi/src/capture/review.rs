@@ -224,18 +224,15 @@ pub fn compute(
     id: &SessionId,
     session: &Session,
 ) -> Result<Computed, CaptureError> {
-    let missing: Vec<_> = session
+    let missing: Vec<CaptureView> = session
         .kind
         .views()
         .iter()
-        .filter(|&&view| session.completed(view).is_none())
-        .map(|view| view.name())
+        .copied()
+        .filter(|&view| session.completed(view).is_none())
         .collect();
     if !missing.is_empty() {
-        return Err(CaptureError::Unprocessable(format!(
-            "missing completed views: {}",
-            missing.join(", ")
-        )));
+        return Err(CaptureError::MissingViews(missing));
     }
 
     let measurements = |view: CaptureView| -> Result<Vec<Detection>, CaptureError> {

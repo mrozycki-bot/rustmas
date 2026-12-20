@@ -221,7 +221,8 @@ async fn requests_with_json_say_so() {
         error,
         CaptureClientError::Api {
             status: 409,
-            message: "busy".into()
+            message: "busy".into(),
+            detail: None,
         }
     );
     let request = requests.recv().await.unwrap();
@@ -404,5 +405,44 @@ async fn the_result_is_read_as_json() {
     assert_eq!(
         requests.recv().await.unwrap().request_line,
         "GET /capture/sessions/1/result/ HTTP/1.1"
+    );
+}
+
+#[tokio::test]
+async fn structured_api_errors_are_parsed_and_unknown_codes_ignored() {
+    let (url, _requests) = server(
+        "422 Unprocessable Entity",
+        "application/json",
+        r#"{"error":"missing completed views: right, back, left","code":"missing_views","views":["right","back","left"]}"#,
+    )
+    .await;
+    let client = CaptureClient::new(url).unwrap();
+    let error = client.result("1").await.unwrap_err();
+    assert_eq!(
+        error,
+        CaptureClientError::Api {
+            status: 422,
+            message: "missing completed views: right, back, left".into(),
+            detail: Some(webapi_model::capture::CaptureErrorDetail::MissingViews {
+                views: vec![CaptureView::Right, CaptureView::Back, CaptureView::Left],
+            }),
+        }
+    );
+
+    let (url, _requests) = server(
+        "422 Unprocessable Entity",
+        "application/json",
+        r#"{"error":"some future problem","code":"future_code","extra":1}"#,
+    )
+    .await;
+    let client = CaptureClient::new(url).unwrap();
+    let error = client.result("1").await.unwrap_err();
+    assert_eq!(
+        error,
+        CaptureClientError::Api {
+            status: 422,
+            message: "some future problem".into(),
+            detail: None,
+        }
     );
 }
