@@ -73,3 +73,78 @@ app-android:
 # Build the app for the iOS simulator (needs Xcode, CocoaPods and xcodegen)
 app-ios:
     cd configurator-app && LANG=en_US.UTF-8 cargo tauri ios build --debug --target aarch64-sim --ci
+
+# Local development server (`rustmas-webapi` + `trunk serve` for `rustmas-webui`).
+# Requires `trunk` (>= 0.17) and the `wasm32-unknown-unknown` target.
+# Copies `Rustmas.example.yaml`, `db.sqlite.example` and `lights.csv.example` on first run if
+# missing. Override `webui_features` (e.g. `just webui_features=local dev-server`) or
+# `webapi_args` (e.g. `just webapi_args=--no-default-features dev-server`), or pass extra flags
+# to `trunk serve` (e.g. `just dev-server --open`, `just dev-server --release`).
+
+webui_features := "local,visualizer"
+webapi_args := ""
+
+# Run the backend server and the WebUI locally using trunk
+dev-server *trunk_args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset RUSTFLAGS
+
+    if ! command -v trunk >/dev/null 2>&1; then
+        echo "Error: 'trunk' is not installed. Install it with: cargo install trunk" >&2
+        exit 1
+    fi
+
+    if [ ! -f Rustmas.yaml ] && [ ! -f Rustmas.yml ] && [ ! -f Rustmas.toml ] && [ ! -f Rustmas.json ]; then
+        cp Rustmas.example.yaml Rustmas.yaml
+        echo "Created Rustmas.yaml from Rustmas.example.yaml"
+    fi
+    if [ ! -e db.sqlite ]; then
+        cp db.sqlite.example db.sqlite
+        echo "Created db.sqlite from db.sqlite.example"
+    fi
+    if [ ! -e lights.csv ]; then
+        cp lights.csv.example lights.csv
+        echo "Created lights.csv from lights.csv.example"
+    fi
+    mkdir -p target/animations
+
+    cargo build --release -p rustmas-webapi {{ webapi_args }}
+    backend_bin="${CARGO_TARGET_DIR:-target}/release/rustmas-webapi"
+
+    backend_pid=""
+    trunk_pid=""
+
+    cleanup() {
+        trap - EXIT INT TERM
+        for pid in $trunk_pid $backend_pid; do
+            if kill -0 "$pid" 2>/dev/null; then
+                kill "$pid" 2>/dev/null || true
+            fi
+        done
+        for pid in $trunk_pid $backend_pid; do
+            wait "$pid" 2>/dev/null || true
+        done
+    }
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    "$backend_bin" &
+    backend_pid=$!
+
+    sleep 1
+    if ! kill -0 "$backend_pid" 2>/dev/null; then
+        wait "$backend_pid"
+    fi
+
+    trunk_cmd=(trunk serve)
+    if [ -n "{{ webui_features }}" ]; then
+        trunk_cmd+=(--features "{{ webui_features }}")
+    fi
+    (cd webui && exec "${trunk_cmd[@]}" {{ trunk_args }}) &
+    trunk_pid=$!
+
+    status=0
+    wait "$trunk_pid" || status=$?
+    exit "$status"

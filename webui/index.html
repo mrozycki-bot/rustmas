@@ -7,7 +7,8 @@
     <base data-trunk-public-url />
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rustmas Animation Switcher</title>
-    <link data-trunk rel="rust" data-wasm-opt="z" />
+    <!-- Avoids duplicate demangled closure export names in wasm-bindgen 0.2.93 with newer rustc. -->
+    <link data-trunk rel="rust" data-wasm-opt="z" data-no-demangle="true" />
     <link data-trunk rel="css" href="style_dark.css" />
     <link data-trunk rel="icon" href="favicon.png" />
     <link data-trunk rel="copy-file" href="faviconw.png" />
