@@ -2,7 +2,7 @@
 //! the host.
 
 use rustmas_configurator_app_bridge::{
-    Lang, Outcome,
+    Outcome, Translator,
     driver::{Aim, Event, Level, Question},
 };
 use webapi_model::capture::{CaptureDetection, CaptureView};
@@ -14,7 +14,7 @@ const LOG_LINES: usize = 200;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CaptureState {
-    pub lang: Lang,
+    pub translator: Translator,
     pub log: Vec<(Level, String)>,
     /// The view, lights done, lights in all, and lights found.
     pub progress: Option<(CaptureView, usize, usize, usize)>,
@@ -32,7 +32,7 @@ pub struct CaptureState {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptureAction {
-    Lang(Lang),
+    Translator(Translator),
     Event(Event),
     Camera(String),
     Aim(u64, Aim),
@@ -44,9 +44,9 @@ pub enum CaptureAction {
 }
 
 impl CaptureState {
-    pub fn with_lang(lang: Lang) -> Self {
+    pub fn with_translator(translator: Translator) -> Self {
         Self {
-            lang,
+            translator,
             ..Self::default()
         }
     }
@@ -54,7 +54,7 @@ impl CaptureState {
     pub fn reduce(&self, action: CaptureAction) -> Self {
         let mut next = self.clone();
         match action {
-            CaptureAction::Lang(lang) => next.lang = lang,
+            CaptureAction::Translator(translator) => next.translator = translator,
             CaptureAction::Event(event) => match &event {
                 Event::Progress {
                     view,
@@ -68,7 +68,7 @@ impl CaptureState {
                 Event::SessionForgotten => next.session = None,
                 Event::Camera { description } => next.camera = Some(description.clone()),
                 event => {
-                    if let Some(line) = words::event(next.lang, event) {
+                    if let Some(line) = words::event(&next.translator, event) {
                         next.log.push(line);
                         if next.log.len() > LOG_LINES {
                             next.log.remove(0);

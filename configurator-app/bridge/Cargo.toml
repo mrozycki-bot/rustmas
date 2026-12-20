@@ -8,3 +8,9 @@ description = "Messages between the native core of the configurator app and its 
 rustmas-capture-driver.workspace = true
 webapi-model.workspace = true
 serde.workspace = true
+fluent-bundle.workspace = true
+fluent-langneg.workspace = true
+unic-langid.workspace = true
+
+[dev-dependencies]
+fluent-syntax.workspace = true

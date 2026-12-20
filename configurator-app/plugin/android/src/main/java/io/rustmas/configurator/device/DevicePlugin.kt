@@ -16,17 +16,6 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
-internal fun isPolish(activity: Activity): Boolean {
-    val locales = activity.resources.configuration.locales
-    for (i in 0 until locales.size()) {
-        when (locales.get(i).language.lowercase()) {
-            "pl" -> return true
-            "en" -> return false
-        }
-    }
-    return false
-}
-
 @InvokeArg
 class OnOff {
     var on: Boolean = false
@@ -83,15 +72,7 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
             PackageManager.PERMISSION_GRANTED) {
             openCamera(invoke)
         } else {
-            val message = if (isPolish(activity)) {
-                "Brak uprawnień do aparatu. Zezwól tej aplikacji na dostęp do aparatu w " +
-                    "ustawieniach telefonu (Ustawienia, Aplikacje, Konfigurator Rustmas, " +
-                    "Uprawnienia), a następnie spróbuj ponownie"
-            } else {
-                "The camera is not allowed. Allow the camera for this app in the settings of the " +
-                    "phone (Settings, Apps, Rustmas Configurator, Permissions), then try again"
-            }
-            invoke.reject(message)
+            invoke.reject("camera_permission_denied:android")
         }
     }
 
@@ -109,12 +90,7 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
                 invoke.resolve(result)
             } catch (e: Exception) {
                 camera?.close()
-                val fallback = if (isPolish(activity)) {
-                    "nie udało się otworzyć aparatu"
-                } else {
-                    "the camera could not be opened"
-                }
-                invoke.reject(e.message ?: fallback)
+                invoke.reject(e.message ?: "camera_open_failed")
             }
         }
     }
@@ -130,8 +106,7 @@ class DevicePlugin(private val activity: Activity) : Plugin(activity) {
                 result.put("height", shot.height)
                 invoke.resolve(result)
             } catch (e: Exception) {
-                val fallback = if (isPolish(activity)) "brak zdjęcia" else "no picture"
-                invoke.reject(e.message ?: fallback)
+                invoke.reject(e.message ?: "no_picture")
             }
         }
     }

@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use rustmas_configurator_app_bridge::{Lang, Settings};
+use rustmas_configurator_app_bridge::{Locale, Settings, Translator};
 use tokio::sync::watch;
 
 use crate::{
@@ -20,7 +20,7 @@ pub struct Running {
 pub struct AppState {
     settings_path: PathBuf,
     settings: Mutex<Settings>,
-    lang: Mutex<Lang>,
+    translator: Mutex<Translator>,
     capture: Mutex<Option<Running>>,
 }
 
@@ -29,17 +29,24 @@ impl AppState {
         Self {
             settings: Mutex::new(settings::load(&settings_path)),
             settings_path,
-            lang: Mutex::new(Lang::default()),
+            translator: Mutex::new(Translator::default()),
             capture: Mutex::new(None),
         }
     }
 
-    pub fn lang(&self) -> Lang {
-        *self.lang.lock().expect("no panic under the lock")
+    pub fn translator(&self) -> Translator {
+        self.translator
+            .lock()
+            .expect("no panic under the lock")
+            .clone()
     }
 
-    pub fn set_lang(&self, lang: Lang) {
-        *self.lang.lock().expect("no panic under the lock") = lang;
+    pub fn set_locale(&self, locale: &Locale) -> Translator {
+        let mut guard = self.translator.lock().expect("no panic under the lock");
+        if guard.locale() != locale {
+            *guard = Translator::new(locale);
+        }
+        guard.clone()
     }
 
     pub fn settings(&self) -> Settings {
@@ -50,23 +57,19 @@ impl AppState {
     }
 
     pub fn set_settings(&self, new: Settings) -> Result<Settings, String> {
-        let lang = self.lang();
-        let new = settings::validate(&new, lang)?;
-        settings::save(&self.settings_path, &new, lang)?;
+        let t = self.translator();
+        let new = settings::validate(&new, &t)?;
+        settings::save(&self.settings_path, &new, &t)?;
         *self.settings.lock().expect("no panic under the lock") = new.clone();
         Ok(new)
     }
 
     /// Makes room for a capture. At most one runs.
     pub fn begin_capture(&self, running: Running) -> Result<(), String> {
-        let lang = self.lang();
+        let t = self.translator();
         let mut capture = self.capture.lock().expect("no panic under the lock");
         if capture.is_some() {
-            return Err(match lang {
-                Lang::En => "a capture is running already",
-                Lang::Pl => "nagrywanie jest już w toku",
-            }
-            .to_owned());
+            return Err(t.t("error-capture-already-running"));
         }
         *capture = Some(running);
         Ok(())

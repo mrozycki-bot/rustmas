@@ -81,8 +81,6 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
     /** The last result of the preview, for reading the settings which auto exposure has found. */
     @Volatile private var lastResult: TotalCaptureResult? = null
 
-    private fun msg(en: String, pl: String): String = if (isPolish(activity)) pl else en
-
     /** Opens the camera, shows the preview, and waits for the settings to settle, then locks them. */
     @SuppressLint("MissingPermission")
     fun open(): CameraOpened {
@@ -95,19 +93,12 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
         val id = manager.cameraIdList.firstOrNull {
             manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) ==
                 CameraCharacteristics.LENS_FACING_BACK
-        } ?: manager.cameraIdList.firstOrNull() ?: throw Exception(
-            msg("this device has no camera", "to urządzenie nie ma aparatu"),
-        )
+        } ?: manager.cameraIdList.firstOrNull() ?: throw Exception("no_camera")
         val chars = manager.getCameraCharacteristics(id)
         characteristics = chars
 
         val map = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            ?: throw Exception(
-                msg(
-                    "the camera has no stream configurations",
-                    "aparat nie udostępnia konfiguracji strumienia",
-                ),
-            )
+            ?: throw Exception("camera_no_stream_config")
         size = chooseSize(map.getOutputSizes(ImageFormat.YUV_420_888)?.toList().orEmpty())
         val previewSizes = map.getOutputSizes(SurfaceTexture::class.java)?.toList().orEmpty()
         if (previewSizes.none { it == size }) {
@@ -133,26 +124,19 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
 
             override fun onDisconnected(camera: CameraDevice) {
                 camera.close()
-                openError = msg("the camera was disconnected", "aparat został rozłączony")
+                openError = "camera_disconnected"
                 opened.countDown()
             }
 
             override fun onError(camera: CameraDevice, error: Int) {
                 camera.close()
-                openError = msg(
-                    "the camera failed (error $error)",
-                    "błąd aparatu (kod $error)",
-                )
+                openError = "camera_error:$error"
                 opened.countDown()
             }
         }, handler)
-        if (!opened.await(10, TimeUnit.SECONDS)) {
-            throw Exception(msg("the camera did not open", "nie udało się otworzyć aparatu"))
-        }
+        if (!opened.await(10, TimeUnit.SECONDS)) throw Exception("camera_did_not_open")
         openError?.let { throw Exception(it) }
-        val camera = device ?: throw Exception(
-            msg("the camera did not open", "nie udało się otworzyć aparatu"),
-        )
+        val camera = device ?: throw Exception("camera_did_not_open")
 
         // The session.
         val configured = CountDownLatch(1)
@@ -167,22 +151,15 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
                 }
 
                 override fun onConfigureFailed(s: CameraCaptureSession) {
-                    sessionError = msg(
-                        "the camera could not be configured",
-                        "nie udało się skonfigurować aparatu",
-                    )
+                    sessionError = "camera_configure_failed"
                     configured.countDown()
                 }
             },
             handler,
         )
-        if (!configured.await(10, TimeUnit.SECONDS)) {
-            throw Exception(msg("the camera was not configured", "aparat nie został skonfigurowany"))
-        }
+        if (!configured.await(10, TimeUnit.SECONDS)) throw Exception("camera_not_configured")
         sessionError?.let { throw Exception(it) }
-        val s = session ?: throw Exception(
-            msg("the camera was not configured", "aparat nie został skonfigurowany"),
-        )
+        val s = session ?: throw Exception("camera_not_configured")
 
         val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
         builder.addTarget(surface)
@@ -220,9 +197,7 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
     private fun chooseSize(sizes: List<Size>): Size {
         val fits = sizes.filter { max(it.width, it.height) <= MAX_SIDE }
         val pool = if (fits.isEmpty()) sizes else fits
-        if (pool.isEmpty()) {
-            throw Exception(msg("the camera has no usable size", "aparat nie ma obsługiwanej rozdzielczości"))
-        }
+        if (pool.isEmpty()) throw Exception("camera_no_usable_size")
         return pool.maxByOrNull { it.width.toLong() * it.height } ?: pool.first()
     }
 
@@ -364,12 +339,8 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
                 )
             }
         }
-        if (!ready.await(5, TimeUnit.SECONDS)) {
-            throw Exception(msg("the preview could not be shown", "nie udało się wyświetlić podglądu"))
-        }
-        return surface ?: throw Exception(
-            msg("the preview could not be shown", "nie udało się wyświetlić podglądu"),
-        )
+        if (!ready.await(5, TimeUnit.SECONDS)) throw Exception("preview_failed")
+        return surface ?: throw Exception("preview_failed")
     }
 
     /** Fills the view with the preview, turned the right way and cropped, not stretched. */
@@ -437,10 +408,7 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
             try {
                 wait.picture = encode(image)
             } catch (e: Exception) {
-                wait.error = msg(
-                    "the picture could not be encoded: ${e.message}",
-                    "nie udało się zakodować zdjęcia: ${e.message}",
-                )
+                wait.error = e.message?.let { "picture_encode_failed:$it" } ?: "picture_encode_failed"
             }
             wait.latch.countDown()
         } finally {
@@ -450,23 +418,18 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
 
     /** The first frame whose exposure began after this call, as a JPEG turned upright. */
     fun take(): CameraShot {
-        if (session == null) throw Exception(msg("the camera is not open", "aparat nie jest otwarty"))
+        if (session == null) throw Exception("camera_not_open")
         val wait = Waiting(SystemClock.elapsedRealtimeNanos())
         synchronized(lock) { waiting = wait }
         try {
             if (!wait.latch.await(FRAME_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                throw Exception(
-                    msg(
-                        "the next frame took more than $FRAME_TIMEOUT_SECONDS seconds",
-                        "oczekiwanie na kolejną klatkę przekroczyło $FRAME_TIMEOUT_SECONDS s",
-                    ),
-                )
+                throw Exception("frame_timeout:$FRAME_TIMEOUT_SECONDS")
             }
         } finally {
             synchronized(lock) { waiting = null }
         }
         wait.error?.let { throw Exception(it) }
-        return wait.picture ?: throw Exception(msg("no picture", "brak zdjęcia"))
+        return wait.picture ?: throw Exception("no_picture")
     }
 
     private fun encode(image: Image): CameraShot {
@@ -523,7 +486,7 @@ class NativeCamera(private val activity: Activity, private val webView: () -> We
     fun close() {
         synchronized(lock) {
             waiting?.let {
-                it.error = msg("the camera was closed", "aparat został zamknięty")
+                it.error = "camera_closed"
                 it.latch.countDown()
             }
         }

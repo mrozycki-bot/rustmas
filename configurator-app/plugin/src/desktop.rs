@@ -12,19 +12,6 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 
 pub struct Device<R: Runtime>(#[allow(dead_code)] AppHandle<R>);
 
-fn is_polish_desktop() -> bool {
-    for tag in env_languages() {
-        let primary = tag.trim().split(['-', '_', '.', '@']).next().unwrap_or("");
-        if primary.eq_ignore_ascii_case("pl") {
-            return true;
-        }
-        if primary.eq_ignore_ascii_case("en") {
-            return false;
-        }
-    }
-    false
-}
-
 fn env_languages() -> Vec<String> {
     let mut tags = Vec::new();
     if let Ok(list) = std::env::var("LANGUAGE") {
@@ -71,22 +58,12 @@ impl<R: Runtime> Device<R> {
     /// Opens the back camera with a preview behind the web view, and locks exposure, white
     /// balance and focus as far as the camera allows. There is none on a computer.
     pub fn camera_open(&self) -> Result<NativeInfo> {
-        Err(if is_polish_desktop() {
-            "na komputerze nie ma natywnego aparatu"
-        } else {
-            "there is no native camera on a computer"
-        }
-        .to_owned())
+        Err("no_native_camera_desktop".to_owned())
     }
 
     /// The first picture whose frame was captured after this call.
     pub fn camera_take_picture(&self) -> Result<NativeShot> {
-        Err(if is_polish_desktop() {
-            "na komputerze nie ma natywnego aparatu"
-        } else {
-            "there is no native camera on a computer"
-        }
-        .to_owned())
+        Err("no_native_camera_desktop".to_owned())
     }
 
     pub fn camera_close(&self) -> Result<()> {

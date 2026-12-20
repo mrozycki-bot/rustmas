@@ -12,55 +12,15 @@ use rustmas_capture_driver::{Aim, Answer, CameraInfo, Event, Question};
 use serde::{Deserialize, Serialize};
 use webapi_model::capture::CaptureView;
 
+pub mod i18n;
+
+pub use i18n::{FluentValue, Locale, Translator};
 pub use rustmas_capture_driver as driver;
 
 /// The longest side of a picture which is uploaded.
 pub const MAX_PICTURE_SIDE: u32 = 1920;
 /// The quality of the JPEG the web view makes of a frame.
 pub const JPEG_QUALITY: f64 = 0.92;
-
-/// The language of the app, chosen from the operating system's preferred languages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Lang {
-    #[default]
-    En,
-    Pl,
-}
-
-impl Lang {
-    /// Picks the supported language that appears earliest in the OS preferred language list.
-    /// Accepts BCP 47 and POSIX tags (e.g. `"pl-PL"`, `"pl"`, `"en_US.UTF-8"`). Falls back to
-    /// English when none match.
-    pub fn from_languages<S: AsRef<str>>(tags: impl IntoIterator<Item = S>) -> Self {
-        for tag in tags {
-            if let Some(lang) = Self::from_tag(tag.as_ref()) {
-                return lang;
-            }
-        }
-        Self::En
-    }
-
-    /// Parses a single BCP 47 or POSIX language tag into a supported language, if any.
-    pub fn from_tag(tag: &str) -> Option<Self> {
-        let primary = tag.trim().split(['-', '_', '.', '@']).next().unwrap_or("");
-        if primary.eq_ignore_ascii_case("pl") {
-            Some(Self::Pl)
-        } else if primary.eq_ignore_ascii_case("en") {
-            Some(Self::En)
-        } else {
-            None
-        }
-    }
-
-    /// BCP 47 language code for `<html lang="...">`.
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::En => "en",
-            Self::Pl => "pl",
-        }
-    }
-}
 
 /// Which camera takes the pictures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -148,21 +108,4 @@ pub enum ResultOutcome {
     MissingViews(Vec<CaptureView>),
     /// The backend cannot compute them for another reason, and says why.
     NotAvailable(String),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Lang;
-
-    #[test]
-    fn picks_first_supported_language() {
-        assert_eq!(Lang::from_languages(["pl-PL", "en-US"]), Lang::Pl);
-        assert_eq!(Lang::from_languages(["pl"]), Lang::Pl);
-        assert_eq!(Lang::from_languages(["PL_pl.UTF-8"]), Lang::Pl);
-        assert_eq!(Lang::from_languages(["de-DE", "pl-PL", "en-US"]), Lang::Pl);
-        assert_eq!(Lang::from_languages(["en-US", "pl-PL"]), Lang::En);
-        assert_eq!(Lang::from_languages(["de-DE", "fr-FR"]), Lang::En);
-        assert_eq!(Lang::from_languages(Vec::<&str>::new()), Lang::En);
-        assert_eq!(Lang::from_languages(["C", "POSIX"]), Lang::En);
-    }
 }

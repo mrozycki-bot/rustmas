@@ -1,7 +1,8 @@
 //! The screens. Their state is a plain enum in the root component; no router is needed.
 
 use rustmas_configurator_app_bridge::{
-    CameraSource, CaptureMessage, Lang, Outcome, Reply, Request, ResultOutcome, Settings,
+    CameraSource, CaptureMessage, Locale, Outcome, Reply, Request, ResultOutcome, Settings,
+    Translator,
     driver::{AimReason, Answer, Level, Options, Question},
 };
 use serde_json::json;
@@ -28,9 +29,9 @@ pub enum Screen {
     Review { id: String, view: CaptureView },
 }
 
-fn browser_lang() -> Lang {
+fn browser_languages() -> Vec<String> {
     let Some(window) = web_sys::window() else {
-        return Lang::default();
+        return Vec::new();
     };
     let navigator = window.navigator();
     let mut tags: Vec<String> = navigator
@@ -43,54 +44,58 @@ fn browser_lang() -> Lang {
     {
         tags.push(one);
     }
-    Lang::from_languages(&tags)
+    tags
 }
 
-fn apply_document_lang(lang: Lang) {
+fn apply_document_locale(t: &Translator) {
     if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-        document.set_title(words::app_title(lang));
+        document.set_title(&words::app_title(t));
         if let Some(root) = document.document_element() {
-            let _ = root.set_attribute("lang", lang.code());
+            let _ = root.set_attribute("lang", t.locale().code());
         }
     }
 }
 
-fn sync_system_language(lang: UseStateHandle<Lang>) {
-    let fallback = browser_lang();
+fn sync_system_language(translator: UseStateHandle<Translator>) {
+    let fallback = browser_languages();
     spawn_local(async move {
         if let Ok(resolved) =
-            tauri::call::<Lang>("system_language", json!({ "fallback": fallback })).await
+            tauri::call::<Locale>("system_language", json!({ "fallback": fallback })).await
+            && *translator.locale() != resolved
         {
-            lang.set(resolved);
+            translator.set(Translator::new(&resolved));
         }
     });
 }
 
 #[function_component(App)]
 pub fn app() -> Html {
-    let lang = use_state(browser_lang);
+    let translator = use_state(|| Translator::new(&Locale::negotiate(browser_languages())));
     let screen = use_state(|| Screen::Server);
     let list = use_state(|| None::<CaptureSessionList>);
 
-    use_effect_with(*lang, |current| {
-        apply_document_lang(*current);
+    use_effect_with((*translator).clone(), |current| {
+        apply_document_locale(current);
         || ()
     });
 
     // Resolve the OS language from the native core/plugin, and re-check if the OS language
     // changes or the app returns from the background.
     {
-        let lang = lang.clone();
+        let translator = translator.clone();
         use_effect_with((), move |()| {
-            sync_system_language(lang.clone());
+            sync_system_language(translator.clone());
             let window = web_sys::window();
             let document = window.as_ref().and_then(web_sys::Window::document);
 
             let on_lang_change = {
-                let lang = lang.clone();
+                let translator = translator.clone();
                 Closure::<dyn FnMut()>::new(move || {
-                    lang.set(browser_lang());
-                    sync_system_language(lang.clone());
+                    let next = Locale::negotiate(browser_languages());
+                    if *translator.locale() != next {
+                        translator.set(Translator::new(&next));
+                    }
+                    sync_system_language(translator.clone());
                 })
             };
             if let Some(window) = &window {
@@ -101,14 +106,14 @@ pub fn app() -> Html {
             }
 
             let on_visibility = {
-                let lang = lang.clone();
+                let translator = translator.clone();
                 let document = document.clone();
                 Closure::<dyn FnMut()>::new(move || {
                     if document
                         .as_ref()
                         .is_some_and(|d| d.visibility_state() == VisibilityState::Visible)
                     {
-                        sync_system_language(lang.clone());
+                        sync_system_language(translator.clone());
                     }
                 })
             };
@@ -174,7 +179,7 @@ pub fn app() -> Html {
     };
 
     html! {
-        <ContextProvider<Lang> context={*lang}>
+        <ContextProvider<Translator> context={(*translator).clone()}>
             <main>
                 {
                     match (*screen).clone() {
@@ -209,7 +214,7 @@ pub fn app() -> Html {
                     }
                 }
             </main>
-        </ContextProvider<Lang>>
+        </ContextProvider<Translator>>
     }
 }
 
@@ -221,7 +226,7 @@ struct ServerProps {
 /// Screen 1: where the backend is.
 #[function_component(Server)]
 fn server(props: &ServerProps) -> Html {
-    let lang = use_context::<Lang>().unwrap_or_default();
+    let t = use_context::<Translator>().unwrap_or_default();
     let server = use_state(String::new);
     let settle = use_state(|| "300".to_owned());
     let native = use_state(|| false);
@@ -251,14 +256,16 @@ fn server(props: &ServerProps) -> Html {
         let busy = busy.clone();
         let error = error.clone();
         let on_connected = props.on_connected.clone();
+        let t = t.clone();
         Callback::from(move |event: SubmitEvent| {
             event.prevent_default();
             let (server, settle, native) = ((*server).clone(), (*settle).clone(), *native);
-            let (busy, error, on_connected) = (busy.clone(), error.clone(), on_connected.clone());
+            let (busy, error, on_connected, t) =
+                (busy.clone(), error.clone(), on_connected.clone(), t.clone());
             busy.set(true);
             error.set(None);
             spawn_local(async move {
-                let result = connect(server, settle, native, lang).await;
+                let result = connect(server, settle, native, &t).await;
                 busy.set(false);
                 match result {
                     Ok(list) => on_connected.emit(list),
@@ -278,45 +285,27 @@ fn server(props: &ServerProps) -> Html {
 
     html! {
         <form class="screen" onsubmit={connect}>
-            <h1>{ words::app_title(lang) }</h1>
-            <p>{ match lang {
-                Lang::En => "Captures the positions of the lights with this phone's camera. Connect to the Rustmas backend, which has to be reachable from the phone.",
-                Lang::Pl => "Wyznacza położenie lampek za pomocą aparatu w telefonie. Połącz się z serwerem Rustmas, który musi być dostępny z tego telefonu.",
-            } }</p>
-            <label>{ match lang { Lang::En => "Address of the backend", Lang::Pl => "Adres serwera" } }
+            <h1>{ words::app_title(&t) }</h1>
+            <p>{ t.t("server-intro") }</p>
+            <label>{ t.t("server-address-label") }
                 <input type="text" inputmode="url" spellcheck="false" autocapitalize="none" autocomplete="off"
                     placeholder="http://192.168.1.10:8081/" value={(*server).clone()} oninput={on_server} />
             </label>
-            <label>{ match lang {
-                Lang::En => "Wait after setting the lights (milliseconds)",
-                Lang::Pl => "Czas oczekiwania po zmianie lampek (milisekundy)",
-            } }
+            <label>{ t.t("server-settle-label") }
                 <input type="number" min="0" max="10000" value={(*settle).clone()} oninput={on_settle} />
             </label>
-            <p class="hint">{ match lang {
-                Lang::En => "Raise it if the pictures lag behind the lights.",
-                Lang::Pl => "Zwiększ tę wartość, jeśli zdjęcia nie nadążają za zmianą lampek.",
-            } }</p>
+            <p class="hint">{ t.t("server-settle-hint") }</p>
             <label>
                 <input type="checkbox" checked={*native}
                     onchange={let native = native.clone(); Callback::from(move |e: Event| {
                         native.set(e.target_dyn_into::<web_sys::HtmlInputElement>().is_some_and(|i| i.checked()))
                     })} />
-                { match lang {
-                    Lang::En => " Use the native camera (locks exposure, white balance and focus where the phone allows)",
-                    Lang::Pl => " Użyj natywnego aparatu (blokuje ekspozycję, balans bieli i ostrość, jeśli telefon na to pozwala)",
-                } }
+                { format!(" {}", t.t("server-native-camera-label")) }
             </label>
-            <p class="hint">{ match lang {
-                Lang::En => "If the pictures are poor or the lights are not found, try the other camera.",
-                Lang::Pl => "Jeśli zdjęcia są słabe lub lampki nie są wykrywane, spróbuj drugiego aparatu.",
-            } }</p>
-            <button type="submit" disabled={*busy}>{ match (lang, *busy) {
-                (Lang::En, true) => "Connecting...",
-                (Lang::En, false) => "Connect",
-                (Lang::Pl, true) => "Łączenie...",
-                (Lang::Pl, false) => "Połącz",
-            } }</button>
+            <p class="hint">{ t.t("server-camera-hint") }</p>
+            <button type="submit" disabled={*busy}>
+                { if *busy { t.t("server-connecting") } else { t.t("server-connect") } }
+            </button>
             if let Some(message) = &*error {
                 <p class="error">{ message.clone() }</p>
             }
@@ -335,15 +324,12 @@ async fn connect(
     server: String,
     settle: String,
     native: bool,
-    lang: Lang,
+    t: &Translator,
 ) -> Result<CaptureSessionList, String> {
-    let settle_ms: u64 = settle.trim().parse().map_err(|_| {
-        match lang {
-            Lang::En => "the wait is a number of milliseconds",
-            Lang::Pl => "czas oczekiwania musi być liczbą milisekund",
-        }
-        .to_owned()
-    })?;
+    let settle_ms: u64 = settle
+        .trim()
+        .parse()
+        .map_err(|_| t.t("server-invalid-settle"))?;
     // Android 17 asks, and keeps the local network from an app which doesn't have the permission.
     let allowed = tauri::call::<bool>("local_network_permission", json!({}))
         .await
@@ -363,16 +349,7 @@ async fn connect(
             if allowed {
                 error
             } else {
-                match lang {
-                    Lang::En => format!(
-                        "{error}. The app has no permission to reach the local network: allow it \
-                         in the settings of the phone"
-                    ),
-                    Lang::Pl => format!(
-                        "{error}. Aplikacja nie ma uprawnień do sieci lokalnej: włącz je w \
-                         ustawieniach telefonu"
-                    ),
-                }
+                t.t_args("server-local-network-denied", &[("error", error.into())])
             }
         })
 }
@@ -386,14 +363,14 @@ struct CaptureProps {
 /// Screen 3: the camera preview, and the capture.
 #[function_component(CaptureScreen)]
 fn capture_screen(props: &CaptureProps) -> Html {
-    let lang = use_context::<Lang>().unwrap_or_default();
-    let state = use_reducer(|| CaptureState::with_lang(lang));
+    let t = use_context::<Translator>().unwrap_or_default();
+    let state = use_reducer(|| CaptureState::with_translator(t.clone()));
     let video = use_node_ref();
 
     {
         let state = state.clone();
-        use_effect_with(lang, move |current| {
-            state.dispatch(CaptureAction::Lang(*current));
+        use_effect_with(t.clone(), move |current| {
+            state.dispatch(CaptureAction::Translator(current.clone()));
             || ()
         });
     }
@@ -425,8 +402,9 @@ fn capture_screen(props: &CaptureProps) -> Html {
         let video = video.clone();
         let options = props.options.clone();
         let on_done = props.on_done.clone();
+        let t = t.clone();
         use_effect_with((), move |()| {
-            start_capture(options, video, state, on_done, lang);
+            start_capture(options, video, state, on_done, t);
             || ()
         });
     }
@@ -464,7 +442,7 @@ fn capture_screen(props: &CaptureProps) -> Html {
         html! {
             <div class="progress">
                 <div class="bar"><div class="fill" style={format!("width: {percent}%")}></div></div>
-                <span>{ words::progress_line(lang, view, done, total, found) }</span>
+                <span>{ words::progress_line(&t, view, done, total, found) }</span>
             </div>
         }
     });
@@ -475,7 +453,7 @@ fn capture_screen(props: &CaptureProps) -> Html {
             <div class="overlay">
                 { for progress }
                 if let Some(detection) = &state.last_detection {
-                    <p class="detection">{ words::detection_line(lang, detection.index, detection.x, detection.y, detection.confidence) }</p>
+                    <p class="detection">{ words::detection_line(&t, detection.index, detection.x, detection.y, detection.confidence) }</p>
                 }
                 if let Some(camera) = &state.camera {
                     <p class="hint">{ camera.clone() }</p>
@@ -486,44 +464,32 @@ fn capture_screen(props: &CaptureProps) -> Html {
                     }) }
                 </ul>
                 <button class="danger" onclick={stop} disabled={state.stopping}>
-                    { match (lang, state.stopping) {
-                        (Lang::En, true) => "Stopping...",
-                        (Lang::En, false) => "Stop",
-                        (Lang::Pl, true) => "Zatrzymywanie...",
-                        (Lang::Pl, false) => "Zatrzymaj",
-                    } }
+                    { if state.stopping { t.t("capture-stopping") } else { t.t("capture-stop") } }
                 </button>
             </div>
             if let Some((id, aim)) = state.aim {
                 <div class="modal">
-                    <p>{ words::aim(lang, &aim) }</p>
+                    <p>{ words::aim(&t, &aim) }</p>
                     <button onclick={let reply_aim = reply_aim.clone(); Callback::from(move |_| reply_aim.emit(id))}>
-                        { match (lang, aim.reason) {
-                            (Lang::En, AimReason::Position) => "Start",
-                            (Lang::En, _) => "Continue",
-                            (Lang::Pl, AimReason::Position) => "Start",
-                            (Lang::Pl, _) => "Kontynuuj",
+                        { match aim.reason {
+                            AimReason::Position => t.t("capture-start"),
+                            _ => t.t("capture-continue"),
                         } }
                     </button>
                 </div>
             }
             if let Some((id, question)) = &state.ask {
                 <div class="modal">
-                    <p>{ words::question(lang, question) }</p>
+                    <p>{ words::question(&t, question) }</p>
                     <button onclick={let reply = reply_answer.clone(); let id = *id; Callback::from(move |_| reply.emit((id, Answer::Continue)))}>
-                        { match (lang, question) {
-                            (Lang::En, Question::RetryOrSkip { .. }) => "Try again",
-                            (Lang::En, Question::Confirm(_)) => "Continue",
-                            (Lang::Pl, Question::RetryOrSkip { .. }) => "Spróbuj ponownie",
-                            (Lang::Pl, Question::Confirm(_)) => "Kontynuuj",
+                        { match question {
+                            Question::RetryOrSkip { .. } => t.t("capture-try-again"),
+                            Question::Confirm(_) => t.t("capture-continue"),
                         } }
                     </button>
                     if let Question::RetryOrSkip { index, .. } = question {
                         <button class="secondary" onclick={let reply = reply_answer.clone(); let id = *id; Callback::from(move |_| reply.emit((id, Answer::Skip)))}>
-                            { match lang {
-                                Lang::En => format!("Skip light {index}"),
-                                Lang::Pl => format!("Pomiń lampkę {index}"),
-                            } }
+                            { t.t_args("capture-skip-light", &[("index", (*index).into())]) }
                         </button>
                     }
                 </div>
@@ -534,7 +500,7 @@ fn capture_screen(props: &CaptureProps) -> Html {
                     <button onclick={
                         let (on_done, outcome) = (props.on_done.clone(), outcome.clone());
                         Callback::from(move |_| on_done.emit(outcome.clone()))
-                    }>{"OK"}</button>
+                    }>{ t.t("capture-ok") }</button>
                 </div>
             }
         </div>
@@ -551,27 +517,28 @@ fn start_capture(
     video: NodeRef,
     state: UseReducerHandle<CaptureState>,
     on_done: Callback<Outcome>,
-    lang: Lang,
+    t: Translator,
 ) {
     use std::{cell::RefCell, rc::Rc};
     let camera: Rc<RefCell<Option<camera::Camera>>> = Rc::default();
     let handler_state = state.clone();
-    let no_video = match lang {
-        Lang::En => "there is no video element",
-        Lang::Pl => "brak elementu wideo",
-    };
     let channel = tauri::capture_channel(move |message| match message {
         CaptureMessage::Event(event) => handler_state.dispatch(CaptureAction::Event(event)),
         CaptureMessage::Request { id, request } => match request {
             Request::OpenCamera => {
-                let (video, camera, state) = (video.clone(), camera.clone(), handler_state.clone());
+                let (video, camera, state, t) = (
+                    video.clone(),
+                    camera.clone(),
+                    handler_state.clone(),
+                    t.clone(),
+                );
                 spawn_local(async move {
                     let Some(element) = video.cast::<web_sys::HtmlVideoElement>() else {
-                        reply(id, Reply::Camera(Err(no_video.to_owned()))).await;
+                        reply(id, Reply::Camera(Err(t.t("capture-no-video")))).await;
                         return;
                     };
                     let previous = camera.borrow_mut().take();
-                    match camera::open(&element, previous.as_ref(), lang).await {
+                    match camera::open(&element, previous.as_ref(), &t).await {
                         Ok((opened, info)) => {
                             *camera.borrow_mut() = Some(opened);
                             state.dispatch(CaptureAction::Camera(info.description.clone()));
@@ -582,13 +549,13 @@ fn start_capture(
                 });
             }
             Request::TakePicture => {
-                let video = video.clone();
+                let (video, t) = (video.clone(), t.clone());
                 spawn_local(async move {
                     let Some(element) = video.cast::<web_sys::HtmlVideoElement>() else {
-                        reply(id, Reply::Failed(no_video.to_owned())).await;
+                        reply(id, Reply::Failed(t.t("capture-no-video"))).await;
                         return;
                     };
-                    match camera::grab(&element, lang).await {
+                    match camera::grab(&element, &t).await {
                         Ok((data, width, height)) => {
                             let sent = tauri::call::<bool>(
                                 "capture_picture",
@@ -644,7 +611,7 @@ struct ResultProps {
 #[function_component(ResultScreen)]
 fn result_screen(props: &ResultProps) -> Html {
     use webapi_model::capture::CaptureSessionStatus;
-    let lang = use_context::<Lang>().unwrap_or_default();
+    let t = use_context::<Translator>().unwrap_or_default();
     let status = use_state(|| None::<Result<CaptureSessionStatus, String>>);
     let result = use_state(|| None::<Result<ResultOutcome, String>>);
     let applied = use_state(|| None::<Result<Vec<String>, String>>);
@@ -667,9 +634,9 @@ fn result_screen(props: &ResultProps) -> Html {
     }
 
     let apply = {
-        let (id, applied, busy) = (props.id.clone(), applied.clone(), busy.clone());
+        let (id, applied, busy, t) = (props.id.clone(), applied.clone(), busy.clone(), t.clone());
         Callback::from(move |_| {
-            let (id, applied, busy) = (id.clone(), applied.clone(), busy.clone());
+            let (id, applied, busy, t) = (id.clone(), applied.clone(), busy.clone(), t.clone());
             busy.set(true);
             spawn_local(async move {
                 let outcome = tauri::call::<webapi_model::capture::ReplacePointsResponse>(
@@ -677,7 +644,7 @@ fn result_screen(props: &ResultProps) -> Html {
                     json!({ "id": id }),
                 )
                 .await
-                .map(|replaced| words::applied(lang, &replaced));
+                .map(|replaced| words::applied(&t, &replaced));
                 applied.set(Some(outcome));
                 busy.set(false);
             });
@@ -689,23 +656,18 @@ fn result_screen(props: &ResultProps) -> Html {
     };
 
     let positions = match &*result {
-        None => {
-            html! { <p>{ match lang { Lang::En => "Computing the positions...", Lang::Pl => "Obliczanie pozycji..." } }</p> }
-        }
+        None => html! { <p>{ t.t("result-computing") }</p> },
         Some(Err(error)) => html! { <p class="error">{ error.clone() }</p> },
         Some(Ok(ResultOutcome::MissingViews(views))) => html! {
-            <p class="error">{ words::missing_views(lang, views) }</p>
+            <p class="error">{ words::missing_views(&t, views) }</p>
         },
         Some(Ok(ResultOutcome::NotAvailable(why))) => html! {
-            <p class="error">{ match lang {
-                Lang::En => format!("The positions cannot be computed yet: {why}"),
-                Lang::Pl => format!("Nie można jeszcze obliczyć pozycji: {why}"),
-            } }</p>
+            <p class="error">{ t.t_args("result-not-available", &[("reason", why.into())]) }</p>
         },
         Some(Ok(ResultOutcome::Positions(points))) => {
             let missing = points.iter().filter(|p| **p == (-1.0, -1.0, -1.0)).count();
             html! {
-                <p>{ words::positions_summary(lang, points.len() - missing, missing) }</p>
+                <p>{ words::positions_summary(&t, points.len() - missing, missing) }</p>
             }
         }
     };
@@ -713,19 +675,16 @@ fn result_screen(props: &ResultProps) -> Html {
 
     html! {
         <div class="screen">
-            <h1>{ match lang {
-                Lang::En => format!("Session {}", props.id),
-                Lang::Pl => format!("Sesja {}", props.id),
-            } }</h1>
+            <h1>{ t.t_args("result-title", &[("id", props.id.as_str().into())]) }</h1>
             {
                 match &*status {
-                    None => html! { <p>{ match lang { Lang::En => "Reading the session...", Lang::Pl => "Wczytywanie sesji..." } }</p> },
+                    None => html! { <p>{ t.t("result-reading") }</p> },
                     Some(Err(error)) => html! { <p class="error">{ error.clone() }</p> },
                     Some(Ok(status)) => html! {
                         <ul class="views">
                             { for status.views.iter().map(|view| {
                                 let line = words::view_result_line(
-                                    lang,
+                                    &t,
                                     status.light_count,
                                     view.completed.as_ref().map(|c| (c.detected, c.skipped, c.rejected)),
                                 );
@@ -734,10 +693,10 @@ fn result_screen(props: &ResultProps) -> Html {
                                 let on_go = props.on_go.clone();
                                 html! {
                                     <li>
-                                        <strong>{ words::view_label(lang, name) }</strong>{ format!(": {line}") }
+                                        <strong>{ words::view_label(&t, name) }</strong>{ format!(": {line}") }
                                         if view.completed.is_some() {
                                             <button class="secondary" onclick={Callback::from(move |_| on_go.emit(Screen::Review { id: id.clone(), view: name }))}>
-                                                { match lang { Lang::En => "Review", Lang::Pl => "Przejrzyj" } }
+                                                { t.t("result-review") }
                                             </button>
                                         }
                                     </li>
@@ -748,12 +707,7 @@ fn result_screen(props: &ResultProps) -> Html {
                 }
             }
             { positions }
-            <button onclick={apply} disabled={!can_apply}>
-                { match lang {
-                    Lang::En => "Apply: make these the active points",
-                    Lang::Pl => "Zastosuj: ustaw jako aktywne punkty",
-                } }
-            </button>
+            <button onclick={apply} disabled={!can_apply}>{ t.t("result-apply") }</button>
             if let Some(outcome) = &*applied {
                 {
                     match outcome {
@@ -762,9 +716,7 @@ fn result_screen(props: &ResultProps) -> Html {
                     }
                 }
             }
-            <button class="secondary" onclick={back}>
-                { match lang { Lang::En => "Back to the sessions", Lang::Pl => "Powrót do sesji" } }
-            </button>
+            <button class="secondary" onclick={back}>{ t.t("result-back") }</button>
         </div>
     }
 }

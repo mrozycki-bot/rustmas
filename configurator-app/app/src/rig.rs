@@ -11,7 +11,7 @@ use std::{
 };
 
 use rustmas_capture_driver::{Aim, Answer, CameraInfo, Event, Question, Rig, Shot};
-use rustmas_configurator_app_bridge::{CaptureMessage, Lang, Reply, Request};
+use rustmas_configurator_app_bridge::{CaptureMessage, Reply, Request, Translator};
 use tokio::{
     sync::oneshot,
     time::{Instant, sleep_until},
@@ -102,7 +102,7 @@ pub struct AppRig<M, D> {
     device: D,
     /// Takes the pictures instead of the web view.
     native: Option<std::sync::Arc<dyn NativeCamera>>,
-    lang: Lang,
+    translator: Translator,
 }
 
 impl<M: Messages, D: Device> AppRig<M, D> {
@@ -111,7 +111,7 @@ impl<M: Messages, D: Device> AppRig<M, D> {
         pending: std::sync::Arc<Pending>,
         device: D,
         native: Option<std::sync::Arc<dyn NativeCamera>>,
-        lang: Lang,
+        translator: Translator,
     ) -> Self {
         device.keep_screen_on(true);
         Self {
@@ -119,7 +119,7 @@ impl<M: Messages, D: Device> AppRig<M, D> {
             pending,
             device,
             native,
-            lang,
+            translator,
         }
     }
 
@@ -156,13 +156,6 @@ impl Drop for Forget<'_> {
     }
 }
 
-fn gone(lang: Lang) -> &'static str {
-    match lang {
-        Lang::En => "the app does not answer anymore",
-        Lang::Pl => "aplikacja przestała odpowiadać",
-    }
-}
-
 impl<M: Messages, D: Device> Rig for AppRig<M, D> {
     async fn open_camera(&mut self) -> Result<CameraInfo, String> {
         if let Some(native) = self.native.clone() {
@@ -176,7 +169,7 @@ impl<M: Messages, D: Device> Rig for AppRig<M, D> {
         {
             Some(Incoming::Reply(Reply::Camera(result))) => result,
             Some(Incoming::Reply(Reply::Failed(reason))) => Err(reason),
-            _ => Err(gone(self.lang).to_owned()),
+            _ => Err(self.translator.t("error-app-gone")),
         }
     }
 
@@ -200,7 +193,7 @@ impl<M: Messages, D: Device> Rig for AppRig<M, D> {
                 height,
             }) => self.shot(bytes, width, height),
             Some(Incoming::Reply(Reply::Failed(reason))) => Err(reason),
-            _ => Err(gone(self.lang).to_owned()),
+            _ => Err(self.translator.t("error-app-gone")),
         }
     }
 
@@ -208,7 +201,7 @@ impl<M: Messages, D: Device> Rig for AppRig<M, D> {
         match self.request(Request::Aim(request), None).await {
             Some(Incoming::Reply(Reply::Aimed(result))) => result,
             Some(Incoming::Reply(Reply::Failed(reason))) => Err(reason),
-            _ => Err(gone(self.lang).to_owned()),
+            _ => Err(self.translator.t("error-app-gone")),
         }
     }
 
@@ -216,7 +209,7 @@ impl<M: Messages, D: Device> Rig for AppRig<M, D> {
         match self.request(Request::Ask(question), None).await {
             Some(Incoming::Reply(Reply::Answer(answer))) => Ok(answer),
             Some(Incoming::Reply(Reply::Failed(reason))) => Err(reason),
-            _ => Err(gone(self.lang).to_owned()),
+            _ => Err(self.translator.t("error-app-gone")),
         }
     }
 
@@ -235,21 +228,17 @@ impl<M: Messages, D: Device> Rig for AppRig<M, D> {
 impl<M: Messages, D: Device> AppRig<M, D> {
     /// A picture, once its size is known to be what was said.
     fn shot(&self, bytes: Vec<u8>, width: u32, height: u32) -> Result<Shot, String> {
-        let size = jpeg::size(&bytes).ok_or(match self.lang {
-            Lang::En => "the picture is not a JPEG",
-            Lang::Pl => "zdjęcie nie jest plikiem JPEG",
-        })?;
+        let size = jpeg::size(&bytes).ok_or_else(|| self.translator.t("error-picture-not-jpeg"))?;
         if size != (width, height) {
-            return Err(match self.lang {
-                Lang::En => format!(
-                    "the picture is {}x{}, not the {width}x{height} that was said",
-                    size.0, size.1
-                ),
-                Lang::Pl => format!(
-                    "zdjęcie ma rozmiar {}x{}, a nie podane {width}x{height}",
-                    size.0, size.1
-                ),
-            });
+            return Err(self.translator.t_args(
+                "error-picture-wrong-size",
+                &[
+                    ("actualWidth", size.0.into()),
+                    ("actualHeight", size.1.into()),
+                    ("expectedWidth", width.into()),
+                    ("expectedHeight", height.into()),
+                ],
+            ));
         }
         Ok(Shot {
             picture: bytes,

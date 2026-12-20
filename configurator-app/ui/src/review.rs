@@ -2,7 +2,7 @@
 //! detections (a reflection, something which moved) and to take a rejection back.
 
 use js_sys::{Array, Uint8Array};
-use rustmas_configurator_app_bridge::Lang;
+use rustmas_configurator_app_bridge::Translator;
 use serde_json::json;
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{Blob, BlobPropertyBag, Element, PointerEvent, Url, WheelEvent};
@@ -70,7 +70,7 @@ fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
 
 #[function_component(Review)]
 pub fn review(props: &ReviewProps) -> Html {
-    let lang = use_context::<Lang>().unwrap_or_default();
+    let t = use_context::<Translator>().unwrap_or_default();
     let data = use_state(|| None::<Result<Loaded, String>>);
     let viewport = use_mut_ref(|| Viewport {
         scale: 1.0,
@@ -127,7 +127,7 @@ pub fn review(props: &ReviewProps) -> Html {
     // Rejecting or restoring, with the attempt which was looked at.
     let change = {
         let (id, view) = (props.id.clone(), props.view);
-        let (data, notice) = (data.clone(), notice.clone());
+        let (data, notice, t) = (data.clone(), notice.clone(), t.clone());
         let fit = fit.clone();
         Callback::from(move |change: Change| {
             let Some(Ok(loaded)) = &*data else { return };
@@ -136,7 +136,13 @@ pub fn review(props: &ReviewProps) -> Html {
                 Change::Reject(index) => ("view_reject", index),
                 Change::Restore(index) => ("view_restore", index),
             };
-            let (id, data, notice, fit) = (id.clone(), data.clone(), notice.clone(), fit.clone());
+            let (id, data, notice, fit, t) = (
+                id.clone(),
+                data.clone(),
+                notice.clone(),
+                fit.clone(),
+                t.clone(),
+            );
             spawn_local(async move {
                 let result = tauri::call::<CaptureViewDetections>(
                     command,
@@ -155,13 +161,7 @@ pub fn review(props: &ReviewProps) -> Html {
                     }
                     Err(error) if error.contains("HTTP 409") => {
                         // The view has been redone meanwhile: what was looked at is outdated.
-                        notice.set(Some(
-                            match lang {
-                                Lang::En => "The view has been captured again meanwhile; the new detections are shown",
-                                Lang::Pl => "W międzyczasie ten widok został nagrany ponownie; wyświetlono nowe wykrycia",
-                            }
-                            .to_owned(),
-                        ));
+                        notice.set(Some(t.t("review-outdated")));
                         let loaded = load(id, view).await;
                         data.set(Some(loaded));
                         fit.emit(());
@@ -323,9 +323,7 @@ pub fn review(props: &ReviewProps) -> Html {
 
     let view = *viewport.borrow();
     let body = match &*data {
-        None => {
-            html! { <p>{ match lang { Lang::En => "Loading the picture...", Lang::Pl => "Wczytywanie zdjęcia..." } }</p> }
-        }
+        None => html! { <p>{ t.t("review-loading") }</p> },
         Some(Err(error)) => html! { <p class="error">{ error.clone() }</p> },
         Some(Ok(loaded)) => {
             let (width, height) = (loaded.detections.width, loaded.detections.height);
@@ -370,7 +368,7 @@ pub fn review(props: &ReviewProps) -> Html {
                 .count();
             let rejected = lights.iter().filter(|l| l.rejected).count();
             let missing = lights.iter().filter(|l| !l.detected && !l.skipped).count();
-            words::review_counts(lang, found, missing, rejected)
+            words::review_counts(&t, found, missing, rejected)
         }
         _ => String::new(),
     };
@@ -378,17 +376,14 @@ pub fn review(props: &ReviewProps) -> Html {
     html! {
         <div class="review">
             <div class="toolbar">
-                <button class="secondary" onclick={back}>{ match lang { Lang::En => "Back", Lang::Pl => "Wstecz" } }</button>
-                <strong>{ words::review_view_heading(lang, props.view) }</strong>
+                <button class="secondary" onclick={back}>{ t.t("review-back") }</button>
+                <strong>{ words::review_view_heading(&t, props.view) }</strong>
                 <span>{ counts }</span>
                 <button class="secondary" onclick={zoom_button(0.8)}>{"-"}</button>
                 <button class="secondary" onclick={zoom_button(1.25)}>{"+"}</button>
             </div>
             { body }
-            <p class="hint">{ match lang {
-                Lang::En => "Green: found. Red: not found. Crossed: rejected. Tap a green ring to reject that detection (a reflection, something which moved), tap a crossed one to take it back.",
-                Lang::Pl => "Zielone: wykryte. Czerwone: niewykryte. Przekreślone: odrzucone. Stuknij zielony okrąg, aby odrzucić wykrycie (np. odbicie lub ruch), lub przekreślony, aby je przywrócić.",
-            } }</p>
+            <p class="hint">{ t.t("review-hint") }</p>
             if let Some(message) = &*notice { <p class="error">{ message.clone() }</p> }
         </div>
     }

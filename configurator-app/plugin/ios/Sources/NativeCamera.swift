@@ -54,27 +54,12 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
   }
   private var waiting: Waiting?
 
-  private static func isPolish() -> Bool {
-    for tag in Locale.preferredLanguages {
-      let primary = tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).first?.lowercased()
-      if primary == "pl" { return true }
-      if primary == "en" { return false }
-    }
-    return false
-  }
-
-  private static func msg(_ en: String, _ pl: String) -> String {
-    isPolish() ? pl : en
-  }
-
   /// Asks for the permission if needed, opens the camera and shows the preview in the web
   /// view's superview, behind it.
   func open(webView: WKWebView?, completion: @escaping (Result<CameraOpened, Error>) -> Void) {
     AVCaptureDevice.requestAccess(for: .video) { granted in
       guard granted else {
-        completion(.failure(CameraFailure(message: NativeCamera.msg(
-          "The camera is not allowed. Allow the camera for this app in the settings of the phone (Settings, Rustmas Configurator, Camera), then try again",
-          "Brak uprawnień do aparatu. Zezwól tej aplikacji na dostęp do aparatu w ustawieniach telefonu (Ustawienia, Konfigurator Rustmas, Aparat), a następnie spróbuj ponownie"))))
+        completion(.failure(CameraFailure(message: "camera_permission_denied:ios")))
         return
       }
       self.queue.async {
@@ -94,16 +79,14 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     guard
       let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
         ?? AVCaptureDevice.default(for: .video)
-    else {
-      throw CameraFailure(message: NativeCamera.msg("this device has no camera", "to urządzenie nie ma aparatu"))
-    }
+    else { throw CameraFailure(message: "no_camera") }
     self.device = device
 
     session.beginConfiguration()
     session.sessionPreset = session.canSetSessionPreset(.hd1920x1080) ? .hd1920x1080 : .high
     let input = try AVCaptureDeviceInput(device: device)
     guard session.canAddInput(input) else {
-      throw CameraFailure(message: NativeCamera.msg("the camera cannot be used", "nie można użyć aparatu"))
+      throw CameraFailure(message: "camera_cannot_be_used")
     }
     session.addInput(input)
     let output = AVCaptureVideoDataOutput()
@@ -111,7 +94,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     output.alwaysDiscardsLateVideoFrames = true
     output.setSampleBufferDelegate(self, queue: queue)
     guard session.canAddOutput(output) else {
-      throw CameraFailure(message: NativeCamera.msg("the camera cannot deliver frames", "aparat nie może dostarczać klatek"))
+      throw CameraFailure(message: "camera_cannot_deliver_frames")
     }
     session.addOutput(output)
     self.output = output
@@ -207,7 +190,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
   func take(completion: @escaping (Result<CameraShot, Error>) -> Void) {
     queue.async {
       guard self.session.isRunning else {
-        completion(.failure(CameraFailure(message: NativeCamera.msg("the camera is not open", "aparat nie jest otwarty"))))
+        completion(.failure(CameraFailure(message: "camera_not_open")))
         return
       }
       let wait = Waiting(since: CMClockGetTime(CMClockGetHostTimeClock()), completion: completion)
@@ -216,10 +199,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         if !wait.done {
           wait.done = true
           if self.waiting === wait { self.waiting = nil }
-          let seconds = Int(NativeCamera.frameTimeoutSeconds)
-          completion(.failure(CameraFailure(message: NativeCamera.msg(
-            "the next frame took more than \(seconds) seconds",
-            "oczekiwanie na kolejną klatkę przekroczyło \(seconds) s"))))
+          completion(.failure(CameraFailure(message: "frame_timeout:\(Int(NativeCamera.frameTimeoutSeconds))")))
         }
       }
     }
@@ -235,7 +215,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     wait.done = true
     waiting = nil
     guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-      wait.completion(.failure(CameraFailure(message: NativeCamera.msg("the frame has no picture", "klatka nie zawiera obrazu"))))
+      wait.completion(.failure(CameraFailure(message: "frame_has_no_picture")))
       return
     }
     var image = CIImage(cvPixelBuffer: buffer)
@@ -251,7 +231,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption:
           NativeCamera.jpegQuality])
     else {
-      wait.completion(.failure(CameraFailure(message: NativeCamera.msg("the picture could not be encoded", "nie udało się zakodować zdjęcia"))))
+      wait.completion(.failure(CameraFailure(message: "picture_encode_failed")))
       return
     }
     wait.completion(.success(CameraShot(
@@ -262,7 +242,7 @@ final class NativeCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
   func stop() {
     if let wait = waiting, !wait.done {
       wait.done = true
-      wait.completion(.failure(CameraFailure(message: NativeCamera.msg("the camera was closed", "aparat został zamknięty"))))
+      wait.completion(.failure(CameraFailure(message: "camera_closed")))
     }
     waiting = nil
     if session.isRunning { session.stopRunning() }
