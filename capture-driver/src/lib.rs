@@ -24,7 +24,7 @@ mod tests;
 
 #[cfg(feature = "runtime")]
 pub use {
-    api::{ApiResult, Backend, Failure, SHORT_RETRIES, explain, failure, retry},
+    api::{ApiResult, Backend, Failure, PendingUpload, SHORT_RETRIES, explain, failure, retry},
     cancel::Cancel,
     capture::{Capture, Rig, Shot, Stop},
 };

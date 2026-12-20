@@ -446,3 +446,95 @@ async fn structured_api_errors_are_parsed_and_unknown_codes_ignored() {
         }
     );
 }
+
+#[tokio::test]
+async fn start_upload_light_resolves_on_headers_before_body_finishes() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let (release_body, wait_release) = tokio::sync::oneshot::channel::<()>();
+    let (header_tx, mut header_rx) = mpsc::unbounded_channel::<String>();
+
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut data = Vec::new();
+        let mut chunk = [0u8; 1024];
+        let (head, start, length) = loop {
+            if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                let head = String::from_utf8_lossy(&data[..end]).to_ascii_lowercase();
+                let length: usize = head
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length:"))
+                    .map(|value| value.trim().parse().unwrap())
+                    .unwrap_or(0);
+                break (head, end + 4, length);
+            }
+            let n = socket.read(&mut chunk).await.unwrap();
+            data.extend_from_slice(&chunk[..n]);
+        };
+        while data.len() < start + length {
+            let n = socket.read(&mut chunk).await.unwrap();
+            data.extend_from_slice(&chunk[..n]);
+        }
+        let _ = header_tx.send(head);
+
+        // Flush 200 OK headers + X-Lights-Ready + leading whitespace chunk immediately.
+        let head_out = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "Content-Type: application/json\r\n",
+            "X-Lights-Ready: true\r\n",
+            "Transfer-Encoding: chunked\r\n",
+            "Connection: close\r\n\r\n",
+            "1\r\n \r\n"
+        );
+        socket.write_all(head_out.as_bytes()).await.unwrap();
+        socket.flush().await.unwrap();
+
+        // Hold the JSON body until the test explicitly releases it.
+        let _ = wait_release.await;
+        let body = format!("{:x}\r\n{STEP}\r\n0\r\n\r\n", STEP.len());
+        socket.write_all(body.as_bytes()).await.unwrap();
+        socket.shutdown().await.ok();
+    });
+
+    let client = CaptureClient::new(url).unwrap();
+    let pending = client
+        .start_upload_light("1", CaptureView::Front, 0, CapturePicture::Off, Some(1), vec![1, 2])
+        .await
+        .unwrap();
+
+    // Headers arrived before the body was released!
+    assert!(pending.lights_ready());
+    let req_headers = header_rx.recv().await.unwrap();
+    assert!(req_headers.contains("x-early-lights: 1"), "{req_headers}");
+
+    // Now release the body and finish.
+    release_body.send(()).unwrap();
+    let response = pending.finish().await.unwrap();
+    assert_eq!(response.attempt, 3);
+    assert_eq!(response.step, CaptureStep::Reference);
+}
+
+#[tokio::test]
+async fn start_upload_light_reports_late_error_in_200_body() {
+    let (url, _requests) = server(
+        "200 OK",
+        "application/json",
+        r#" {"error":"cannot decode the JPEG picture","status":422}"#,
+    )
+    .await;
+    let client = CaptureClient::new(url).unwrap();
+    let pending = client
+        .start_upload_light("1", CaptureView::Front, 0, CapturePicture::Off, Some(1), vec![1])
+        .await
+        .unwrap();
+    assert!(!pending.lights_ready());
+    let err = pending.finish().await.unwrap_err();
+    assert_eq!(
+        err,
+        CaptureClientError::Api {
+            status: 422,
+            message: "cannot decode the JPEG picture".into(),
+            detail: None,
+        }
+    );
+}

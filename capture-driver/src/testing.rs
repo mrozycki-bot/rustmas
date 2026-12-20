@@ -23,7 +23,7 @@ use webapi_model::capture::{
 };
 
 use crate::{
-    api::{ApiResult, Backend},
+    api::{ApiResult, Backend, PendingUpload},
     cancel::Cancel,
     capture::{Capture, Rig, Shot, Stop, successor},
     types::{Aim, Answer as UserAnswer, CameraInfo, Event, Options, Question},
@@ -171,6 +171,11 @@ pub struct World {
     pub redo_pending: Vec<CaptureView>,
     /// Applies to the answer to the next on picture.
     pub after_on: Option<fn(&mut World, &mut CaptureStepResponse)>,
+    /// Simulated backend processing time after `200 OK` headers are flushed on light uploads.
+    pub processing_delay: Duration,
+    /// If set, the next light upload flushes `200 OK` with `lights_ready: true` and then fails
+    /// with this status when finishing its body.
+    pub late_error: Option<u16>,
     pub applied: usize,
     pub output: PathBuf,
     /// What was in the output file when the result was applied.
@@ -524,7 +529,28 @@ impl FakeBackend {
     }
 }
 
+pub struct FakeUpload {
+    lights_ready: bool,
+    delay: Duration,
+    result: ApiResult<CaptureStepResponse>,
+}
+
+impl PendingUpload for FakeUpload {
+    fn lights_ready(&self) -> bool {
+        self.lights_ready
+    }
+
+    async fn finish(self) -> ApiResult<CaptureStepResponse> {
+        if !self.delay.is_zero() {
+            sleep(self.delay).await;
+        }
+        self.result
+    }
+}
+
 impl Backend for FakeBackend {
+    type Upload = FakeUpload;
+
     async fn list_sessions(&self) -> ApiResult<CaptureSessionList> {
         self.call("list", "", |world| {
             Ok(CaptureSessionList {
@@ -679,7 +705,7 @@ impl Backend for FakeBackend {
         .await
     }
 
-    async fn upload_light(
+    async fn start_upload_light(
         &self,
         id: &str,
         view: CaptureView,
@@ -687,22 +713,48 @@ impl Backend for FakeBackend {
         picture: CapturePicture,
         attempt: u32,
         bytes: Vec<u8>,
-    ) -> ApiResult<CaptureStepResponse> {
+    ) -> ApiResult<FakeUpload> {
         let name = match picture {
             CapturePicture::Off => "off",
             CapturePicture::On => "on",
         };
-        self.step(name, id, |world| {
-            let step = CaptureStep::Light { index, picture };
-            let mut response = world.upload(id, view, step, attempt, &bytes)?;
-            if picture == CapturePicture::On
-                && let Some(action) = world.after_on.take()
-            {
-                action(world, &mut response);
-            }
-            Ok(response)
+        let (delay, late_error) = {
+            let mut world = self.0.borrow_mut();
+            (world.processing_delay, world.late_error.take())
+        };
+        if let Some(status) = late_error {
+            let mut world = self.0.borrow_mut();
+            world.log.push(name);
+            *world.calls.entry(name).or_default() += 1;
+            let light_count = world.session(id)?.light_count;
+            let next = successor(CaptureStep::Light { index, picture }, light_count);
+            let _ = world.show(lights_for(next));
+            // Processing fails after switching lights, so lights are no longer ready for the
+            // failed step.
+            world.ready = false;
+            return Ok(FakeUpload {
+                lights_ready: true,
+                delay,
+                result: Err(refused(status, "processing failed after headers")),
+            });
+        }
+        let response = self
+            .step(name, id, |world| {
+                let step = CaptureStep::Light { index, picture };
+                let mut response = world.upload(id, view, step, attempt, &bytes)?;
+                if picture == CapturePicture::On
+                    && let Some(action) = world.after_on.take()
+                {
+                    action(world, &mut response);
+                }
+                Ok(response)
+            })
+            .await?;
+        Ok(FakeUpload {
+            lights_ready: response.lights_ready,
+            delay,
+            result: Ok(response),
         })
-        .await
     }
 
     async fn skip_light(
@@ -1048,6 +1100,8 @@ impl Test {
             aimed: Vec::new(),
             redo_pending: Vec::new(),
             after_on: None,
+            processing_delay: Duration::ZERO,
+            late_error: None,
             applied: 0,
             output: PathBuf::new(),
             output_at_apply: None,

@@ -2,6 +2,7 @@
 //! one with only that light on, then the reference picture.
 
 use super::*;
+use crate::api::PendingUpload;
 
 /// A light whose lights can't be set for the on picture is skipped after this many attempts.
 const ON_ATTEMPTS: u32 = 3;
@@ -51,6 +52,14 @@ struct OffPicture {
     questions: u64,
 }
 
+/// A picture already taken for the next step while the previous upload was finishing on the
+/// backend.
+struct PrefetchedShot {
+    step: CaptureStep,
+    shot: Shot,
+    taken: Instant,
+}
+
 pub(super) use crate::types::Spoiled;
 
 /// Where the capture of an attempt at a view stands.
@@ -71,6 +80,10 @@ struct Steps {
     retakes: PerLight,
     /// The latest off picture.
     off: Option<OffPicture>,
+    /// Picture taken for the next step while the previous upload was finishing.
+    prefetched: Option<PrefetchedShot>,
+    /// Consecutive failures of the camera since the last successful picture.
+    camera_failures: u32,
     /// Width and height of the frames the pictures of the attempt are made from.
     size: Option<(i32, i32)>,
     setbacks: Setbacks,
@@ -123,6 +136,8 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             on_failures: PerLight::default(),
             retakes: PerLight::default(),
             off: None,
+            prefetched: None,
+            camera_failures: 0,
             size: None,
             setbacks: Setbacks::default(),
             found: 0,
@@ -167,13 +182,26 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             }
 
             // The lights have just been confirmed to show what is needed.
-            let taken = self
-                .take_picture(Instant::now() + self.options.settle)
-                .await?;
-            let Some(shot) = taken else {
-                match self.recover_camera(&mut steps).await? {
-                    Some(end) => return Ok(end),
-                    None => continue,
+            let (shot, shot_taken) = match steps.prefetched.take().filter(|p| p.step == steps.step)
+            {
+                Some(prefetched) => {
+                    steps.camera_failures = 0;
+                    (prefetched.shot, prefetched.taken)
+                }
+                None => {
+                    let taken = self
+                        .take_picture(
+                            Instant::now() + self.options.settle,
+                            &mut steps.camera_failures,
+                        )
+                        .await?;
+                    let Some(shot) = taken else {
+                        match self.recover_camera(&mut steps).await? {
+                            Some(end) => return Ok(end),
+                            None => continue,
+                        }
+                    };
+                    (shot, Instant::now())
                 }
             };
             if let Some(end) = steps.other_size(shot.size) {
@@ -187,7 +215,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
                 } => {
                     steps.off = Some(OffPicture {
                         index,
-                        taken: Instant::now(),
+                        taken: shot_taken,
                         camera_reopenings: self.camera_reopenings,
                         questions: self.questions,
                     });
@@ -203,25 +231,45 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             }
             let step = steps.step;
             let attempt = steps.attempt;
-            let result = self
-                .send(async |api: &B| match step {
-                    CaptureStep::Light {
+            let (result, next_shot) = match step {
+                CaptureStep::Light {
+                    index,
+                    picture: kind,
+                } => {
+                    self.upload_light_pipelined(
+                        &id,
+                        view,
                         index,
-                        picture: kind,
-                    } => {
-                        let picture = shot.picture.clone();
-                        api.upload_light(&id, view, index, kind, attempt, picture)
-                            .await
-                    }
-                    CaptureStep::Reference => {
-                        let picture = shot.picture.clone();
-                        api.upload_reference(&id, view, attempt, picture).await
-                    }
-                    CaptureStep::Complete => unreachable!("handled above"),
-                })
-                .await?;
+                        kind,
+                        attempt,
+                        light_count,
+                        &shot,
+                        &mut steps.camera_failures,
+                    )
+                    .await?
+                }
+                CaptureStep::Reference => {
+                    let result = self
+                        .send(async |api: &B| {
+                            let picture = shot.picture.clone();
+                            api.upload_reference(&id, view, attempt, picture).await
+                        })
+                        .await?;
+                    (result, None)
+                }
+                CaptureStep::Complete => unreachable!("handled above"),
+            };
             match result {
-                Ok(response) => self.accept(&mut steps, response),
+                Ok(response) => {
+                    self.accept(&mut steps, response);
+                    if let Some(prefetched) = next_shot
+                        && !steps.stale
+                        && steps.ready
+                        && steps.step == prefetched.step
+                    {
+                        steps.prefetched = Some(prefetched);
+                    }
+                }
                 Err(error) => match self.setback(&mut steps, &error).await? {
                     Remedy::Retry => steps.stale = true,
                     Remedy::Skip(index) => self.skip(&mut steps, index).await?,
@@ -548,22 +596,139 @@ impl<B: Backend, R: Rig> Capture<B, R> {
         Ok(Remedy::Retry)
     }
 
+    /// Uploads a light picture and, if the backend reports in the response headers that the lights
+    /// are already ready for the next step, takes the next picture while the backend finishes
+    /// processing this one.
+    #[allow(clippy::too_many_arguments)]
+    async fn upload_light_pipelined(
+        &mut self,
+        id: &str,
+        view: CaptureView,
+        index: usize,
+        kind: CapturePicture,
+        attempt: u32,
+        light_count: usize,
+        shot: &Shot,
+        camera_failures: &mut u32,
+    ) -> Result<(ApiResult<CaptureStepResponse>, Option<PrefetchedShot>), Stop> {
+        let start = self
+            .send(async |api: &B| {
+                let picture = shot.picture.clone();
+                api.start_upload_light(id, view, index, kind, attempt, picture)
+                    .await
+            })
+            .await?;
+        let pending = match start {
+            Ok(pending) => pending,
+            Err(error) => return Ok((Err(error), None)),
+        };
+        let next_step = successor(
+            CaptureStep::Light {
+                index,
+                picture: kind,
+            },
+            light_count,
+        );
+        if !pending.lights_ready() || next_step == CaptureStep::Complete {
+            let given_up = async {
+                self.interrupt.wait().await;
+                sleep(PATIENCE_AFTER_CANCEL).await;
+            };
+            let result = tokio::select! {
+                result = pending.finish() => Ok(result),
+                () = given_up => Err(Stop::Interrupted),
+            }?;
+            return Ok((result, None));
+        }
+
+        let not_before = Instant::now() + self.options.settle;
+        let (finish_res, next_res) = {
+            let interrupt = &self.interrupt;
+            let finish = async {
+                let given_up = async {
+                    interrupt.wait().await;
+                    sleep(PATIENCE_AFTER_CANCEL).await;
+                };
+                tokio::select! {
+                    result = pending.finish() => Ok(result),
+                    () = given_up => Err(Stop::Interrupted),
+                }
+            };
+            let rig = &mut self.rig;
+            let take_next = async {
+                let taken = interrupt.guard(rig.take_picture(not_before)).await?;
+                Some(taken.map(|shot| (shot, Instant::now())))
+            };
+            tokio::pin!(finish);
+            tokio::pin!(take_next);
+
+            tokio::select! {
+                next_res = &mut take_next => {
+                    let finish_res = finish.await;
+                    (finish_res, next_res)
+                }
+                finish_res = &mut finish => {
+                    let want_next = matches!(
+                        &finish_res,
+                        Ok(Ok(response))
+                            if response.attempt == attempt
+                                && response.step == next_step
+                                && response.lights_ready
+                    );
+                    let next_res = if want_next {
+                        take_next.await
+                    } else {
+                        None
+                    };
+                    (finish_res, next_res)
+                }
+            }
+        };
+        let result = finish_res?;
+        let prefetched = match next_res {
+            Some(Ok((shot, taken))) => Some(PrefetchedShot {
+                step: next_step,
+                shot,
+                taken,
+            }),
+            Some(Err(reason)) => {
+                self.report(Event::PictureFailed { reason });
+                *camera_failures += 1;
+                None
+            }
+            None => None,
+        };
+        Ok((result, prefetched))
+    }
+
     /// A picture delivered by the camera after `not_before`. `None` if the camera keeps failing.
-    async fn take_picture(&mut self, not_before: Instant) -> Result<Option<Shot>, Stop> {
-        for failures in 1..=CAMERA_FAILURES_BEFORE_REOPENING {
+    async fn take_picture(
+        &mut self,
+        not_before: Instant,
+        camera_failures: &mut u32,
+    ) -> Result<Option<Shot>, Stop> {
+        while *camera_failures < CAMERA_FAILURES_BEFORE_REOPENING {
+            if *camera_failures > 0 {
+                self.pause(Duration::from_millis(200) * *camera_failures)
+                    .await?;
+            }
             let taken = self
                 .interrupt
                 .guard(self.rig.take_picture(not_before))
                 .await
                 .ok_or(Stop::Interrupted)?;
             match taken {
-                Ok(shot) => return Ok(Some(shot)),
-                Err(reason) => self.report(Event::PictureFailed { reason }),
-            }
-            if failures < CAMERA_FAILURES_BEFORE_REOPENING {
-                self.pause(Duration::from_millis(200) * failures).await?;
+                Ok(shot) => {
+                    *camera_failures = 0;
+                    return Ok(Some(shot));
+                }
+                Err(reason) => {
+                    self.report(Event::PictureFailed { reason });
+                    *camera_failures += 1;
+                }
             }
         }
+        *camera_failures = 0;
         Ok(None)
     }
 

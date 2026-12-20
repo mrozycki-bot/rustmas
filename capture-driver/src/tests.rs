@@ -1055,3 +1055,47 @@ fn the_steps_follow_each_other() {
     );
     assert_eq!(successor(CaptureStep::Reference, 2), CaptureStep::Complete);
 }
+
+#[tokio::test(start_paused = true)]
+async fn next_picture_is_taken_while_previous_upload_is_being_processed() {
+    let test = Test::new(CaptureKind::TwoD, 3);
+    // 3 lights = 6 light uploads (3 off + 3 on) + 1 reference = 7 pictures.
+    // With 500ms backend processing per light upload and 100ms settle:
+    // - Serial would take 7 * 100ms (settle) + 6 * 500ms (processing) = 3700ms.
+    // - Pipelined hides 6 settles (for on0, off1, on1, off2, on2, ref) inside the 6 * 500ms
+    //   processing windows, taking only 1 * 100ms (first off) + 6 * 500ms = 3100ms!
+    test.world().preview_takes = Duration::ZERO;
+    test.world().processing_delay = Duration::from_millis(500);
+
+    let start = tokio::time::Instant::now();
+    let (outcome, said) = test.run().await;
+    let elapsed = start.elapsed();
+
+    assert_eq!(outcome, Ok(()), "{said}");
+    test.assert_complete(1);
+    assert!(
+        elapsed < Duration::from_millis(3300),
+        "expected pipelined capture under 3300ms, got {elapsed:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(3100),
+        "expected at least 3100ms (first settle + 6 processing windows), got {elapsed:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_error_after_early_headers_discards_prefetched_picture_and_recovers() {
+    let test = Test::new(CaptureKind::TwoD, 2);
+    test.world().processing_delay = Duration::from_millis(200);
+    test.world().late_error = Some(422);
+
+    let (outcome, said) = test.run().await;
+
+    assert_eq!(outcome, Ok(()), "{said}");
+    test.assert_complete(1);
+    assert!(
+        test.world().log.contains(&"sync"),
+        "expected sync after late error cleared lights_ready: {:?}",
+        test.world().log
+    );
+}

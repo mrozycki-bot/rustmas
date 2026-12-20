@@ -48,6 +48,13 @@ pub struct Logic {
     processing: Arc<Semaphore>,
 }
 
+/// A light upload whose lights have already been switched for the next step while the picture is
+/// still being processed.
+pub struct StartedUpload {
+    pub lights_ready: bool,
+    pub finish: tokio::sync::oneshot::Receiver<Result<CaptureStepResponse, CaptureError>>,
+}
+
 /// A request of a session, holding its lock.
 struct SessionRequest {
     lock: OwnedMutexGuard<()>,
@@ -333,6 +340,131 @@ impl Logic {
         Ok(self
             .advance(id, request.lock, light_count, attempt, step, detection)
             .await)
+    }
+
+    /// Like [`Self::upload_light`], but switches the lights for the next step before processing
+    /// the picture, so the caller can flush response headers and let the client take the next
+    /// picture while this one is processed.
+    pub async fn start_upload_light(
+        &self,
+        id: &SessionId,
+        view: CaptureView,
+        index: usize,
+        picture: CapturePicture,
+        attempt: Option<u32>,
+        bytes: web::Bytes,
+    ) -> Result<StartedUpload, CaptureError> {
+        let request = self.begin(id).await?;
+        check_view(&request.session, view)?;
+        check_index(&request.session, index)?;
+        let expected_step = CaptureStep::Light { index, picture };
+        self.expect_upload(id, &request.session, view, attempt, expected_step)?;
+        let expected_size = request.session.latest(view).and_then(|a| a.size);
+        protocol::check_picture_header(expected_size, &bytes)?;
+
+        let light_count = request.session.light_count;
+        let next = protocol::next_step(expected_step, light_count);
+        let (request, lights_ready, light_error) = match protocol::frame_for(next, light_count) {
+            None => (request, true, None),
+            Some(frame) => {
+                let pending = self.show(id, frame).await?;
+                drop(request.lock);
+                let generation = pending.generation;
+                let wait_outcome = match pending.wait().await {
+                    Ok(()) => Ok(()),
+                    Err(e) => {
+                        warn!("Capture session {id}: failed to set the lights: {e}");
+                        self.lights.report_error(generation, &e);
+                        Err(e.to_string())
+                    }
+                };
+                let fresh = self.begin(id).await?;
+                check_view(&fresh.session, view)?;
+                check_index(&fresh.session, index)?;
+                self.require_active(id)?;
+                let current = current_step(&fresh.session, view)?;
+                check_attempt(&fresh.session, view, attempt)?;
+                if current != expected_step {
+                    return Err(CaptureError::Conflict(format!(
+                        "the expected step is {current}, not {expected_step}"
+                    )));
+                }
+                let outcome = match wait_outcome {
+                    Ok(()) if self.lights.mark_ready(generation) => Ok(()),
+                    Ok(()) => Err(superseded().to_string()),
+                    Err(e) => Err(e),
+                };
+                (fresh, outcome.is_ok(), outcome.err())
+            }
+        };
+        let attempt_number = latest_number(&request.session, view)?;
+        let storage = self.storage.clone();
+        let session_id = id.clone();
+        let processing = self.processing.clone();
+        let lights = self.lights.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let _lock = request.lock;
+            let _guard = request._guard;
+            let session = request.session;
+            let result = async {
+                let permit = processing
+                    .acquire_owned()
+                    .await
+                    .map_err(|e| CaptureError::Internal(e.to_string()))?;
+                let id_for_work = session_id.clone();
+                let (step, detection) = run(move || {
+                    let _permit = permit;
+                    match picture {
+                        CapturePicture::Off => {
+                            let step = protocol::accept_off(
+                                &storage,
+                                &id_for_work,
+                                session,
+                                view,
+                                index,
+                                &bytes,
+                            )?;
+                            Ok((step, None))
+                        }
+                        CapturePicture::On => {
+                            let (detection, step) = protocol::accept_on(
+                                &storage,
+                                &id_for_work,
+                                session,
+                                view,
+                                index,
+                                &bytes,
+                            )?;
+                            let detection = CaptureDetection {
+                                index,
+                                x: detection.inner.0,
+                                y: detection.inner.1,
+                                confidence: detection.confidence,
+                            };
+                            Ok((step, Some(detection)))
+                        }
+                    }
+                })
+                .await?;
+                Ok(CaptureStepResponse {
+                    attempt: attempt_number,
+                    step,
+                    lights_ready,
+                    light_error,
+                    detection,
+                })
+            }
+            .await;
+            if result.is_err() {
+                lights.clear_ready(&session_id);
+            }
+            let _ = tx.send(result);
+        });
+        Ok(StartedUpload {
+            lights_ready,
+            finish: rx,
+        })
     }
 
     /// Records a light as not detected and moves on to the next one.

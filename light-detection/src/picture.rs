@@ -104,6 +104,56 @@ pub fn detect_format(bytes: &[u8]) -> Result<PictureFormat, PictureError> {
     }
 }
 
+/// Checks a JPEG or PNG picture's headers and returns its format and EXIF-oriented dimensions,
+/// without decoding its pixels.
+pub fn inspect_picture(bytes: &[u8]) -> Result<(PictureFormat, (u32, u32)), PictureError> {
+    let format = detect_format(bytes)?;
+    let undecodable = |error: ImageError| PictureError::Undecodable {
+        format,
+        reason: error.to_string(),
+    };
+    match format {
+        PictureFormat::Jpeg => {
+            let mut decoder = JpegDecoder::new(Cursor::new(bytes)).map_err(undecodable)?;
+            let size = decoder.dimensions();
+            check_size(size)?;
+            if !jpeg_has_end_marker(bytes) {
+                return Err(PictureError::Undecodable {
+                    format,
+                    reason: "the data ends before the end of the picture".to_owned(),
+                });
+            }
+            let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+            Ok((format, oriented_size(size, orientation)))
+        }
+        PictureFormat::Png => {
+            if let Some(size) = png_header_size(bytes) {
+                check_size(size)?;
+            }
+            let mut limits = Limits::no_limits();
+            limits.max_image_width = Some(MAX_PICTURE_SIDE);
+            limits.max_image_height = Some(MAX_PICTURE_SIDE);
+            limits.max_alloc = Some(MAX_PNG_ALLOCATION);
+            let mut decoder =
+                PngDecoder::with_limits(Cursor::new(bytes), limits).map_err(undecodable)?;
+            let size = decoder.dimensions();
+            check_size(size)?;
+            let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+            Ok((format, oriented_size(size, orientation)))
+        }
+    }
+}
+
+fn oriented_size((width, height): (u32, u32), orientation: Orientation) -> (u32, u32) {
+    match orientation {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => (height, width),
+        _ => (width, height),
+    }
+}
+
 /// Decodes a JPEG or PNG picture to RGB, with the EXIF orientation applied.
 ///
 /// The orientation applied is not always the one OpenCV applies. Known cases:

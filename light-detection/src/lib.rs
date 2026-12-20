@@ -30,7 +30,7 @@ pub use detect::{
 pub use image::{GrayImage, Luma, Rgb, RgbImage};
 pub use picture::{
     MAX_PICTURE_SIDE, PictureError, PictureFormat, decode_picture, detect_format, encode_gray_jpeg,
-    encode_jpeg,
+    encode_jpeg, inspect_picture,
 };
 
 /// A value together with how sure we are about it. A value is trusted when its confidence is

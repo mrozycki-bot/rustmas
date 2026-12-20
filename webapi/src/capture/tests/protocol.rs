@@ -1576,3 +1576,84 @@ async fn debug_images_are_kept_if_asked_for() {
         image::load_from_memory(&bytes).unwrap();
     }
 }
+
+#[actix_web::test]
+async fn early_lights_uploads_flush_headers_and_handle_errors() {
+    let dir = TestDir::new();
+    let backend = Backend::start(&dir).await;
+    let session = backend.create("2d", 2).await;
+    backend.start_view(&session, "front").await;
+
+    let client = reqwest::Client::new();
+    let base = format!("http://{}/capture/sessions/{session}/views/front", backend.address);
+
+    // Pre-validation errors still return 415/422 before touching the lights.
+    let bad = client
+        .post(format!("{base}/lights/0/off/"))
+        .header("X-Early-Lights", "1")
+        .body(b"not a picture".to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 415);
+    assert_eq!(backend.status(&session).await["lights_ready"], true);
+
+    let mut truncated = jpeg(None);
+    truncated.truncate(truncated.len() / 2);
+    let bad = client
+        .post(format!("{base}/lights/0/off/"))
+        .header("X-Early-Lights", "1")
+        .body(truncated)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 422);
+    assert_eq!(backend.status(&session).await["lights_ready"], true);
+
+    // Valid off upload returns 200 OK with X-Lights-Ready: true and normal JSON body.
+    let resp = client
+        .post(format!("{base}/lights/0/off/"))
+        .header("X-Early-Lights", "1")
+        .body(jpeg(None))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers().get("x-lights-ready").and_then(|v| v.to_str().ok()),
+        Some("true")
+    );
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["step"], light(0, "on"));
+    assert_eq!(body["lights_ready"], true);
+
+    // Valid on upload returns 200 OK with X-Lights-Ready: true and detection in body.
+    let resp = client
+        .post(format!("{base}/lights/0/on/"))
+        .header("X-Early-Lights", "1")
+        .body(jpeg(Some((50, 50))))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers().get("x-lights-ready").and_then(|v| v.to_str().ok()),
+        Some("true")
+    );
+    let body: Value = resp.json().await.unwrap();
+    assert_eq!(body["step"], light(1, "off"));
+    assert_eq!(body["lights_ready"], true);
+    assert!(body["detection"]["confidence"].as_f64().unwrap() > 0.3);
+
+    // Wrong resolution is caught before switching lights.
+    let other_size = encoded(&image::RgbImage::new(8, 8), ImageFormat::Png);
+    let bad = client
+        .post(format!("{base}/lights/1/off/"))
+        .header("X-Early-Lights", "1")
+        .body(other_size)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 422);
+    assert_eq!(backend.status(&session).await["lights_ready"], true);
+}

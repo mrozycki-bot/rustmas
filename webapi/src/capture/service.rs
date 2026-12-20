@@ -202,21 +202,91 @@ async fn sync(path: web::Path<(String, String)>, capture: Capture) -> HttpRespon
     .await
 }
 
+/// Header sent by clients that want `200 OK` headers flushed as soon as the lights for the next
+/// step have been switched, while the uploaded picture is still being processed.
+const EARLY_LIGHTS_HEADER: &str = "x-early-lights";
+const LIGHTS_READY_HEADER: &str = "x-lights-ready";
+
+fn wants_early_lights(request: &HttpRequest) -> bool {
+    request
+        .headers()
+        .get(EARLY_LIGHTS_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"))
+}
+
 async fn upload_light(
     path: web::Path<(String, String, String)>,
     kind: CapturePicture,
     attempt: Attempt,
     bytes: Result<web::Bytes, CaptureError>,
+    early_lights: bool,
     capture: Capture,
 ) -> HttpResponse {
-    change(async move {
+    if !early_lights {
+        return change(async move {
+            let (id, view, index) = light_path(&path.0, &path.1, &path.2)?;
+            let attempt = attempt?;
+            capture
+                .upload_light(&id, view, index, kind, attempt, bytes?)
+                .await
+        })
+        .await;
+    }
+    let started = requests::detached(async move {
         let (id, view, index) = light_path(&path.0, &path.1, &path.2)?;
         let attempt = attempt?;
         capture
-            .upload_light(&id, view, index, kind, attempt, bytes?)
+            .start_upload_light(&id, view, index, kind, attempt, bytes?)
             .await
     })
     .await
+    .map_err(CaptureError::Internal)
+    .and_then(|result| result);
+
+    match started {
+        Err(error) => error_response(&error),
+        Ok(started) => HttpResponse::Ok()
+            .content_type("application/json")
+            .insert_header((
+                LIGHTS_READY_HEADER,
+                if started.lights_ready {
+                    "true"
+                } else {
+                    "false"
+                },
+            ))
+            .insert_header(("X-Accel-Buffering", "no"))
+            .streaming(async_stream::stream! {
+                // Flush headers immediately through Actix-web and any reverse proxy.
+                yield Ok::<web::Bytes, actix_web::Error>(web::Bytes::from_static(b" "));
+                let body = match started.finish.await {
+                    Ok(Ok(response)) => serde_json::to_vec(&response).unwrap_or_else(|e| {
+                        serde_json::json!({ "error": e.to_string(), "status": 500 })
+                            .to_string()
+                            .into_bytes()
+                    }),
+                    Ok(Err(error)) => {
+                        if error.status() == StatusCode::INTERNAL_SERVER_ERROR {
+                            error!("{error}");
+                        }
+                        serde_json::json!({
+                            "error": error.to_string(),
+                            "status": error.status().as_u16(),
+                        })
+                        .to_string()
+                        .into_bytes()
+                    }
+                    Err(_) => serde_json::json!({
+                        "error": "the request failed unexpectedly, see the log of the backend",
+                        "status": 500,
+                    })
+                    .to_string()
+                    .into_bytes(),
+                };
+                yield Ok(web::Bytes::from(body));
+            }),
+    }
 }
 
 #[post("/sessions/{id}/views/{view}/lights/{index}/off/")]
@@ -227,12 +297,14 @@ async fn upload_off(
     body: Body,
     capture: Capture,
 ) -> HttpResponse {
+    let early_lights = wants_early_lights(&request);
     let bytes = picture_body(&request, body);
     upload_light(
         path,
         CapturePicture::Off,
         named_attempt(query),
         bytes,
+        early_lights,
         capture,
     )
     .await
@@ -246,12 +318,14 @@ async fn upload_on(
     body: Body,
     capture: Capture,
 ) -> HttpResponse {
+    let early_lights = wants_early_lights(&request);
     let bytes = picture_body(&request, body);
     upload_light(
         path,
         CapturePicture::On,
         named_attempt(query),
         bytes,
+        early_lights,
         capture,
     )
     .await

@@ -7,7 +7,7 @@
 use lightfx::{Color, Frame};
 use rustmas_light_detection::{
     Detection, NOT_DETECTED, PictureError, PictureFormat, RgbImage, decode_picture, detect_format,
-    detect_light, detect_light_with_stages, encode_jpeg, mark_light, to_grayscale,
+    detect_light, detect_light_with_stages, encode_jpeg, inspect_picture, mark_light, to_grayscale,
 };
 use webapi_model::capture::{CapturePicture, CaptureStep, CaptureView};
 
@@ -22,6 +22,46 @@ const ALL_LIGHTS_BRIGHTNESS: u8 = 128;
 /// All lights on, for positioning the camera and for the reference picture.
 pub fn all_lights(light_count: usize) -> Frame {
     Frame::new(light_count, Color::gray(ALL_LIGHTS_BRIGHTNESS))
+}
+
+/// What step follows when `step` is accepted.
+pub fn next_step(step: CaptureStep, light_count: usize) -> CaptureStep {
+    match step {
+        CaptureStep::Light {
+            index,
+            picture: CapturePicture::Off,
+        } => CaptureStep::Light {
+            index,
+            picture: CapturePicture::On,
+        },
+        CaptureStep::Light { index, .. } if index + 1 < light_count => CaptureStep::Light {
+            index: index + 1,
+            picture: CapturePicture::Off,
+        },
+        CaptureStep::Light { .. } => CaptureStep::Reference,
+        CaptureStep::Reference | CaptureStep::Complete => CaptureStep::Complete,
+    }
+}
+
+/// Validates a picture's format, headers and dimensions without decoding its pixels.
+pub fn check_picture_header(
+    expected_size: Option<(u32, u32)>,
+    bytes: &[u8],
+) -> Result<(), CaptureError> {
+    let rejected = |error: PictureError| match error {
+        PictureError::UnsupportedFormat => CaptureError::UnsupportedPicture(error.to_string()),
+        error => CaptureError::Unprocessable(error.to_string()),
+    };
+    let (_format, size) = inspect_picture(bytes).map_err(rejected)?;
+    if let Some(expected) = expected_size
+        && expected != size
+    {
+        return Err(CaptureError::Unprocessable(format!(
+            "the picture is {}x{}, but the earlier pictures of this attempt are {}x{}",
+            size.0, size.1, expected.0, expected.1
+        )));
+    }
+    Ok(())
 }
 
 /// What the lights have to show for a step. `None` if there is nothing to take a picture of.

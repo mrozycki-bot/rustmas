@@ -18,6 +18,54 @@ use webapi_model::capture::{
 /// How much of an unexpected answer is quoted in an error.
 const QUOTED_CHARACTERS: usize = 200;
 
+const EARLY_LIGHTS_HEADER: &str = "x-early-lights";
+const LIGHTS_READY_HEADER: &str = "x-lights-ready";
+
+/// A light picture upload whose response headers have arrived. When [`Self::lights_ready`] is
+/// `true`, the backend has already switched the lights for the next step and the caller can take
+/// the next picture while awaiting [`Self::finish`].
+pub struct PendingLightUpload {
+    lights_ready: bool,
+    response: reqwest::Response,
+}
+
+impl PendingLightUpload {
+    /// Whether the backend reported in the response headers that the lights for the next step are
+    /// ready.
+    pub fn lights_ready(&self) -> bool {
+        self.lights_ready
+    }
+
+    /// Waits for the backend to finish processing the uploaded picture and returns its response.
+    pub async fn finish(self) -> Result<CaptureStepResponse> {
+        let no_answer = |e: reqwest::Error| CaptureClientError::NoAnswer(e.to_string());
+        let status = self.response.status().as_u16();
+        let body = self.response.bytes().await.map_err(no_answer)?.to_vec();
+        // A streaming 200 OK response may still report an error in its body if processing failed
+        // after headers were flushed.
+        if let Ok(ErrorBody { error, extra }) = serde_json::from_slice::<ErrorBody>(&body) {
+            let error_status = extra
+                .get("status")
+                .and_then(|value| value.as_u64())
+                .and_then(|value| u16::try_from(value).ok())
+                .unwrap_or(500);
+            let detail = extra
+                .contains_key("code")
+                .then(|| {
+                    serde_json::from_value::<CaptureErrorDetail>(serde_json::Value::Object(extra))
+                        .ok()
+                })
+                .flatten();
+            return Err(CaptureClientError::Api {
+                status: error_status,
+                message: error,
+                detail,
+            });
+        }
+        serde_json::from_slice(&body).map_err(|_| unexpected(status, &body))
+    }
+}
+
 /// How long to wait for the answer to a request. Has no effect in a browser.
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureTimeouts {
@@ -183,6 +231,44 @@ impl CaptureClient {
         let path = format!("views/{view}/lights/{index}/{picture}/");
         let request = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
         json(with_picture(naming(request, attempt), bytes)).await
+    }
+
+    /// Like [`Self::upload_light`], but asks the backend to switch the lights and flush `200 OK`
+    /// headers before processing the picture. Resolves as soon as response headers arrive (or with
+    /// an error if the request was refused before headers were sent).
+    pub async fn start_upload_light(
+        &self,
+        id: &str,
+        view: CaptureView,
+        index: usize,
+        picture: CapturePicture,
+        attempt: Option<u32>,
+        bytes: Vec<u8>,
+    ) -> Result<PendingLightUpload> {
+        let picture = match picture {
+            CapturePicture::Off => "off",
+            CapturePicture::On => "on",
+        };
+        let path = format!("views/{view}/lights/{index}/{picture}/");
+        let request = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
+        let request =
+            with_picture(naming(request, attempt), bytes).header(EARLY_LIGHTS_HEADER, "1");
+        let no_answer = |e: reqwest::Error| CaptureClientError::NoAnswer(e.to_string());
+        let response = request.send().await.map_err(no_answer)?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.bytes().await.map_err(no_answer)?.to_vec();
+            return Err(parse_error_body(status.as_u16(), &body));
+        }
+        let lights_ready = response
+            .headers()
+            .get(LIGHTS_READY_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.eq_ignore_ascii_case("true"));
+        Ok(PendingLightUpload {
+            lights_ready,
+            response,
+        })
     }
 
     /// Records a light as not detected and moves on to the next one.
@@ -396,7 +482,11 @@ async fn send(request: RequestBuilder) -> Result<(u16, String, Vec<u8>)> {
     if status.is_success() {
         return Ok((status.as_u16(), content_type, body));
     }
-    Err(match serde_json::from_slice::<ErrorBody>(&body) {
+    Err(parse_error_body(status.as_u16(), &body))
+}
+
+fn parse_error_body(status: u16, body: &[u8]) -> CaptureClientError {
+    match serde_json::from_slice::<ErrorBody>(body) {
         Ok(ErrorBody { error, extra }) => {
             let detail = extra
                 .contains_key("code")
@@ -406,13 +496,13 @@ async fn send(request: RequestBuilder) -> Result<(u16, String, Vec<u8>)> {
                 })
                 .flatten();
             CaptureClientError::Api {
-                status: status.as_u16(),
+                status,
                 message: error,
                 detail,
             }
         }
-        Err(_) => unexpected(status.as_u16(), &body),
-    })
+        Err(_) => unexpected(status, body),
+    }
 }
 
 async fn json<T: DeserializeOwned>(request: RequestBuilder) -> Result<T> {

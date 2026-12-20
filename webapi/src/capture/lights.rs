@@ -94,6 +94,7 @@ impl PendingShow {
     }
 }
 
+#[derive(Clone)]
 pub struct ActiveSession {
     state: Arc<Mutex<State>>,
     idle_timeout: Duration,

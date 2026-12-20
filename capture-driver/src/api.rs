@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use rustmas_webapi_client::capture::{CaptureClient, CaptureClientError};
+use rustmas_webapi_client::capture::{CaptureClient, CaptureClientError, PendingLightUpload};
 use webapi_model::capture::{
     CapturePicture, CaptureSessionList, CaptureSessionStatus, CaptureStepResponse, CaptureView,
     CaptureViewDetections, CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
@@ -10,8 +10,30 @@ use webapi_model::capture::{
 
 pub type ApiResult<T> = Result<T, CaptureClientError>;
 
+/// A light picture upload whose response headers have arrived, so the lights for the next step
+/// may already be ready while the backend finishes processing this picture.
+pub trait PendingUpload {
+    /// Whether the backend reported in the response headers that the lights for the next step are
+    /// ready.
+    fn lights_ready(&self) -> bool;
+    /// Waits for the backend to finish processing the uploaded picture.
+    async fn finish(self) -> ApiResult<CaptureStepResponse>;
+}
+
+impl PendingUpload for PendingLightUpload {
+    fn lights_ready(&self) -> bool {
+        PendingLightUpload::lights_ready(self)
+    }
+
+    async fn finish(self) -> ApiResult<CaptureStepResponse> {
+        PendingLightUpload::finish(self).await
+    }
+}
+
 /// The calls of the capture API, so that tests can stand in for the backend.
 pub trait Backend: Clone {
+    type Upload: PendingUpload;
+
     async fn list_sessions(&self) -> ApiResult<CaptureSessionList>;
     async fn create_session(
         &self,
@@ -25,7 +47,9 @@ pub trait Backend: Clone {
     async fn start_view(&self, id: &str, view: CaptureView) -> ApiResult<CaptureStepResponse>;
     async fn sync_view(&self, id: &str, view: CaptureView) -> ApiResult<CaptureStepResponse>;
     /// Changes of an attempt name it, so that they are never applied to another one.
-    async fn upload_light(
+    /// Resolves as soon as response headers arrive so the next picture can be taken while the
+    /// backend finishes processing this one.
+    async fn start_upload_light(
         &self,
         id: &str,
         view: CaptureView,
@@ -33,7 +57,7 @@ pub trait Backend: Clone {
         picture: CapturePicture,
         attempt: u32,
         bytes: Vec<u8>,
-    ) -> ApiResult<CaptureStepResponse>;
+    ) -> ApiResult<Self::Upload>;
     async fn skip_light(
         &self,
         id: &str,
@@ -64,6 +88,8 @@ pub trait Backend: Clone {
 }
 
 impl Backend for CaptureClient {
+    type Upload = PendingLightUpload;
+
     async fn list_sessions(&self) -> ApiResult<CaptureSessionList> {
         self.list_sessions().await
     }
@@ -103,7 +129,7 @@ impl Backend for CaptureClient {
         self.sync_view(id, view).await
     }
 
-    async fn upload_light(
+    async fn start_upload_light(
         &self,
         id: &str,
         view: CaptureView,
@@ -111,8 +137,8 @@ impl Backend for CaptureClient {
         picture: CapturePicture,
         attempt: u32,
         bytes: Vec<u8>,
-    ) -> ApiResult<CaptureStepResponse> {
-        self.upload_light(id, view, index, picture, Some(attempt), bytes)
+    ) -> ApiResult<Self::Upload> {
+        self.start_upload_light(id, view, index, picture, Some(attempt), bytes)
             .await
     }
 
