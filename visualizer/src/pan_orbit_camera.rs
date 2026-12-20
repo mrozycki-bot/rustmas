@@ -1,7 +1,51 @@
+use std::f32::consts::{FRAC_PI_2, PI};
+use std::sync::{Mutex, mpsc};
+
 use bevy::core_pipeline::bloom::BloomSettings;
 use bevy::input::mouse::{MouseMotion, MouseWheel};
 use bevy::prelude::*;
 use bevy::render::camera::Projection;
+
+/// Preset horizontal viewing angles around the tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraView {
+    Front,
+    Right,
+    Back,
+    Left,
+}
+
+impl CameraView {
+    pub(crate) fn rotation(self) -> Quat {
+        match self {
+            CameraView::Front => Quat::IDENTITY,
+            CameraView::Right => Quat::from_rotation_y(FRAC_PI_2),
+            CameraView::Back => Quat::from_rotation_y(PI),
+            CameraView::Left => Quat::from_rotation_y(-FRAC_PI_2),
+        }
+    }
+}
+
+/// Handle for sending camera view commands to a running visualizer.
+#[derive(Clone)]
+pub struct CameraControl {
+    sender: mpsc::Sender<CameraView>,
+}
+
+impl CameraControl {
+    pub fn channel() -> (Self, CameraCommandReceiver) {
+        let (sender, receiver) = mpsc::channel();
+        (Self { sender }, CameraCommandReceiver(Mutex::new(receiver)))
+    }
+
+    pub fn set_view(&self, view: CameraView) {
+        let _ = self.sender.send(view);
+    }
+}
+
+/// Receiver resource consumed by the camera system to apply external view commands.
+#[derive(Resource)]
+pub struct CameraCommandReceiver(Mutex<mpsc::Receiver<CameraView>>);
 
 // From: https://bevy-cheatbook.github.io/cookbook/pan-orbit-camera.html
 // See https://github.com/bevy-cheatbook/bevy-cheatbook/blob/a19c0c371c453d8ac2e186849a4cbfd6920c0d1d/src/code/examples/pan-orbit-camera.rs
@@ -25,12 +69,15 @@ impl Default for PanOrbitCamera {
     }
 }
 
-/// Pan the camera with middle mouse click, zoom with scroll wheel, orbit with right mouse click.
+/// Pan the camera with middle mouse click, zoom with scroll wheel, orbit with right mouse click,
+/// or snap to preset views with F (front), R (right), B (back), L (left) or via `CameraControl`.
 pub fn pan_orbit_camera(
     // windows: Res<Windows>,
     mut ev_motion: EventReader<MouseMotion>,
     mut ev_scroll: EventReader<MouseWheel>,
     input_mouse: Res<ButtonInput<MouseButton>>,
+    input_keyboard: Res<ButtonInput<KeyCode>>,
+    camera_commands: Option<Res<CameraCommandReceiver>>,
     mut query: Query<(
         &mut PanOrbitCamera,
         &mut FogSettings,
@@ -46,6 +93,35 @@ pub fn pan_orbit_camera(
     let mut rotation_move = Vec2::ZERO;
     let mut scroll = 0.0;
     let mut orbit_button_changed = false;
+    let mut requested_view = None;
+
+    if let Some(commands) = camera_commands
+        && let Ok(rx) = commands.0.lock()
+    {
+        while let Ok(view) = rx.try_recv() {
+            requested_view = Some(view);
+        }
+    }
+
+    let modifier_pressed = input_keyboard.any_pressed([
+        KeyCode::ControlLeft,
+        KeyCode::ControlRight,
+        KeyCode::AltLeft,
+        KeyCode::AltRight,
+        KeyCode::SuperLeft,
+        KeyCode::SuperRight,
+    ]);
+    if !modifier_pressed {
+        if input_keyboard.just_pressed(KeyCode::KeyF) {
+            requested_view = Some(CameraView::Front);
+        } else if input_keyboard.just_pressed(KeyCode::KeyR) {
+            requested_view = Some(CameraView::Right);
+        } else if input_keyboard.just_pressed(KeyCode::KeyB) {
+            requested_view = Some(CameraView::Back);
+        } else if input_keyboard.just_pressed(KeyCode::KeyL) {
+            requested_view = Some(CameraView::Left);
+        }
+    }
 
     if input_mouse.pressed(orbit_button) {
         rotation_move += ev_motion.read().map(|ev| ev.delta).sum::<Vec2>();
@@ -67,7 +143,11 @@ pub fn pan_orbit_camera(
         }
 
         let mut any = false;
-        if rotation_move.length_squared() > 0.0 {
+        if let Some(view) = requested_view {
+            any = true;
+            transform.rotation = view.rotation();
+            pan_orbit.upside_down = false;
+        } else if rotation_move.length_squared() > 0.0 {
             any = true;
             // let window = get_primary_window_size(&windows);
             let delta_x = {
@@ -152,4 +232,56 @@ pub fn spawn_camera(mut commands: Commands) {
             ..default()
         },
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_vec3_approx(actual: Vec3, expected: Vec3) {
+        assert!(
+            (actual - expected).length() < 1e-5,
+            "expected {expected:?}, got {actual:?}"
+        );
+    }
+
+    #[test]
+    fn camera_views_position_and_orient_around_tree() {
+        let radius = 3.0;
+        let cases = [
+            (
+                CameraView::Front,
+                Vec3::new(0.0, 0.0, radius),
+                Vec3::NEG_Z,
+                Vec3::X,
+            ),
+            (
+                CameraView::Right,
+                Vec3::new(radius, 0.0, 0.0),
+                Vec3::NEG_X,
+                Vec3::NEG_Z,
+            ),
+            (
+                CameraView::Back,
+                Vec3::new(0.0, 0.0, -radius),
+                Vec3::Z,
+                Vec3::NEG_X,
+            ),
+            (
+                CameraView::Left,
+                Vec3::new(-radius, 0.0, 0.0),
+                Vec3::X,
+                Vec3::Z,
+            ),
+        ];
+
+        for (view, expected_pos, expected_forward, expected_right) in cases {
+            let rot = view.rotation();
+            let pos = Mat3::from_quat(rot).mul_vec3(Vec3::new(0.0, 0.0, radius));
+            assert_vec3_approx(pos, expected_pos);
+            assert_vec3_approx(rot * Vec3::NEG_Z, expected_forward);
+            assert_vec3_approx(rot * Vec3::X, expected_right);
+            assert_vec3_approx(rot * Vec3::Y, Vec3::Y);
+        }
+    }
 }

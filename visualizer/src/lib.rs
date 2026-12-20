@@ -6,6 +6,7 @@ use api::RustmasApiClient;
 use bevy::prelude::*;
 use bevy::window::PresentMode;
 use itertools::Itertools;
+pub use pan_orbit_camera::{CameraCommandReceiver, CameraControl, CameraView};
 use pan_orbit_camera::{pan_orbit_camera, spawn_camera};
 use send_mouse::send_mouse;
 
@@ -47,24 +48,37 @@ fn add_lights(
 }
 
 pub fn run(api_client: rustmas_webapi_client::RustmasApiClient, points: Vec<(f32, f32, f32)>) {
+    run_with_camera_control(api_client, points, None);
+}
+
+pub fn run_with_camera_control(
+    api_client: rustmas_webapi_client::RustmasApiClient,
+    points: Vec<(f32, f32, f32)>,
+    camera_commands: Option<CameraCommandReceiver>,
+) {
     let frames_endpoint = api_client.frames();
-    App::new()
-        .insert_resource(Msaa::Off)
+    let mut app = App::new();
+    app.insert_resource(Msaa::Off)
         .insert_resource(ClearColor(Color::srgb(0.0, 0.0, 0.0)))
         .insert_resource(Points(points))
-        .insert_resource(RustmasApiClient(api_client))
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Rustmas Visualizer".to_string(),
-                present_mode: PresentMode::AutoNoVsync,
-                canvas: Some("#visualizer".into()),
-                ..default()
-            }),
+        .insert_resource(RustmasApiClient(api_client));
+
+    if let Some(camera_commands) = camera_commands {
+        app.insert_resource(camera_commands);
+    }
+
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(Window {
+            title: "Rustmas Visualizer".to_string(),
+            present_mode: PresentMode::AutoNoVsync,
+            canvas: Some("#visualizer".into()),
             ..default()
-        }))
-        .add_plugins(api::WebsocketPlugin::new(frames_endpoint))
-        .add_systems(Startup, (spawn_camera, add_lights))
-        .add_systems(Update, pan_orbit_camera)
-        .add_systems(Update, send_mouse)
-        .run();
+        }),
+        ..default()
+    }))
+    .add_plugins(api::WebsocketPlugin::new(frames_endpoint))
+    .add_systems(Startup, (spawn_camera, add_lights))
+    .add_systems(Update, pan_orbit_camera)
+    .add_systems(Update, send_mouse)
+    .run();
 }

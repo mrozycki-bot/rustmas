@@ -21,12 +21,17 @@ web-sys = { version = "0.3.60", features = [
     "Document",
     "DomRect",
     "Element",
+    "EventTarget",
     "FormData",
     "HtmlAnchorElement",
+    "HtmlElement",
     "HtmlFormElement",
+    "HtmlInputElement",
     "HtmlSelectElement",
     "HtmlDialogElement",
+    "KeyboardEvent",
     "Screen",
+    "Window",
 ] }
 yew = { version = "0.21", features = ["csr"] }
 url = "2.5.0"
