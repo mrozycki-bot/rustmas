@@ -269,7 +269,7 @@ in
         locations."/api/" = {
           proxyPass = "http://${proxyHost}:${toString cfg.port}/";
           # HTTP/1.1, which the web API needs for POST requests without a Content-Length, and
-          # the upgrade to a websocket for the visualizer.
+          # the upgrade to a websocket for the shared state and the visualizer.
           proxyWebsockets = true;
           extraConfig = ''
             proxy_set_header Host $host;

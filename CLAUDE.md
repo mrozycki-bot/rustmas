@@ -76,13 +76,18 @@ the owner's private pictures: never commit or upload anything from it.
   text up in the animation's translation, then in its own messages (the decorators' parameters
   `param-speed_factor` etc., and event sources as `events-<source>-…`), then shows the English.
 - **Parameters**: `set_parameters` in the guest silently ignores JSON that does not deserialize,
-  so send the full set. Enum values travel as strings, so the field must deserialize from one. Saved values live in SQLite (`animation_parameters`) and are reconciled
+  so the full set must reach it: the backend adds the current values to partial `POST /params/` requests. Enum values travel as strings, so the field must deserialize from one. Saved values live in SQLite (`animation_parameters`) and are reconciled
   against the current schema on switch (`webapi/src/parameters/logic.rs`). `EnumSchema` values
   are the variant identifiers, so renaming variants or serde-renaming them breaks matching.
 - **Frame flow**: `Controller` calls `update` and `render` at the plugin's FPS (re-read after
   every parameter change; 0 means render only on changes), then the combined
   light client sends the frame to each configured output plus a feedback channel that
   `webapi/src/visualizer` broadcasts on a websocket (client replies `[1]` to get the next frame).
+- **Shared state** (`webapi/STATE_API.md`): `webapi/src/state` keeps what plays, its values, whether
+  they are saved, the registered animations and the event generators, and sends changes to every
+  websocket at `/state/`. Whatever changes one of these must publish it to `SharedState` before it
+  unlocks the controller, in a `requests::detached` task. The WebUI (`live.rs`, `edits.rs`) shows
+  this state, and uses the answers of its own requests only while the websocket is down.
 - **Light capture**: a session reserves the lights (`Controller::reserve_lights`; the render task
   stays the only writer, nothing is rendered and events are dropped), accepts pictures from a
   client, detects with `light-detection` and computes positions on request. `apply` and centering
@@ -94,7 +99,7 @@ the owner's private pictures: never commit or upload anything from it.
   use Settings → Animations → Refresh list (`POST /animations/discover/`).
 - **HTTP API** (trailing slashes matter): `/animations/{list,switch,reload,turn_off,discover,install,remove,translations}/`,
   `/params/`, `/params/{save,reset}/`, `/events/{schema,values,send,restart}/`,
-  `/visualizer/{frames,points}/`, `/capture/sessions/...` and `/points/center/` (both described in
+  `/state/`, `/visualizer/{frames,points}/`, `/capture/sessions/...` and `/points/center/` (both described in
   `webapi/CAPTURE_API.md`). While a capture session holds the lights,
   `/animations/{switch,reload,turn_off}/`, `POST /params/`, `/params/reset/` and `/points/center/`
   answer 409. No authentication; CORS is permissive.

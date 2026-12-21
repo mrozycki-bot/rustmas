@@ -1,13 +1,11 @@
 //! The parameters panel: one control per parameter, the custom triggers, save, reset and reload,
 //! and the question asked when switching away from unsaved changes.
 
-use std::time::Duration;
-
 use rustmas_webapi_client::ParameterValue;
 use yew::{Callback, Html, Properties, UseReducerHandle, html};
 
 use crate::{
-    controls::{Debouncer, ParameterControl},
+    controls::ParameterControl,
     i18n::{Translator, use_t},
     state::{Action, AppState, Ops},
     window,
@@ -40,7 +38,6 @@ fn switch_prompt(t: &Translator, next: &str, current: &str) -> Html {
 #[yew::function_component(ParametersPanel)]
 pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
     let state = &props.state;
-    let debouncer = yew::use_mut_ref(|| Debouncer::new(Duration::from_millis(100)));
     let t = use_t();
 
     let name = state.current_name();
@@ -52,16 +49,10 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
     let config = config.as_ref();
 
     let on_change = |id: String| {
-        let state = state.clone();
         let ops = props.ops.clone();
-        let debouncer = debouncer.clone();
+        let current = state.current.clone().unwrap_or_default();
         Callback::from(move |(value, done): (ParameterValue, bool)| {
-            let mut values = state.values.clone();
-            values.insert(id.clone(), value.clone());
-            state.dispatch(Action::SetValue(id.clone(), value));
-            if done || debouncer.borrow_mut().poll() {
-                ops.send_values(values);
-            }
+            ops.change_param(current.clone(), id.clone(), value, done);
         })
     };
 
@@ -74,8 +65,9 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
         };
         let save_then_switch = {
             let ops = props.ops.clone();
+            let current = state.current.clone().unwrap_or_default();
             let (id, name) = (pending.clone(), pending_name.clone());
-            Callback::from(move |_| ops.save_then_switch(id.clone(), name.clone()))
+            Callback::from(move |_| ops.save_then_switch(current.clone(), id.clone(), name.clone()))
         };
         let keep = {
             let state = state.clone();
@@ -115,7 +107,7 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
                     }
                     { for config.schema.parameters.iter().map(|schema| html! {
                         <ParameterControl key={schema.id.clone()} schema={schema.clone()}
-                            value={state.values.get(&schema.id).cloned()}
+                            value={state.param(&schema.id).cloned()}
                             on_change={on_change(schema.id.clone())} />
                     }) }
                     if !triggers.is_empty() {
@@ -152,11 +144,13 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
         };
         let reset = {
             let ops = props.ops.clone();
-            Callback::from(move |_| ops.reset())
+            let current = state.current.clone().unwrap_or_default();
+            Callback::from(move |_| ops.reset(current.clone()))
         };
         let save = {
             let ops = props.ops.clone();
-            Callback::from(move |_| ops.save())
+            let current = state.current.clone().unwrap_or_default();
+            Callback::from(move |_| ops.save(current.clone()))
         };
         html! {
             <div class="params-foot">
@@ -177,7 +171,7 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
                 <div>
                     <h2 class="display-heading">{ name.unwrap_or_else(|| t.t("lights-off")) }</h2>
                 </div>
-                if state.dirty {
+                if state.dirty() {
                     <span class="pill">{ t.t("params-unsaved") }</span>
                 }
             </div>

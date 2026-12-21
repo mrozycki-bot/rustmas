@@ -8,6 +8,7 @@ use crate::{
     Route,
     animations::AnimationPanel,
     camera_bar::{CameraBar, DragMode},
+    edits::EditQueue,
     i18n::{AnimationTexts, use_t},
     icons,
     notify::use_notifier,
@@ -100,8 +101,10 @@ pub fn home(props: &HomeProps) -> Html {
     let notify = use_notifier();
     let t = use_t();
     let navigator = use_navigator().expect("a router");
-    let state = yew::use_reducer(AppState::default);
+    let state = yew::use_reducer_eq(AppState::default);
     let ops = Ops {
+        param_edits: (*yew::use_memo((), |_| EditQueue::default())).clone(),
+        event_edits: (*yew::use_memo((), |_| EditQueue::default())).clone(),
         api: api.clone(),
         dispatch: state.dispatcher(),
         notify,
@@ -122,7 +125,11 @@ pub fn home(props: &HomeProps) -> Html {
 
     yew::use_effect_with((), {
         let ops = ops.clone();
-        move |_| ops.load()
+        move |_| {
+            ops.load();
+            let live = ops.follow();
+            move || drop(live)
+        }
     });
 
     // The translations of the animations, again for another language or other animations.
@@ -201,7 +208,7 @@ pub fn home(props: &HomeProps) -> Html {
             if state.current.as_deref() == Some(animation.id.as_str()) {
                 return;
             }
-            if state.dirty {
+            if state.dirty() {
                 state.dispatch(Action::AskSwitch(animation.id));
                 tab.set(Tab::Parameters);
             } else {
@@ -286,7 +293,7 @@ pub fn home(props: &HomeProps) -> Html {
             </header>
 
             if let Some(section) = &props.settings {
-                <Settings section={section.clone()} state={state.clone()} />
+                <Settings section={section.clone()} state={state.clone()} ops={ops.clone()} />
             } else {
                 if !*sheet_open {
                     <div class="controls-bar">

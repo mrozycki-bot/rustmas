@@ -22,6 +22,7 @@ use crate::{
     config::{CaptureConfig, RustmasConfig},
     db::SharedDbConnection,
     events, parameters,
+    state::SharedState,
 };
 
 /// Services backed by an empty database and a controller without lights.
@@ -29,6 +30,7 @@ struct Backend {
     controller: web::Data<AnimationController>,
     animations: web::Data<animations::Logic>,
     parameters: web::Data<parameters::Logic>,
+    state: web::Data<SharedState>,
 }
 
 impl Backend {
@@ -49,7 +51,8 @@ impl Backend {
             server: Default::default(),
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
-        let animations = animations::Logic::from(db.clone(), &config).unwrap();
+        let state = SharedState::default();
+        let animations = animations::Logic::from(db.clone(), &config, state.clone()).unwrap();
         std::fs::remove_file(points_path).unwrap();
 
         // The visualizer's place, so that the render task has somewhere to send frames to.
@@ -62,7 +65,8 @@ impl Backend {
         Self {
             controller: web::Data::new(Mutex::new(Controller::without_event_generators(lights, 1))),
             animations: web::Data::new(animations),
-            parameters: web::Data::new(parameters::Logic::from(db)),
+            parameters: web::Data::new(parameters::Logic::from(db, state.clone())),
+            state: web::Data::new(state),
         }
     }
 }
@@ -78,7 +82,8 @@ macro_rules! service {
                 .service(parameters::service())
                 .app_data($backend.controller.clone())
                 .app_data($backend.animations.clone())
-                .app_data($backend.parameters.clone()),
+                .app_data($backend.parameters.clone())
+                .app_data($backend.state.clone()),
         )
         .await
     };

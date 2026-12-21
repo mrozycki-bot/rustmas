@@ -1,9 +1,11 @@
 mod animations;
 mod camera_bar;
 mod controls;
+mod edits;
 mod home;
 mod i18n;
 mod icons;
+mod live;
 mod notify;
 mod parameters;
 mod scene;

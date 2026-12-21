@@ -12,6 +12,7 @@ use crate::animations;
 use crate::config::RustmasConfig;
 use crate::db::SharedDbConnection;
 use crate::parameters;
+use crate::state::SharedState;
 
 /// The animation as the API lists it.
 pub(crate) fn to_animation(db_plugin: animations::storage::DbAnimation) -> Animation {
@@ -63,21 +64,20 @@ fn ensure_lights_free(controller: &rustmas_animator::Controller) -> Result<(), L
 pub struct Logic {
     storage: animations::Storage,
     animation_factory: AnimationFactory,
+    state: SharedState,
 }
 
 impl Logic {
-    pub fn new(storage: animations::Storage, animation_factory: AnimationFactory) -> Self {
-        Self {
-            storage,
-            animation_factory,
-        }
-    }
-
-    pub fn from(conn: SharedDbConnection, config: &RustmasConfig) -> anyhow::Result<Self> {
-        Ok(Self::new(
-            animations::Storage::new(conn),
-            AnimationFactory::from_config(&config.controller)?,
-        ))
+    pub fn from(
+        conn: SharedDbConnection,
+        config: &RustmasConfig,
+        state: SharedState,
+    ) -> anyhow::Result<Self> {
+        Ok(Self {
+            storage: animations::Storage::new(conn),
+            animation_factory: AnimationFactory::from_config(&config.controller)?,
+            state,
+        })
     }
 
     pub async fn reload(
@@ -117,17 +117,19 @@ impl Logic {
 
         let configuration = controller.switch_animation(plugin).await?;
 
+        // Published even if restoring the values fails, as the animation plays by now.
         if let Some(values) = initial_parameters {
             let _ = controller.set_parameters(&values).await;
+            let saved = parameters.saved(animation_id).await.unwrap_or_default();
+            self.state.animation_started(controller, Some(saved)).await;
             Ok(Configuration {
                 values,
                 ..configuration
             })
         } else {
-            parameters
-                .restore_from_db(controller, configuration)
-                .await
-                .map_err(|e| LogicError::InternalError(e.to_string()))
+            let restored = parameters.restore_from_db(controller, configuration).await;
+            self.state.animation_started(controller, None).await;
+            restored.map_err(|e| LogicError::InternalError(e.to_string()))
         }
     }
 
@@ -135,7 +137,9 @@ impl Logic {
         &self,
         controller: &mut rustmas_animator::Controller,
     ) -> Result<(), LogicError> {
-        Ok(controller.turn_off().await?)
+        controller.turn_off().await?;
+        self.state.animation_started(controller, None).await;
+        Ok(())
     }
 
     /// Replaces the points which animations are created with from now on.
@@ -150,7 +154,7 @@ impl Logic {
         let Some(animation_id) = controller.current_animation_id().await else {
             return AnimationReload::NoAnimation;
         };
-        match self.try_recreate(&animation_id, controller).await {
+        let reload = match self.try_recreate(&animation_id, controller).await {
             Ok(()) => AnimationReload::Reloaded { animation_id },
             Err(reason) => {
                 warn!("Failed to reload animation {animation_id}, turning it off: {reason}");
@@ -162,7 +166,9 @@ impl Logic {
                     reason,
                 }
             }
-        }
+        };
+        self.state.animation_recreated(controller).await;
+        reload
     }
 
     async fn try_recreate(
@@ -215,7 +221,7 @@ impl Logic {
             });
         }
 
-        self.list(controller).await
+        self.list_changed(controller).await
     }
 
     pub async fn install(
@@ -228,7 +234,7 @@ impl Logic {
             .install(&plugin_config)
             .await
             .map_err(|e| LogicError::InternalError(e.to_string()))?;
-        self.list(controller).await
+        self.list_changed(controller).await
     }
 
     pub async fn remove(
@@ -242,11 +248,22 @@ impl Logic {
             .await
             .map_err(|e| LogicError::InternalError(e.to_string()))?;
 
+        // Published even if the file can't be removed, as the animation isn't registered anymore.
+        let list = self.list_changed(controller).await;
         tokio::fs::remove_file(path)
             .await
             .map_err(|e| LogicError::InternalError(e.to_string()))?;
+        list
+    }
 
-        self.list(controller).await
+    /// Lists the animations and publishes the list.
+    pub async fn list_changed(
+        &self,
+        controller: &rustmas_animator::Controller,
+    ) -> Result<ListAnimationsResponse, LogicError> {
+        let list = self.list(controller).await?;
+        self.state.animations_changed(list.animations.clone());
+        Ok(list)
     }
 
     pub async fn list(

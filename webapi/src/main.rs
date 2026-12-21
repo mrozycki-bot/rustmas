@@ -9,6 +9,7 @@ mod points;
 mod requests;
 #[cfg(test)]
 mod reservation_tests;
+mod state;
 mod visualizer;
 
 use ::config::Config;
@@ -38,8 +39,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     info!("Setting up database");
     let shared_db = SharedDbConnection::from_config(&config).await?;
-    let parameters = web::Data::new(parameters::Logic::from(shared_db.clone()));
-    let animations = web::Data::new(animations::Logic::from(shared_db, &config)?);
+    let state = state::SharedState::default();
+    let parameters = web::Data::new(parameters::Logic::from(shared_db.clone(), state.clone()));
+    let animations = web::Data::new(animations::Logic::from(shared_db, &config, state.clone())?);
 
     let (sender, receiver) = mpsc::channel::<lightfx::Frame>(1);
 
@@ -57,6 +59,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
     )
     .inspect_err(|e| error!("Could not start animations controller: {e}"))?;
     let endpoint_count = controller.endpoint_count();
+    animations.list_changed(&controller).await?;
+    state.event_generators_changed(&controller).await;
     let controller = web::Data::new(Mutex::new(controller));
 
     let capture = web::Data::new(capture::Logic::new(
@@ -67,6 +71,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         animations.clone(),
     ));
 
+    let state = web::Data::new(state);
     let visualizer_service = visualizer::service_factory(receiver);
     let listen_on = (config.server.address.clone(), config.server.port);
     info!("Listening on {}:{}", listen_on.0, listen_on.1);
@@ -79,12 +84,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .service(parameters::service())
             .service(capture::service())
             .service(points::service())
+            .service(state::service())
             .service(visualizer_service())
             .app_data(controller.clone())
             .app_data(parameters.clone())
             .app_data(animations.clone())
             .app_data(points.clone())
             .app_data(capture.clone())
+            .app_data(state.clone())
     })
     .bind(listen_on)?
     .run()

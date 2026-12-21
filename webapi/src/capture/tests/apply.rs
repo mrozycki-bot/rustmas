@@ -8,10 +8,10 @@ use serde_json::{Value, json};
 
 use super::harness::*;
 
-const PLUGIN_ID: &str = "io.rustmas.test.gray";
+pub const PLUGIN_ID: &str = "io.rustmas.test.gray";
 
 /// Installs the plugin of `plugin.wat`.
-async fn install_plugin(dir: &TestDir, backend: &Backend) -> std::path::PathBuf {
+pub async fn install_plugin(dir: &TestDir, backend: &Backend) -> std::path::PathBuf {
     let plugins = dir.0.join("plugins");
     let wasm = dir.0.join("plugin.wasm");
     let manifest = dir.0.join("manifest.json");
@@ -30,7 +30,7 @@ async fn install_plugin(dir: &TestDir, backend: &Backend) -> std::path::PathBuf 
     path
 }
 
-async fn switch_to_plugin(backend: &Backend) {
+pub async fn switch_to_plugin(backend: &Backend) {
     ok(
         "switch",
         backend

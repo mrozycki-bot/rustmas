@@ -1,15 +1,30 @@
 //! What the home screen knows about the animations, and the requests that change it.
+//!
+//! The backend sends the state shared by all clients, also after the requests made here, so what
+//! the requests answer only counts while its websocket isn't connected.
 
 use std::{collections::HashMap, rc::Rc};
 
 use animation_api::event::Event;
-use rustmas_webapi_client::{Animation, Configuration, ParameterValue, RustmasApiClient};
+use gloo_timers::future::TimeoutFuture;
+use rustmas_webapi_client::{
+    Animation, Configuration, ParameterValue, RustmasApiClient, state::StateUpdate,
+};
 use yew::{Reducible, UseReducerDispatcher};
 
 use crate::{
+    edits::{Batch, EditQueue, Key, Sent, SharedValues},
     i18n::{AnimationTexts, Translator},
+    live::{Live, LiveEvent},
     notify::Notifier,
 };
+
+/// Changes of a control being dragged are sent at most this often.
+const SEND_INTERVAL_MS: u32 = 100;
+
+/// A control not used for this long shows the shared value, even if it didn't tell that the user
+/// let go of it.
+const EDIT_EXPIRES_MS: u32 = 5000;
 
 #[derive(Clone, Default, PartialEq)]
 pub struct AppState {
@@ -17,12 +32,17 @@ pub struct AppState {
     pub animations: Option<Vec<Animation>>,
     /// The animation playing; `None` with the lights off.
     pub current: Option<String>,
-    /// Schema and values of the animation playing.
+    /// Schema of the animation playing. Its values are in `params`.
     pub config: Option<Configuration>,
-    /// The values shown, possibly changed since the last save.
-    pub values: HashMap<String, ParameterValue>,
-    /// The values differ from the saved ones.
-    pub dirty: bool,
+    /// The values of the animation playing, possibly changed since the last save.
+    pub params: SharedValues,
+    /// The shared values differ from the saved ones.
+    unsaved: bool,
+    /// The event sources, `None` until loaded. Their values are in `events`.
+    pub generators: Option<Vec<Configuration>>,
+    pub events: SharedValues,
+    /// The shared state is being received.
+    pub live: bool,
     /// An animation picked while there were unsaved changes, waiting for an answer.
     pub pending_switch: Option<String>,
     /// The translations of the animations into the language of the page.
@@ -30,6 +50,74 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// The values differ from the saved ones, whoever changed them.
+    pub fn dirty(&self) -> bool {
+        self.unsaved || self.params.edited()
+    }
+
+    /// The value shown for a parameter of the animation playing.
+    pub fn param(&self, id: &str) -> Option<&ParameterValue> {
+        self.params.get(self.current.as_deref()?, id)
+    }
+
+    /// Another animation plays, or the same one with a new configuration.
+    fn play(&mut self, config: Option<Configuration>, unsaved: bool) {
+        let id = config.as_ref().map(|c| c.id.clone());
+        if id != self.current {
+            // The question whether to switch away from the previous one is settled.
+            self.pending_switch = None;
+        }
+        self.params.replace(
+            config
+                .iter()
+                .map(|c| (c.id.clone(), c.values.clone()))
+                .collect(),
+        );
+        self.current = id;
+        self.config = config;
+        self.unsaved = unsaved;
+    }
+
+    fn set_generators(&mut self, generators: Vec<Configuration>) {
+        self.events.replace(
+            generators
+                .iter()
+                .map(|g| (g.id.clone(), g.values.clone()))
+                .collect(),
+        );
+        self.generators = Some(generators);
+    }
+
+    fn update(&mut self, update: StateUpdate) {
+        if let Some(playing) = update.playing {
+            self.play(playing.animation, playing.unsaved);
+        }
+        if let Some(values) = update.values {
+            self.params
+                .replace(HashMap::from([(values.animation_id, values.values)]));
+            self.unsaved = values.unsaved;
+        }
+        if let Some(animations) = update.animations {
+            self.animations = Some(sorted(animations));
+        }
+        if let Some(generators) = update.event_generators {
+            self.set_generators(generators);
+        }
+        self.params.advance(update.revision);
+        self.events.advance(update.revision);
+        if !self.dirty() {
+            // Someone saved or undid the changes that the question about switching is about.
+            self.pending_switch = None;
+        }
+    }
+
+    fn values_mut(&mut self, target: Target) -> &mut SharedValues {
+        match target {
+            Target::Params => &mut self.params,
+            Target::Events => &mut self.events,
+        }
+    }
+
     pub fn animation(&self, id: &str) -> Option<&Animation> {
         self.animations.as_ref()?.iter().find(|a| a.id == id)
     }
@@ -71,7 +159,16 @@ impl AppState {
     }
 }
 
+/// What a changed parameter belongs to.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Target {
+    Params,
+    Events,
+}
+
 pub enum Action {
+    /// News about the shared state.
+    Live(LiveEvent),
     Listed {
         animations: Vec<Animation>,
         current: Option<String>,
@@ -81,7 +178,30 @@ pub enum Action {
     Switched(Option<Configuration>),
     /// The values were reset or the animation reloaded.
     Reloaded(Configuration),
-    SetValue(String, ParameterValue),
+    EventSources(Vec<Configuration>),
+    /// The user changed a parameter.
+    Changed {
+        target: Target,
+        key: Key,
+        value: ParameterValue,
+        number: u64,
+        done: bool,
+    },
+    /// The backend made changes: they are in this revision of the shared state.
+    Confirmed {
+        target: Target,
+        sent: Sent,
+        revision: u64,
+    },
+    Refused {
+        target: Target,
+        sent: Sent,
+    },
+    /// The changes were made a while ago.
+    Expired {
+        target: Target,
+        sent: Sent,
+    },
     Saved,
     AskSwitch(String),
     CancelSwitch,
@@ -97,67 +217,77 @@ impl Reducible for AppState {
     type Action = Action;
 
     fn reduce(self: Rc<Self>, action: Action) -> Rc<Self> {
-        let state = Rc::unwrap_or_clone(self);
-        Rc::new(match action {
+        let mut state = Rc::unwrap_or_clone(self);
+        match action {
+            Action::Live(LiveEvent::Update { update, first }) => {
+                if first {
+                    state.live = true;
+                }
+                state.update(*update);
+            }
+            Action::Live(LiveEvent::Disconnected) => {
+                state.live = false;
+                state.params.disconnect();
+                state.events.disconnect();
+            }
+            // The shared state is newer than what these requests answered.
+            Action::Listed { .. }
+            | Action::AnimationsChanged(_)
+            | Action::Reloaded(_)
+            | Action::Saved
+            | Action::EventSources(_)
+                if state.live => {}
+            Action::Switched(_) if state.live => state.pending_switch = None,
             Action::Listed {
                 animations,
                 current,
-            } => AppState {
-                animations: Some(sorted(animations)),
-                current,
-                ..state
-            },
-            Action::AnimationsChanged(animations) => AppState {
-                animations: Some(sorted(animations)),
-                ..state
-            },
-            Action::Switched(config) => AppState {
-                current: config.as_ref().map(|c| c.id.clone()),
-                values: config
-                    .as_ref()
-                    .map(|c| c.values.clone())
-                    .unwrap_or_default(),
-                config,
-                dirty: false,
-                pending_switch: None,
-                ..state
-            },
-            Action::Reloaded(config) => AppState {
-                current: Some(config.id.clone()),
-                values: config.values.clone(),
-                config: Some(config),
-                dirty: false,
-                ..state
-            },
-            Action::SetValue(id, value) => {
-                let mut values = state.values.clone();
-                values.insert(id, value);
-                AppState {
-                    values,
-                    dirty: true,
-                    ..state
-                }
+            } => {
+                state.animations = Some(sorted(animations));
+                state.current = current;
             }
-            Action::Saved => AppState {
-                dirty: false,
-                ..state
-            },
-            Action::AskSwitch(id) => AppState {
-                pending_switch: Some(id),
-                ..state
-            },
-            Action::CancelSwitch => AppState {
-                pending_switch: None,
-                ..state
-            },
-            Action::Translated(texts) => AppState { texts, ..state },
-        })
+            Action::AnimationsChanged(animations) => state.animations = Some(sorted(animations)),
+            Action::Switched(config) => {
+                state.play(config, false);
+                state.pending_switch = None;
+            }
+            Action::Reloaded(config) => state.play(Some(config), false),
+            Action::Saved => state.unsaved = false,
+            Action::EventSources(generators) => state.set_generators(generators),
+            Action::Changed {
+                target,
+                key,
+                value,
+                number,
+                done,
+            } => {
+                if target == Target::Params && !state.live {
+                    state.unsaved = true;
+                }
+                state.values_mut(target).change(key, value, number, done);
+            }
+            Action::Confirmed {
+                target,
+                sent,
+                revision,
+            } => {
+                let revision = state.live.then_some(revision);
+                state.values_mut(target).confirm(&sent, revision);
+            }
+            Action::Refused { target, sent } => state.values_mut(target).fail(&sent),
+            Action::Expired { target, sent } => state.values_mut(target).expire(&sent),
+            Action::AskSwitch(id) => state.pending_switch = Some(id),
+            Action::CancelSwitch => state.pending_switch = None,
+            Action::Translated(texts) => state.texts = texts,
+        }
+        Rc::new(state)
     }
 }
 
 /// The requests of the home screen. Each reports its outcome with a toast.
 #[derive(Clone, PartialEq)]
 pub struct Ops {
+    pub param_edits: EditQueue,
+    pub event_edits: EditQueue,
     pub api: RustmasApiClient,
     pub dispatch: UseReducerDispatcher<AppState>,
     pub notify: Notifier,
@@ -205,9 +335,11 @@ impl Ops {
         });
     }
 
-    pub fn save_then_switch(&self, id: String, name: String) {
+    /// Saves the parameters of `current`, then switches to the animation `id`.
+    pub fn save_then_switch(&self, current: String, id: String, name: String) {
         self.spawn(async move |ops| {
-            if let Err(e) = ops.api.save_params().await {
+            ops.param_edits.flushed().await;
+            if let Err(e) = ops.api.save_params(current).await {
                 ops.dispatch.dispatch(Action::CancelSwitch);
                 return ops.notify.failure(&ops.t.t("error-save"), &e);
             }
@@ -226,32 +358,126 @@ impl Ops {
         });
     }
 
-    /// Sends the full set of values (the plugin ignores a partial one).
-    pub fn send_values(&self, values: HashMap<String, ParameterValue>) {
+    /// Changes a parameter of the animation playing. `done` when the user let go of the control.
+    pub fn change_param(&self, animation: String, id: String, value: ParameterValue, done: bool) {
+        self.change(Target::Params, (animation, id), value, done);
+    }
+
+    /// Changes a parameter of an event source.
+    pub fn change_event_param(
+        &self,
+        generator: String,
+        id: String,
+        value: ParameterValue,
+        done: bool,
+    ) {
+        self.change(Target::Events, (generator, id), value, done);
+    }
+
+    fn change(&self, target: Target, key: Key, value: ParameterValue, done: bool) {
+        let queue = match target {
+            Target::Params => &self.param_edits,
+            Target::Events => &self.event_edits,
+        }
+        .clone();
+        let number = queue.push(key.clone(), value.clone());
+        self.dispatch.dispatch(Action::Changed {
+            target,
+            key,
+            value,
+            number,
+            done,
+        });
+        if queue.start() {
+            self.spawn(async move |ops| {
+                while let Some(batch) = queue.take() {
+                    let pause = TimeoutFuture::new(SEND_INTERVAL_MS);
+                    ops.send(target, batch).await;
+                    pause.await;
+                }
+            });
+        }
+    }
+
+    async fn send(&self, target: Target, batch: Batch) {
+        let Batch {
+            owner,
+            values,
+            sent,
+        } = batch;
+        let result = match target {
+            Target::Params => self.api.set_params(owner, values).await,
+            Target::Events => {
+                self.api
+                    .set_events_params(HashMap::from([(owner, values)]))
+                    .await
+            }
+        };
+        match result {
+            Ok(revision) => {
+                self.dispatch.dispatch(Action::Confirmed {
+                    target,
+                    sent: sent.clone(),
+                    revision,
+                });
+                self.spawn(async move |ops| {
+                    TimeoutFuture::new(EDIT_EXPIRES_MS).await;
+                    ops.dispatch.dispatch(Action::Expired { target, sent });
+                });
+            }
+            Err(e) => {
+                self.dispatch.dispatch(Action::Refused { target, sent });
+                // Someone switched the animation while the control was used.
+                if !e.is_not_playing() {
+                    let message = match target {
+                        Target::Params => "error-change-parameters",
+                        Target::Events => "error-events-change",
+                    };
+                    self.notify.failure(&self.t.t(message), &e);
+                }
+            }
+        }
+    }
+
+    pub fn save(&self, animation: String) {
         self.spawn(async move |ops| {
-            if let Err(e) = ops.api.set_params(&values).await {
-                ops.notify.failure(&ops.t.t("error-change-parameters"), &e);
+            ops.param_edits.flushed().await;
+            match ops.api.save_params(animation).await {
+                Ok(()) => {
+                    ops.dispatch.dispatch(Action::Saved);
+                    ops.notify.info(ops.t.t("done-save"));
+                }
+                Err(e) => ops.notify.failure(&ops.t.t("error-save"), &e),
             }
         });
     }
 
-    pub fn save(&self) {
-        self.spawn(async |ops| match ops.api.save_params().await {
-            Ok(()) => {
-                ops.dispatch.dispatch(Action::Saved);
-                ops.notify.info(ops.t.t("done-save"));
+    pub fn reset(&self, animation: String) {
+        self.spawn(async move |ops| {
+            ops.param_edits.flushed().await;
+            match ops.api.reset_params(animation).await {
+                Ok(config) => {
+                    ops.dispatch.dispatch(Action::Reloaded(config));
+                    ops.notify.info(ops.t.t("done-reset"));
+                }
+                Err(e) => ops.notify.failure(&ops.t.t("error-reset"), &e),
             }
-            Err(e) => ops.notify.failure(&ops.t.t("error-save"), &e),
         });
     }
 
-    pub fn reset(&self) {
-        self.spawn(async |ops| match ops.api.reset_params().await {
-            Ok(config) => {
-                ops.dispatch.dispatch(Action::Reloaded(config));
-                ops.notify.info(ops.t.t("done-reset"));
-            }
-            Err(e) => ops.notify.failure(&ops.t.t("error-reset"), &e),
+    /// Follows the shared state until the result is dropped.
+    pub fn follow(&self) -> Live {
+        let dispatch = self.dispatch.clone();
+        Live::follow(self.api.state().to_string(), move |event| {
+            dispatch.dispatch(Action::Live(event))
+        })
+    }
+
+    /// Loads the event sources, unless they come with the shared state.
+    pub fn load_event_sources(&self) {
+        self.spawn(async |ops| match ops.api.events_schema().await {
+            Ok(generators) => ops.dispatch.dispatch(Action::EventSources(generators)),
+            Err(e) => ops.notify.failure(&ops.t.t("error-events-load"), &e),
         });
     }
 

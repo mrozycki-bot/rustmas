@@ -10,7 +10,7 @@ mod review;
 mod service;
 mod storage;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
 pub use error::CaptureError;
 pub use logic::Logic;

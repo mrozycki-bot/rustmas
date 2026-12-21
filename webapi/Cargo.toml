@@ -18,6 +18,7 @@ actix-web-actors = "4.2.0"
 actix = "0.13.0"
 actix-cors = "0.6.4"
 actix-web = "4"
+actix-ws = "0.3.0"
 actix-multipart = "0.7.2"
 async-stream = "0.3.5"
 config = "0.14.1"
@@ -25,7 +26,7 @@ futures-core = "0.3.28"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["float_roundtrip"] }
 sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite"] }
-tokio = { version = "1.27.0", features = ["rt", "sync", "time"] }
+tokio = { version = "1.27.0", features = ["macros", "rt", "sync", "time"] }
 toml = "0.8.19"
 
 log = "0.4.17"

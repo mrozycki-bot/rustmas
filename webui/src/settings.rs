@@ -1,19 +1,17 @@
 //! Settings: event sources, installing and removing animations, and the language.
 
-use std::{collections::HashMap, time::Duration};
-
-use rustmas_webapi_client::{Configuration, ParameterValue, RustmasApiClient};
+use rustmas_webapi_client::{ParameterValue, RustmasApiClient};
 use web_sys::{DragEvent, FormData, HtmlFormElement, HtmlInputElement, MouseEvent};
 use yew::{Callback, Html, Properties, UseReducerHandle, html};
 use yew_router::prelude::{Navigator, Routable, use_navigator};
 
 use crate::{
     Route,
-    controls::{Debouncer, ParameterControl},
+    controls::ParameterControl,
     i18n::{self, use_language_choice, use_t},
     icons,
     notify::use_notifier,
-    state::{Action, AppState},
+    state::{Action, AppState, Ops},
     window,
 };
 
@@ -28,6 +26,7 @@ pub const SECTIONS: [(&str, &str); 3] = [
 pub struct SettingsProps {
     pub section: String,
     pub state: UseReducerHandle<AppState>,
+    pub ops: Ops,
 }
 
 /// A link to a route of the app, kept in the page (the scene keeps running).
@@ -82,45 +81,33 @@ pub fn settings(props: &SettingsProps) -> Html {
                 } else if props.section == "language" {
                     <LanguageSettings />
                 } else {
-                    <EventsSettings />
+                    <EventsSettings state={props.state.clone()} ops={props.ops.clone()} />
                 }
             </div>
         </div>
     }
 }
 
-type EventValues = HashMap<String, HashMap<String, ParameterValue>>;
+#[derive(Properties, PartialEq)]
+struct EventsSettingsProps {
+    state: UseReducerHandle<AppState>,
+    ops: Ops,
+}
 
 #[yew::function_component(EventsSettings)]
-fn events_settings() -> Html {
+fn events_settings(props: &EventsSettingsProps) -> Html {
     let api = yew::use_context::<RustmasApiClient>().expect("an API client");
     let notify = use_notifier();
     let t = use_t();
-    let generators = yew::use_state(|| None::<Vec<Configuration>>);
-    let values = yew::use_state(EventValues::new);
-    let debouncer = yew::use_mut_ref(|| Debouncer::new(Duration::from_millis(100)));
+    let state = &props.state;
 
     yew::use_effect_with((), {
-        let api = api.clone();
-        let notify = notify.clone();
-        let generators = generators.clone();
-        let values = values.clone();
-        let failed = t.t("error-events-load");
+        let ops = props.ops.clone();
+        let live = state.live;
         move |_| {
-            wasm_bindgen_futures::spawn_local(async move {
-                match api.events_schema().await {
-                    Ok(schema) => {
-                        values.set(
-                            schema
-                                .iter()
-                                .map(|g| (g.id.clone(), g.values.clone()))
-                                .collect(),
-                        );
-                        generators.set(Some(schema));
-                    }
-                    Err(e) => notify.failure(&failed, &e),
-                }
-            });
+            if !live {
+                ops.load_event_sources();
+            }
         }
     });
 
@@ -140,32 +127,13 @@ fn events_settings() -> Html {
     };
 
     let on_change = |generator: String, parameter: String| {
-        let api = api.clone();
-        let notify = notify.clone();
-        let values = values.clone();
-        let debouncer = debouncer.clone();
-        let failed = t.t("error-events-change");
+        let ops = props.ops.clone();
         Callback::from(move |(value, done): (ParameterValue, bool)| {
-            let mut new_values = (*values).clone();
-            new_values
-                .entry(generator.clone())
-                .or_default()
-                .insert(parameter.clone(), value);
-            values.set(new_values.clone());
-            if done || debouncer.borrow_mut().poll() {
-                let api = api.clone();
-                let notify = notify.clone();
-                let failed = failed.clone();
-                wasm_bindgen_futures::spawn_local(async move {
-                    if let Err(e) = api.set_events_params(&new_values).await {
-                        notify.failure(&failed, &e);
-                    }
-                });
-            }
+            ops.change_event_param(generator.clone(), parameter.clone(), value, done);
         })
     };
 
-    let cards = match &*generators {
+    let cards = match &state.generators {
         None => html! { <p class="note">{ t.t("events-loading") }</p> },
         Some(generators) => {
             let shown: Vec<_> = generators
@@ -183,8 +151,7 @@ fn events_settings() -> Html {
                                 <h4>{ &generator.name }</h4>
                                 { for generator.schema.parameters.iter().map(|schema| html! {
                                     <ParameterControl key={schema.id.clone()} schema={schema.clone()}
-                                        value={values.get(&generator.id)
-                                            .and_then(|v| v.get(&schema.id)).cloned()}
+                                        value={state.events.get(&generator.id, &schema.id).cloned()}
                                         on_change={on_change(generator.id.clone(), schema.id.clone())} />
                                 }) }
                             </div>

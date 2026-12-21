@@ -29,7 +29,7 @@ use crate::{
     db::SharedDbConnection,
     events, parameters,
     points::{self, PointsStore},
-    visualizer,
+    state, visualizer,
 };
 
 /// A fresh directory which is removed when dropped.
@@ -272,8 +272,10 @@ impl Backend {
             server: Default::default(),
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
-        let parameters = web::Data::new(parameters::Logic::from(db.clone()));
-        let animations = web::Data::new(animations::Logic::from(db, &config).unwrap());
+        let state = state::SharedState::default();
+        let parameters = web::Data::new(parameters::Logic::from(db.clone(), state.clone()));
+        let animations =
+            web::Data::new(animations::Logic::from(db, &config, state.clone()).unwrap());
         let mut store = PointsStore::new(
             config.controller.points_path.clone(),
             config.capture.path.join("backups"),
@@ -313,7 +315,7 @@ impl Backend {
 
         let (_unused, receiver) = mpsc::channel(1);
         let visualizer = visualizer::service_factory(receiver);
-        let app_data = (controller.clone(), points.clone());
+        let app_data = (controller.clone(), points.clone(), web::Data::new(state));
         let server = HttpServer::new(move || {
             App::new()
                 .service(events::service())
@@ -321,9 +323,11 @@ impl Backend {
                 .service(parameters::service())
                 .service(capture::service())
                 .service(points::service())
+                .service(state::service())
                 .service(visualizer())
                 .app_data(app_data.0.clone())
                 .app_data(app_data.1.clone())
+                .app_data(app_data.2.clone())
                 .app_data(parameters.clone())
                 .app_data(animations.clone())
                 .app_data(capture.clone())

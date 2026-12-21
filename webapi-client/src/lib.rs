@@ -13,11 +13,12 @@ use web_sys::FormData;
 pub use webapi_model::{
     Animation, AnimationTranslation, AnimationTranslationsResponse, Configuration,
     GetEventGeneratorSchemaResponse, GetParametersResponse, GetPointsResponse,
-    ListAnimationsResponse, ParameterValue, SwitchAnimationRequest,
+    ListAnimationsResponse, ParameterValue, SwitchAnimationRequest, state,
 };
 use webapi_model::{
-    AnimationTranslationsQuery, ApiResponse, Event, RemoveAnimationRequest, SendEventRequest,
-    SetAnimationParametersRequest, SetEventGeneratorParametersRequest, SwitchAnimationResponse,
+    AnimationTranslationsQuery, ApiResponse, Event, PlayingAnimationRequest,
+    RemoveAnimationRequest, SendEventRequest, SetAnimationParametersRequest,
+    SetEventGeneratorParametersRequest, SwitchAnimationResponse, state::ChangeResponse,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -35,12 +36,21 @@ pub enum GatewayError {
     /// change them are refused.
     #[error("the lights are in use: {reason}")]
     Conflict { reason: String },
+
+    /// The API answered 412: the request was for an animation which isn't playing anymore.
+    #[error("another animation is playing: {reason}")]
+    NotPlaying { reason: String },
 }
 
 impl GatewayError {
     /// Whether the request was refused because a capture session holds the lights.
     pub fn is_conflict(&self) -> bool {
         matches!(self, GatewayError::Conflict { .. })
+    }
+
+    /// Whether the request was refused because its animation isn't playing anymore.
+    pub fn is_not_playing(&self) -> bool {
+        matches!(self, GatewayError::NotPlaying { .. })
     }
 }
 
@@ -71,7 +81,7 @@ impl RustmasApiClient {
             .map_err(|e| GatewayError::InvalidRequest {
                 reason: e.to_string(),
             })?;
-        let conflict = response.status() == reqwest::StatusCode::CONFLICT;
+        let status = response.status();
         response
             .json::<ApiResponse<T>>()
             .await
@@ -80,12 +90,10 @@ impl RustmasApiClient {
             })
             .and_then(|res| {
                 let res: std::result::Result<T, String> = res.into();
-                res.map_err(|reason| {
-                    if conflict {
-                        GatewayError::Conflict { reason }
-                    } else {
-                        GatewayError::ApiError { reason }
-                    }
+                res.map_err(|reason| match status {
+                    reqwest::StatusCode::CONFLICT => GatewayError::Conflict { reason },
+                    reqwest::StatusCode::PRECONDITION_FAILED => GatewayError::NotPlaying { reason },
+                    _ => GatewayError::ApiError { reason },
                 })
             })
     }
@@ -98,11 +106,22 @@ impl RustmasApiClient {
         Self::send_request::<T>(self.client.get(self.url(path))).await
     }
 
+    fn websocket_url(&self, path: &str) -> Url {
+        let mut url = self.endpoint.join(path).unwrap();
+        // Browsers refuse unencrypted websockets on encrypted pages.
+        let scheme = if url.scheme() == "https" { "wss" } else { "ws" };
+        url.set_scheme(scheme).unwrap();
+        url
+    }
+
+    /// The websocket which sends the state shared by all clients, see [`state`].
+    pub fn state(&self) -> Url {
+        self.websocket_url("state/")
+    }
+
     #[cfg(feature = "visualizer")]
     pub fn frames(&self) -> Url {
-        let mut endpoint = self.endpoint.clone();
-        endpoint.set_scheme("ws").unwrap();
-        endpoint.join("visualizer/frames/").unwrap()
+        self.websocket_url("visualizer/frames/")
     }
 
     #[cfg(feature = "visualizer")]
@@ -124,17 +143,19 @@ impl RustmasApiClient {
             .event_generators)
     }
 
+    /// Changes the parameters given, by event generator; the others keep their values. Returns the
+    /// revision of the shared state which contains the change.
     pub async fn set_events_params(
         &self,
-        params: &HashMap<String, HashMap<String, ParameterValue>>,
-    ) -> Result<()> {
-        self.post(
-            "events/values/",
-            &SetEventGeneratorParametersRequest {
-                event_generators: params.clone(),
-            },
-        )
-        .await
+        event_generators: HashMap<String, HashMap<String, ParameterValue>>,
+    ) -> Result<u64> {
+        Ok(self
+            .post::<ChangeResponse>(
+                "events/values/",
+                &SetEventGeneratorParametersRequest { event_generators },
+            )
+            .await?
+            .revision)
     }
 
     pub async fn send_event(&self, event: Event) -> Result<()> {
@@ -219,24 +240,38 @@ impl RustmasApiClient {
             .animation)
     }
 
-    pub async fn set_params(&self, params: &HashMap<String, ParameterValue>) -> Result<()> {
-        self.post(
-            "params/",
-            &SetAnimationParametersRequest {
-                values: params.clone(),
-            },
-        )
-        .await
-    }
-
-    pub async fn save_params(&self) -> Result<()> {
-        let _ = self.post::<()>("params/save/", &()).await;
-        Ok(())
-    }
-
-    pub async fn reset_params(&self) -> Result<Configuration> {
+    /// Changes the parameters given, if the animation is still playing; the others keep their
+    /// values. Returns the revision of the shared state which contains the change.
+    pub async fn set_params(
+        &self,
+        animation_id: String,
+        values: HashMap<String, ParameterValue>,
+    ) -> Result<u64> {
         Ok(self
-            .post::<SwitchAnimationResponse>("params/reset/", &())
+            .post::<ChangeResponse>(
+                "params/",
+                &SetAnimationParametersRequest {
+                    animation_id: Some(animation_id),
+                    values,
+                },
+            )
+            .await?
+            .revision)
+    }
+
+    /// Saves the parameters, if the animation is still playing.
+    pub async fn save_params(&self, animation_id: String) -> Result<()> {
+        self.post("params/save/", &PlayingAnimationRequest { animation_id })
+            .await
+    }
+
+    /// Restores the saved parameters, if the animation is still playing.
+    pub async fn reset_params(&self, animation_id: String) -> Result<Configuration> {
+        Ok(self
+            .post::<SwitchAnimationResponse>(
+                "params/reset/",
+                &PlayingAnimationRequest { animation_id },
+            )
             .await?
             .animation)
     }
@@ -298,6 +333,27 @@ mod tests {
         let url = answer_once("409 Conflict", r#"{"error": "lights are reserved"}"#).await;
         let error = RustmasApiClient::new(url).turn_off().await.unwrap_err();
         assert!(error.is_conflict(), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn failing_to_save_is_reported() {
+        let url = answer_once("412 Precondition Failed", r#"{"error": "playing: none"}"#).await;
+        let error = RustmasApiClient::new(url)
+            .save_params("animation".to_owned())
+            .await
+            .unwrap_err();
+        assert!(error.is_not_playing(), "{error:?}");
+    }
+
+    #[test]
+    fn websockets_are_encrypted_like_the_page() {
+        for (api, state) in [
+            ("http://tree.local/api/", "ws://tree.local/api/state/"),
+            ("https://tree.local/api/", "wss://tree.local/api/state/"),
+        ] {
+            let client = RustmasApiClient::new(Url::parse(api).unwrap());
+            assert_eq!(client.state().as_str(), state);
+        }
     }
 
     #[tokio::test]

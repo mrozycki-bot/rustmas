@@ -3,10 +3,6 @@
 //! every change goes back to it, with `true` when the change is final (`change`, a click) and
 //! `false` while the user is still dragging (`input`).
 
-mod debouncer;
-
-pub use debouncer::Debouncer;
-
 use animation_api::schema::{EnumOption, ParameterSchema, ValueSchema};
 use lightfx::Color;
 use rustmas_webapi_client::ParameterValue;
@@ -146,7 +142,7 @@ fn choice(
                 <select class="field" {onchange}>
                     { for values.iter().map(|option| html! {
                         <option value={option.value.clone()}
-                            selected={option.value == selected}>{ &option.name }</option>
+                            ~selected={option.value == selected}>{ &option.name }</option>
                     }) }
                 </select>
             </label>

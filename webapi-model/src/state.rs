@@ -1,0 +1,52 @@
+//! The state every client of the web API shares, as the websocket at `/state/` sends it.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Animation, Configuration, ParameterValue};
+
+/// How often `/state/` sends a message at least: an empty update if nothing changes. A client
+/// which hears nothing for much longer has lost its connection.
+pub const HEARTBEAT_SECONDS: u32 = 30;
+
+/// The parts of the state which changed since the previous message; what is `None` did not.
+/// The first message of a connection has all parts, except that `values` never comes together
+/// with `playing`, which contains the values.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct StateUpdate {
+    /// Grows with every change, and starts again with the backend.
+    pub revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playing: Option<Playing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<PlayingValues>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animations: Option<Vec<Animation>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event_generators: Option<Vec<Configuration>>,
+}
+
+/// What the lights show.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Playing {
+    /// The animation with its current values; `None` with the lights off.
+    pub animation: Option<Configuration>,
+    /// The values differ from the saved ones.
+    pub unsaved: bool,
+}
+
+/// New values of the parameters of the animation playing.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PlayingValues {
+    pub animation_id: String,
+    pub values: HashMap<String, ParameterValue>,
+    /// The values differ from the saved ones.
+    pub unsaved: bool,
+}
+
+/// The answer to a change of parameters: the revision of the state which contains it.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangeResponse {
+    pub revision: u64,
+}

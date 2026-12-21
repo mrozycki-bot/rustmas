@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 pub mod capture;
+pub mod state;
 
 pub use animation_api::event::Event;
 pub use animation_api::schema::{
@@ -68,7 +69,19 @@ pub struct GetParametersResponse {
 
 #[derive(Serialize, Deserialize)]
 pub struct SetAnimationParametersRequest {
+    /// The animation the values are for. If another one plays by now, the request is refused
+    /// with 412.
+    #[serde(default)]
+    pub animation_id: Option<String>,
+    /// The parameters missing here keep their values.
     pub values: HashMap<String, ParameterValue>,
+}
+
+/// The optional body of requests to save or reset the parameters.
+#[derive(Serialize, Deserialize)]
+pub struct PlayingAnimationRequest {
+    /// If another animation plays by now, the request is refused with 412.
+    pub animation_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

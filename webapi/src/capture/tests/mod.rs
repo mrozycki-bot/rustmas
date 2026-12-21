@@ -4,10 +4,10 @@
 //! The ignored tests are run by hand: [`replay`] uses a historical capture, [`benchmark`] times
 //! uploads. [`manual`] says where they write.
 
-mod apply;
+pub mod apply;
 mod benchmark;
 mod failures;
-mod harness;
+pub mod harness;
 mod historical;
 mod interrupted;
 mod manual;

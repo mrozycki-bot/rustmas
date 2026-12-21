@@ -30,9 +30,9 @@ clippy:
 clippy-webui:
     cargo clippy -p rustmas-webui --features visualizer
 
-# Run tests (the WebUI has none)
+# Run tests
 test:
-    cargo test --workspace {{ client_features }} --exclude rustmas-webui {{ configurator_exclusion }}
+    cargo test --workspace {{ client_features }} {{ configurator_exclusion }}
 
 # The configurator app (configurator-app/, its own workspace) is not part of `ci`. It needs the
 # Rust of its rust-toolchain.toml with the wasm32 target, and `trunk`. `app-android` and `app-ios`

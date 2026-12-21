@@ -83,7 +83,7 @@ async fn translations_come_in_the_closest_language() {
     gone.path = dir.join("gone.crab");
     storage.install(&gone).await.unwrap();
 
-    let logic = animations::Logic::from(db, &config).unwrap();
+    let logic = animations::Logic::from(db, &config, Default::default()).unwrap();
     let app = init_service(
         App::new()
             .app_data(web::Data::new(logic))

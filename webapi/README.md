@@ -4,6 +4,9 @@ Rustmas WebAPI
 Rustmas WebAPI is the backend of the webapp that controls the Rustmas lights. The frontend is
 provided by [Rustmas WebUI](../webui/README.md).
 
+How several clients stay in sync is described in [STATE_API.md](STATE_API.md), capturing light
+positions in [CAPTURE_API.md](CAPTURE_API.md).
+
 Local development with Docker (recommended)
 -------------------------------------------
 

@@ -1,5 +1,5 @@
 use actix_multipart::form::{MultipartForm, tempfile::TempFile};
-use actix_web::{HttpResponse, Scope, get, post, web};
+use actix_web::{HttpResponse, Scope, get, http::StatusCode, post, web};
 use log::error;
 use serde_json::json;
 use webapi_model::{
@@ -7,7 +7,10 @@ use webapi_model::{
     SwitchAnimationResponse,
 };
 
-use crate::{AnimationController, animations, parameters};
+use crate::{
+    AnimationController, animations, parameters,
+    requests::{detached, error_response},
+};
 
 #[post("/reload/")]
 async fn reload(
@@ -15,8 +18,15 @@ async fn reload(
     controller: web::Data<AnimationController>,
     parameters: web::Data<parameters::Logic>,
 ) -> HttpResponse {
-    let mut controller = controller.lock().await;
-    match animations.reload(&mut controller, &parameters).await {
+    let change = async move {
+        let mut controller = controller.lock().await;
+        animations.reload(&mut controller, &parameters).await
+    };
+    let result = match detached(change).await {
+        Ok(result) => result,
+        Err(reason) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, reason),
+    };
+    match result {
         Ok(animation) => HttpResponse::Ok().json(SwitchAnimationResponse { animation }),
         Err(animations::LogicError::InternalError(e)) => {
             HttpResponse::InternalServerError().json(json!({ "error": e }))
@@ -42,17 +52,23 @@ async fn switch(
     controller: web::Data<AnimationController>,
     parameters: web::Data<parameters::Logic>,
 ) -> HttpResponse {
-    let mut controller = controller.lock().await;
-    let initial_parameters = form.params.take();
-    match animations
-        .switch(
-            &form.animation_id,
-            initial_parameters,
-            &mut controller,
-            &parameters,
-        )
-        .await
-    {
+    let change = async move {
+        let mut controller = controller.lock().await;
+        let initial_parameters = form.params.take();
+        animations
+            .switch(
+                &form.animation_id,
+                initial_parameters,
+                &mut controller,
+                &parameters,
+            )
+            .await
+    };
+    let result = match detached(change).await {
+        Ok(result) => result,
+        Err(reason) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, reason),
+    };
+    match result {
         Ok(animation) => HttpResponse::Ok().json(SwitchAnimationResponse { animation }),
         Err(animations::LogicError::InternalError(e)) => {
             HttpResponse::InternalServerError().json(json!({ "error": e }))
@@ -77,8 +93,15 @@ async fn turn_off(
     animations: web::Data<animations::Logic>,
     controller: web::Data<AnimationController>,
 ) -> HttpResponse {
-    let mut controller = controller.lock().await;
-    match animations.turn_off(&mut controller).await {
+    let change = async move {
+        let mut controller = controller.lock().await;
+        animations.turn_off(&mut controller).await
+    };
+    let result = match detached(change).await {
+        Ok(result) => result,
+        Err(reason) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, reason),
+    };
+    match result {
         Ok(()) => HttpResponse::Ok().json(()),
         Err(e @ animations::LogicError::LightsReserved) => {
             HttpResponse::Conflict().json(json!({ "error": e.to_string() }))
@@ -92,8 +115,15 @@ async fn discover(
     animations: web::Data<animations::Logic>,
     controller: web::Data<AnimationController>,
 ) -> HttpResponse {
-    let controller = controller.lock().await;
-    match animations.discover(&controller).await {
+    let change = async move {
+        let controller = controller.lock().await;
+        animations.discover(&controller).await
+    };
+    let result = match detached(change).await {
+        Ok(result) => result,
+        Err(reason) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, reason),
+    };
+    match result {
         Ok(animations) => HttpResponse::Ok().json(animations),
         Err(animations::LogicError::InternalError(e)) => {
             HttpResponse::InternalServerError().json(json!({"error": e}))
@@ -146,11 +176,17 @@ async fn install(
     animations: web::Data<animations::Logic>,
     controller: web::Data<AnimationController>,
 ) -> HttpResponse {
-    let controller = controller.lock().await;
-    match animations
-        .install(&controller, form.0.file.file.path())
-        .await
-    {
+    let change = async move {
+        let controller = controller.lock().await;
+        animations
+            .install(&controller, form.0.file.file.path())
+            .await
+    };
+    let result = match detached(change).await {
+        Ok(result) => result,
+        Err(reason) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, reason),
+    };
+    match result {
         Ok(animations) => HttpResponse::Ok().json(animations),
         Err(animations::LogicError::InvalidAnimation(e)) => {
             HttpResponse::BadRequest().json(json!({"error": e.to_string()}))
@@ -171,8 +207,15 @@ async fn remove(
     animations: web::Data<animations::Logic>,
     controller: web::Data<AnimationController>,
 ) -> HttpResponse {
-    let controller = controller.lock().await;
-    match animations.remove(&controller, &form.0.animation_id).await {
+    let change = async move {
+        let controller = controller.lock().await;
+        animations.remove(&controller, &form.0.animation_id).await
+    };
+    let result = match detached(change).await {
+        Ok(result) => result,
+        Err(reason) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, reason),
+    };
+    match result {
         Ok(animations) => HttpResponse::Ok().json(animations),
         Err(animations::LogicError::InternalError(e)) => {
             HttpResponse::InternalServerError().json(json!({"error": e}))
