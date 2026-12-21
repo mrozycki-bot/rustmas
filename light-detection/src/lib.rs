@@ -17,8 +17,9 @@ mod compute;
 mod csv_io;
 mod detect;
 mod picture;
+mod tree;
 
-pub use compute::{center, compute_2d, compute_3d};
+pub use compute::{center, compute_2d};
 pub use csv_io::{
     CsvError, read_coordinates, read_view, write_coordinates, write_positions, write_view,
 };
@@ -32,6 +33,7 @@ pub use picture::{
     MAX_PICTURE_SIDE, PictureError, PictureFormat, decode_picture, detect_format, encode_gray_jpeg,
     encode_jpeg, inspect_picture,
 };
+pub use tree::compute_3d;
 
 /// A value together with how sure we are about it. A value is trusted when its confidence is
 /// above 0.3, see [`WithConfidence::confident`].

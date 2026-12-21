@@ -1,6 +1,7 @@
 //! Replays a historical capture of all four views through the API, on a backend without lights,
-//! rejects the detections which the owner had rejected by hand and compares the positions with
-//! those of the old code. It also prints how the measurements compare and what the session needs
+//! and compares the positions with those computed from the reference measurements, before and after
+//! rejecting the detections which the owner had rejected by hand. That should hardly matter, as
+//! the computation finds wrong detections itself. It also prints how the measurements compare and what the session needs
 //! on disk. Of the detections only aggregates and counts are printed, also in failures.
 //!
 //! The captures aren't part of the repository (see [`historical`](super::historical)), so the test
@@ -27,7 +28,7 @@ use std::{
     time::Instant,
 };
 
-use rustmas_light_detection::{Detection, read_coordinates};
+use rustmas_light_detection::{Detection, compute_3d, read_coordinates, write_positions};
 use serde_json::json;
 
 use super::{
@@ -37,8 +38,14 @@ use super::{
 };
 
 const DEBUG_IMAGES_VARIABLE: &str = "LIGHT_CAPTURES_DEBUG_IMAGES";
-/// How far a light may be from where the old code puts it, with the same detections rejected.
-const MAX_DISTANCE: f64 = 0.01;
+/// How far a light may be from where the reference measurements put it, with the same detections
+/// rejected. A few pixels can decide whether a detection near a limit is used, which moves that
+/// light further than the others: a few lights may be more than `NEAR` away.
+const MAX_DISTANCE: f64 = 0.1;
+const NEAR: f64 = 0.01;
+const MAX_NOT_NEAR: usize = 5;
+/// Rejecting by hand may move this many lights by more than 0.05.
+const MAX_MOVED: usize = 5;
 /// Pixel positions this close count as the same.
 const MAX_PIXELS: f64 = 3.0;
 
@@ -53,7 +60,7 @@ async fn replays_a_historical_capture() {
     });
     let run = RunDirectory::create(true);
     let debug_images = env::var(DEBUG_IMAGES_VARIABLE).is_ok_and(|value| value == "1");
-    let expected = captures.reference_positions("lights-with-hand-edits.csv");
+    let expected = computed(&captures, "views-with-hand-edits");
     let light_count = expected.len();
     let edited = VIEWS.map(|view| hand_edited(&captures, view, light_count));
     assert!(
@@ -106,8 +113,8 @@ async fn replays_a_historical_capture() {
 
     let unedited = positions(&backend, &session).await;
     println!("\nPositions, distances in units of the points file");
-    Distances::between(&unedited, &captures.reference_positions("lights.csv"))
-        .print("nothing rejected, against lights.csv");
+    Distances::between(&unedited, &computed(&captures, "views"))
+        .print("nothing rejected, against the reference measurements");
 
     for ((view, lights), attempt) in VIEWS.into_iter().zip(&edited).zip(attempts) {
         let request = json!({ "lights": lights, "attempt": attempt });
@@ -123,15 +130,15 @@ async fn replays_a_historical_capture() {
     }
     let result = positions(&backend, &session).await;
     let distances = Distances::between(&result, &expected);
-    distances.print("hand edits rejected, against lights-with-hand-edits.csv");
-    // The original view CSVs differ from what is in the saved pictures. The old code gives that
-    // difference too.
-    let from_original = captures.reference_positions("lights-from-original-csvs.csv");
-    Distances::between(&result, &from_original)
-        .print("hand edits rejected, against lights-from-original-csvs.csv (information)");
-    Distances::between(&expected, &from_original).print(
-        "the old code alone: lights-with-hand-edits.csv against lights-from-original-csvs.csv",
-    );
+    distances.print("hand edits rejected, against the reference measurements");
+    let moved = Distances::between(&unedited, &result);
+    moved.print("nothing rejected, against hand edits rejected");
+    // What the old computation made of the same measurements.
+    Distances::between(
+        &result,
+        &captures.reference_positions("lights-with-hand-edits.csv"),
+    )
+    .print("hand edits rejected, against the old code (information)");
 
     print_disk_usage(&backend, &dir.session(&session), light_count, debug_images).await;
     backend.stop().await;
@@ -141,6 +148,27 @@ async fn replays_a_historical_capture() {
         "a light is {} units from its expected position, more than {MAX_DISTANCE}",
         distances.max()
     );
+    let not_near = distances.above(NEAR);
+    assert!(
+        not_near <= MAX_NOT_NEAR,
+        "{not_near} lights are more than {NEAR} units from their expected position, more than \
+         {MAX_NOT_NEAR}"
+    );
+    let moved = moved.above(0.05);
+    assert!(
+        moved <= MAX_MOVED,
+        "rejecting by hand moved {moved} lights, more than {MAX_MOVED}"
+    );
+}
+
+/// The positions computed from the views in a folder of the reference folder.
+fn computed(captures: &Captures, folder: &str) -> Vec<(f64, f64, f64)> {
+    let [front, right, back, left] =
+        ["front", "right", "back", "left"].map(|view| captures.reference_view(folder, view));
+    let positions = compute_3d(&front, &right, &back, &left).unwrap();
+    let mut csv = Vec::new();
+    write_positions(&mut csv, &positions).unwrap();
+    read_coordinates(csv.as_slice()).unwrap()
 }
 
 /// The detections of a view which the owner had set to a confidence of 0: the rows in which the
@@ -239,8 +267,11 @@ impl Distances {
         self.0.iter().copied().fold(0.0, f64::max)
     }
 
+    fn above(&self, limit: f64) -> usize {
+        self.0.iter().filter(|&&d| d > limit).count()
+    }
+
     fn print(&self, what: &str) {
-        let above = |limit: f64| self.0.iter().filter(|&&d| d > limit).count();
         println!(
             "  {what}:\n    maximum {:.6}, median {:.6}, mean {:.6}; of {} lights, {} are more than \
              0.01 apart and {} more than 0.05",
@@ -248,8 +279,8 @@ impl Distances {
             median(&self.0),
             self.0.iter().sum::<f64>() / self.0.len() as f64,
             self.0.len(),
-            above(0.01),
-            above(0.05),
+            self.above(0.01),
+            self.above(0.05),
         );
     }
 }

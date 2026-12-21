@@ -1,18 +1,20 @@
-//! Parity with the old configurator. Every fixture case is reproduced by the new code within
-//! 1e-9, and the positions, written with `write_positions`, are the old output byte for byte.
+//! The positions of fixed cases must not change by accident.
 //!
-//! - `merge_NN_*`: four view files and the output of the old `merge` subcommand, checked against
-//!   `compute_3d`.
+//! - `merge_NN_*`: four view files and the output of `compute_3d`, checked within 1e-9. It is no
+//!   longer that of the old configurator, whose handling of wrong detections was replaced. After
+//!   an intended change, write the files again with
+//!   `cargo test -p rustmas-light-detection --test parity -- --ignored`, and look at
+//!   `tests/accuracy.rs` to see that it is an improvement.
 //! - `flat_NN_*`: one view file and the output of the old `capture2d` subcommand (run with
-//!   `--override`, so no camera), checked against `compute_2d`.
+//!   `--override`, so no camera), which `compute_2d` reproduces within 1e-9 and, written with
+//!   `write_positions`, byte for byte.
 //!
-//! The fixtures come from `tests/fixtures/generate.py` and `tests/fixtures/generate_2d.py`.
+//! The view files come from `tests/fixtures/generate.py` and `tests/fixtures/generate_2d.py`.
 
 use std::{fs, fs::File, path::PathBuf};
 
 use rustmas_light_detection::{
-    Detection, Position, compute_2d, compute_3d, read_coordinates, read_view, write_coordinates,
-    write_positions,
+    Detection, Position, compute_2d, compute_3d, read_coordinates, read_view, write_positions,
 };
 
 const TOLERANCE: f64 = 1e-9;
@@ -40,9 +42,9 @@ fn view(file: &str) -> Vec<Detection> {
     read_view(File::open(&path).expect("view fixture")).expect("valid view fixture")
 }
 
-/// Checks `actual` against the old output in `expected_bytes`. Returns the number of confident
+/// Checks `actual` against the positions in `expected_bytes`. Returns the number of confident
 /// lights compared.
-fn assert_matches_old(case: &str, actual: &[Position], expected_bytes: &[u8]) -> usize {
+fn assert_matches(case: &str, actual: &[Position], expected_bytes: &[u8]) -> usize {
     let expected = read_coordinates(expected_bytes).expect("valid expected file");
     assert_eq!(actual.len(), expected.len(), "{case}: light count");
 
@@ -52,13 +54,13 @@ fn assert_matches_old(case: &str, actual: &[Position], expected_bytes: &[u8]) ->
         if is_placeholder {
             assert!(
                 !position.confident(),
-                "{case} light {index}: old output is unconfident"
+                "{case} light {index}: expected is unconfident"
             );
             continue;
         }
         assert!(
             position.confident(),
-            "{case} light {index}: old output is confident"
+            "{case} light {index}: expected is confident"
         );
         for (axis, (got, want)) in position.inner.iter().zip([*x, *y, *z]).enumerate() {
             assert!(
@@ -68,8 +70,11 @@ fn assert_matches_old(case: &str, actual: &[Position], expected_bytes: &[u8]) ->
         }
         compared_lights += 1;
     }
+    compared_lights
+}
 
-    // Byte for byte: the computed positions, written as the tool writes them, are the old file.
+/// Checks that `actual`, written as the old tool wrote positions, is the old file byte for byte.
+fn assert_same_file(case: &str, actual: &[Position], expected_bytes: &[u8]) {
     let mut written = Vec::new();
     write_positions(&mut written, actual).expect("write");
     assert_eq!(
@@ -77,39 +82,37 @@ fn assert_matches_old(case: &str, actual: &[Position], expected_bytes: &[u8]) ->
         String::from_utf8(expected_bytes.to_vec()).expect("utf-8"),
         "{case}: write_positions output differs from the old file"
     );
-    compared_lights
+}
+
+fn positions_3d(case: &str) -> Vec<Position> {
+    let [front, right, back, left] =
+        ["front", "right", "back", "left"].map(|side| view(&format!("{case}_{side}.txt")));
+    compute_3d(&front, &right, &back, &left)
+        .unwrap_or_else(|error| panic!("{case}: compute_3d failed: {error}"))
 }
 
 #[test]
-fn compute_3d_matches_the_old_merge_output() {
+fn compute_3d_gives_the_expected_positions() {
     let cases = case_names("_expected.txt");
     assert_eq!(cases.len(), EXPECTED_3D_CASES, "unexpected fixture count");
 
     let mut compared_lights = 0;
     for case in &cases {
-        let front = view(&format!("{case}_front.txt"));
-        let right = view(&format!("{case}_right.txt"));
-        let back = view(&format!("{case}_back.txt"));
-        let left = view(&format!("{case}_left.txt"));
-
         let expected_bytes = fs::read(fixtures_dir().join(format!("{case}_expected.txt")))
             .expect("expected fixture");
-
-        let actual = compute_3d(&front, &right, &back, &left)
-            .unwrap_or_else(|error| panic!("{case}: compute_3d failed: {error}"));
-        compared_lights += assert_matches_old(case, &actual, &expected_bytes);
-
-        // The old file is reproduced byte for byte from its own numbers, so the writer's
-        // formatting matches the old save_3d_coordinates.
-        let expected = read_coordinates(expected_bytes.as_slice()).expect("valid expected file");
-        let mut rewritten = Vec::new();
-        write_coordinates(&mut rewritten, &expected).expect("write");
-        assert_eq!(
-            rewritten, expected_bytes,
-            "{case}: formatting differs from the old output"
-        );
+        compared_lights += assert_matches(case, &positions_3d(case), &expected_bytes);
     }
     assert!(compared_lights > 1000, "too few lights compared");
+}
+
+#[test]
+#[ignore = "overwrites the expected 3D positions"]
+fn write_expected_3d_positions() {
+    for case in case_names("_expected.txt") {
+        let path = fixtures_dir().join(format!("{case}_expected.txt"));
+        let positions = positions_3d(&case);
+        write_positions(File::create(path).expect("create"), &positions).expect("write");
+    }
 }
 
 #[test]
@@ -125,7 +128,8 @@ fn compute_2d_matches_the_old_capture2d_output() {
 
         let actual =
             compute_2d(&front).unwrap_or_else(|error| panic!("{case}: compute_2d failed: {error}"));
-        compared_lights += assert_matches_old(case, &actual, &expected_bytes);
+        compared_lights += assert_matches(case, &actual, &expected_bytes);
+        assert_same_file(case, &actual, &expected_bytes);
     }
     assert!(compared_lights > 100, "too few lights compared");
 }

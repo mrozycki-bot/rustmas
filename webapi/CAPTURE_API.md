@@ -477,9 +477,11 @@ curl -o lights.csv $SERVER/capture/sessions/$ID/result/csv/
 ```
 
 The position of every light, computed from the latest completed attempt of every view, with
-rejected detections left out. The CSV has one `x,y,z` row per light, in the format of the points
-file. The detected positions are scaled to about [-1, 1], with y pointing up; positions which are
-extrapolated at the ends of the chain of lights can lie outside of that.
+rejected detections left out. Detections which don't fit the other lights or the other views are
+left out too, without being rejected: `detections/` doesn't show which. The CSV has one `x,y,z` row
+per light, in the format of the points file. The detected positions are scaled to about [-1, 1], with y pointing up; positions which are
+extrapolated at the ends of the chain of lights, or seen from one side only, can lie outside of
+that.
 
 422 if a view is missing, or if there are too few detections to compute positions (each view needs
 two found lights on different pixels, among other things); the message names the problem. When views

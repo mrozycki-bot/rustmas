@@ -6,6 +6,9 @@ row i is light i) and the output of the OLD configurator `merge` subcommand on t
 (`x,y,z` points). Only cases on which the old binary exits cleanly and every view keeps its
 length are written, so the expected output is a real output of the old code.
 
+The expected output in the repository is no longer that of the old code: after running this, write
+it again with the ignored test of parity.rs.
+
 Build the old binary from the commit before the port (for example `cargo build -p
 rustmas-configurator`), then run from the repository root:
 

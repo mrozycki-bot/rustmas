@@ -1,6 +1,7 @@
 //! The position math, ported from the configurator's `capture.rs`. Thresholds, integer
-//! arithmetic and the order of floating point operations are kept as they were, so that the
-//! results match the old code (see `tests/parity.rs`).
+//! arithmetic and the order of floating point operations are kept as they were, so that 2D
+//! results match the old code (see `tests/parity.rs`). 3D positions are computed in `tree.rs`,
+//! with some of the functions here.
 
 use itertools::Itertools;
 use nalgebra::Vector3;
@@ -8,48 +9,12 @@ use nalgebra::Vector3;
 use crate::{ComputeError, Detection, MAX_PIXEL_COORDINATE, Position, View, WithConfidence};
 
 /// A pixel position normalized to roughly [-1, 1], with the confidence it came with.
-type Normalized = WithConfidence<(f64, f64)>;
+pub(crate) type Normalized = WithConfidence<(f64, f64)>;
 
 const NOT_FOUND_3D: Position = WithConfidence {
     inner: Vector3::new(-1.0, -1.0, -1.0),
     confidence: 0.0,
 };
-
-/// Computes 3D positions from detections taken from four sides. Every view must list the same
-/// lights in the same order, and a light that was not seen from a side is a
-/// [`NOT_DETECTED`](crate::NOT_DETECTED) entry (or any other unconfident detection).
-pub fn compute_3d(
-    front: &[Detection],
-    right: &[Detection],
-    back: &[Detection],
-    left: &[Detection],
-) -> Result<Vec<Position>, ComputeError> {
-    let (f, r, b, l) = (front.len(), right.len(), back.len(), left.len());
-    if f != r || f != b || f != l {
-        return Err(ComputeError::LengthMismatch {
-            front: f,
-            right: r,
-            back: b,
-            left: l,
-        });
-    }
-
-    let front = normalize_view(View::Front, front)?;
-    let right = normalize_view(View::Right, right)?;
-    let back = normalize_view(View::Back, back)?;
-    let left = normalize_view(View::Left, left)?;
-
-    let positions = merge_perspectives(front, right, back, left);
-    if !positions.is_empty() && positions.iter().all(|position| !position.confident()) {
-        return Err(ComputeError::NoConfidentPosition {
-            lights: positions.len(),
-        });
-    }
-    let positions = interpolate_gaps(positions);
-    let positions = mark_outliers_by_distance(positions, |a, b| a.metric_distance(b));
-    let positions = interpolate_gaps(positions);
-    extrapolate_ends(positions)
-}
 
 /// Computes 2D positions (a flat layout) from detections taken from one side. The result has
 /// the same length and order as the input. The view named in errors is [`View::Front`].
@@ -74,7 +39,7 @@ pub fn center(points: &[(f64, f64, f64)], offset: (f64, f64, f64)) -> Vec<(f64, 
         .collect()
 }
 
-fn distance_2d((x1, y1): &(usize, usize), (x2, y2): &(usize, usize)) -> f64 {
+pub(crate) fn distance_2d((x1, y1): &(usize, usize), (x2, y2): &(usize, usize)) -> f64 {
     ((*x1 as f64 - *x2 as f64).powi(2) + (*y1 as f64 - *y2 as f64).powi(2)).sqrt()
 }
 
@@ -133,7 +98,10 @@ where
 /// Scales the pixels of one view so that the confident detections fit in [-1, 1] on the longer
 /// axis, centered on their bounding box. Unconfident entries are scaled the same way and keep
 /// their confidence.
-fn normalize(view: View, raw_points: &[Detection]) -> Result<Vec<Normalized>, ComputeError> {
+pub(crate) fn normalize(
+    view: View,
+    raw_points: &[Detection],
+) -> Result<Vec<Normalized>, ComputeError> {
     // Checked first, on every detection: the arithmetic below assumes small pixel values.
     if let Some((light, point)) = raw_points.iter().enumerate().find(|(_, point)| {
         point.inner.0 > MAX_PIXEL_COORDINATE || point.inner.1 > MAX_PIXEL_COORDINATE
@@ -234,7 +202,7 @@ fn merge_point(
 }
 
 /// Merges the four views, light by light. The views must have the same length.
-fn merge_perspectives(
+pub(crate) fn merge_perspectives(
     front: Vec<Normalized>,
     right: Vec<Normalized>,
     back: Vec<Normalized>,
@@ -270,7 +238,7 @@ fn unconfident_runs(points: &[Position]) -> Vec<(usize, usize)> {
 /// Fills each inner run of unconfident points by linear interpolation between its neighbours.
 /// The filled points take the confidence of the point before the run. Runs at the start or end
 /// are left for [`extrapolate_ends`].
-fn interpolate_gaps(mut points: Vec<Position>) -> Vec<Position> {
+pub(crate) fn interpolate_gaps(mut points: Vec<Position>) -> Vec<Position> {
     for (start, end) in unconfident_runs(&points) {
         if start == 0 {
             continue;
@@ -323,7 +291,7 @@ fn extrapolate_beginning(mut points: Vec<Position>) -> Result<Vec<Position>, Com
 }
 
 /// Extrapolates unconfident runs at both ends of the chain.
-fn extrapolate_ends(mut points: Vec<Position>) -> Result<Vec<Position>, ComputeError> {
+pub(crate) fn extrapolate_ends(mut points: Vec<Position>) -> Result<Vec<Position>, ComputeError> {
     points = extrapolate_beginning(points)?;
     points.reverse();
     points = extrapolate_beginning(points)?;
@@ -334,7 +302,7 @@ fn extrapolate_ends(mut points: Vec<Position>) -> Result<Vec<Position>, ComputeE
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::NOT_DETECTED;
+    use crate::{NOT_DETECTED, compute_3d};
 
     const EPS: f64 = 1e-12;
 
