@@ -224,10 +224,7 @@ impl CaptureClient {
         attempt: Option<u32>,
         bytes: Vec<u8>,
     ) -> Result<CaptureStepResponse> {
-        let picture = match picture {
-            CapturePicture::Off => "off",
-            CapturePicture::On => "on",
-        };
+        let picture = picture_name(picture);
         let path = format!("views/{view}/lights/{index}/{picture}/");
         let request = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
         json(with_picture(naming(request, attempt), bytes)).await
@@ -245,10 +242,7 @@ impl CaptureClient {
         attempt: Option<u32>,
         bytes: Vec<u8>,
     ) -> Result<PendingLightUpload> {
-        let picture = match picture {
-            CapturePicture::Off => "off",
-            CapturePicture::On => "on",
-        };
+        let picture = picture_name(picture);
         let path = format!("views/{view}/lights/{index}/{picture}/");
         let request = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
         let request =
@@ -355,6 +349,28 @@ impl CaptureClient {
         }
     }
 
+    /// The saved off or on picture of a light, as uploaded: its bytes and content type. Of the
+    /// latest attempt of the view, or of `attempt`, which may also be the latest completed one.
+    pub async fn light_picture(
+        &self,
+        id: &str,
+        view: CaptureView,
+        index: usize,
+        picture: CapturePicture,
+        attempt: Option<u32>,
+    ) -> Result<(String, Vec<u8>)> {
+        let picture = picture_name(picture);
+        let path = format!("views/{view}/lights/{index}/{picture}/");
+        let request = self.session_path(Method::GET, id, &path, self.timeouts.slow)?;
+        let (status, content_type, body) = send(naming(request, attempt)).await?;
+        // Whatever else answers with success must not be taken for a picture.
+        if content_type.starts_with("image/") {
+            Ok((content_type, body))
+        } else {
+            Err(unexpected(status, &body))
+        }
+    }
+
     /// The computed positions, as JSON. A light without a position is at `(-1, -1, -1)`.
     pub async fn result(&self, id: &str) -> Result<CaptureResult> {
         self.session_request(Method::GET, id, "result/", self.timeouts.upload)
@@ -443,6 +459,14 @@ impl CaptureClient {
 }
 
 /// Names the attempt a change is meant for, if the caller does.
+/// The path segment of a picture of a light.
+fn picture_name(picture: CapturePicture) -> &'static str {
+    match picture {
+        CapturePicture::Off => "off",
+        CapturePicture::On => "on",
+    }
+}
+
 fn naming(request: RequestBuilder, attempt: Option<u32>) -> RequestBuilder {
     match attempt {
         Some(attempt) => request.query(&[("attempt", attempt)]),

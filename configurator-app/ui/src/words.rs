@@ -5,8 +5,8 @@ use rustmas_configurator_app_bridge::{
     driver::{Aim, AimReason, Event, Level, Problem, Question, Spoiled},
 };
 use webapi_model::capture::{
-    AnimationReload, CaptureKind, CapturePicture, CaptureSessionState, CaptureStep, CaptureView,
-    ReplacePointsResponse,
+    AnimationReload, CaptureKind, CaptureLightDetection, CapturePicture, CaptureSessionState,
+    CaptureStep, CaptureView, ReplacePointsResponse,
 };
 
 pub fn app_title(t: &Translator) -> String {
@@ -584,6 +584,32 @@ pub fn review_view_heading(t: &Translator, view: CaptureView) -> String {
     )
 }
 
+/// The heading of a light on the screen of single lights.
+pub fn light_heading(t: &Translator, index: usize, count: usize) -> String {
+    t.t_args(
+        "lights-heading",
+        &[
+            ("index", index.into()),
+            ("last", count.saturating_sub(1).into()),
+        ],
+    )
+}
+
+/// What became of a light: found, rejected, not found or skipped, with the confidence.
+pub fn light_state(t: &Translator, light: &CaptureLightDetection) -> String {
+    let key = if light.skipped {
+        return t.t("lights-skipped");
+    } else if light.rejected {
+        "lights-rejected"
+    } else if light.detected {
+        "lights-found"
+    } else {
+        "lights-not-found"
+    };
+    let percent = (light.confidence * 100.0).round().clamp(0.0, 100.0) as u32;
+    t.t_args(key, &[("confidence", percent.into())])
+}
+
 pub fn webview_camera_description(
     t: &Translator,
     width: u32,
@@ -637,6 +663,30 @@ mod tests {
 
     fn pl() -> Translator {
         Translator::new(&Locale::from_code("pl"))
+    }
+
+    #[test]
+    fn a_single_light_says_what_became_of_it() {
+        let mut light = CaptureLightDetection {
+            index: 17,
+            x: 812,
+            y: 433,
+            confidence: 0.836,
+            detected: true,
+            skipped: false,
+            rejected: false,
+        };
+        assert_eq!(light_heading(&en(), 17, 500), "Light 17 (0 to 499)");
+        assert_eq!(light_state(&en(), &light), "Found (confidence 84%)");
+        light.rejected = true;
+        assert_eq!(light_state(&en(), &light), "Rejected (confidence 84%)");
+        assert_eq!(light_state(&pl(), &light), "Odrzucona (pewność 84%)");
+        light.rejected = false;
+        light.detected = false;
+        light.confidence = 0.12;
+        assert_eq!(light_state(&en(), &light), "Not found (confidence 12%)");
+        light.skipped = true;
+        assert_eq!(light_state(&pl(), &light), "Pominięta: brak zdjęcia");
     }
 
     #[test]

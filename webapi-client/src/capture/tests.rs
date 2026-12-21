@@ -373,6 +373,24 @@ async fn the_raw_reference_is_returned_with_its_type() {
 }
 
 #[tokio::test]
+async fn a_light_picture_names_the_attempt() {
+    let (url, mut requests) = server("200 OK", "image/png", "PNG").await;
+    let client = CaptureClient::new(url).unwrap();
+
+    let (content_type, bytes) = client
+        .light_picture("1", CaptureView::Left, 7, CapturePicture::On, Some(2))
+        .await
+        .unwrap();
+
+    assert_eq!(content_type, "image/png");
+    assert_eq!(bytes, b"PNG");
+    assert_eq!(
+        requests.recv().await.unwrap().request_line,
+        "GET /capture/sessions/1/views/left/lights/7/on/?attempt=2 HTTP/1.1"
+    );
+}
+
+#[tokio::test]
 async fn a_page_is_not_taken_for_the_reference() {
     let (url, _requests) = server("200 OK", "text/html", "<html>").await;
     let client = CaptureClient::new(url).unwrap();
@@ -498,7 +516,14 @@ async fn start_upload_light_resolves_on_headers_before_body_finishes() {
 
     let client = CaptureClient::new(url).unwrap();
     let pending = client
-        .start_upload_light("1", CaptureView::Front, 0, CapturePicture::Off, Some(1), vec![1, 2])
+        .start_upload_light(
+            "1",
+            CaptureView::Front,
+            0,
+            CapturePicture::Off,
+            Some(1),
+            vec![1, 2],
+        )
         .await
         .unwrap();
 
@@ -524,7 +549,14 @@ async fn start_upload_light_reports_late_error_in_200_body() {
     .await;
     let client = CaptureClient::new(url).unwrap();
     let pending = client
-        .start_upload_light("1", CaptureView::Front, 0, CapturePicture::Off, Some(1), vec![1])
+        .start_upload_light(
+            "1",
+            CaptureView::Front,
+            0,
+            CapturePicture::Off,
+            Some(1),
+            vec![1],
+        )
         .await
         .unwrap();
     assert!(!pending.lights_ready());

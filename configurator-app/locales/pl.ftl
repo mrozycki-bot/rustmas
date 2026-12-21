@@ -121,6 +121,22 @@ review-loading = Wczytywanie zdjęcia...
 review-outdated = W międzyczasie ten widok został nagrany ponownie; wyświetlono nowe wykrycia
 review-counts = wykryto { $found }, nie wykryto { $missing }, odrzucono { $rejected }
 review-hint = Zielone: wykryte. Czerwone: niewykryte. Przekreślone: odrzucone. Stuknij zielony okrąg, aby odrzucić wykrycie (np. odbicie lub ruch), lub przekreślony, aby je przywrócić.
+review-one-by-one = Lampka po lampce
+
+# Screen 6: single lights
+lights-heading = Lampka { $index } (od 0 do { $last })
+lights-found = Wykryta (pewność { $confidence }%)
+lights-rejected = Odrzucona (pewność { $confidence }%)
+lights-not-found = Niewykryta (pewność { $confidence }%)
+lights-skipped = Pominięta: brak zdjęcia
+lights-previous = Poprzednia
+lights-next = Następna
+lights-reject = Odrzuć
+lights-restore = Przywróć
+lights-close-up = Zbliżenie
+lights-whole = Całe zdjęcie
+lights-loading = Wczytywanie zdjęcia...
+lights-hint = Zdjęcie z włączoną tylko tą lampką. Zielone: wykrycie jest używane. Czerwone: niewykryta lub odrzucona. Odrzuć wykrycie, które nie jest tą lampką (np. odbicie lub ruch).
 
 # Aiming & directions
 side-front = od przodu
@@ -278,5 +294,6 @@ error-cmd-compute-positions = nie można obliczyć pozycji: { $detail }
 error-cmd-apply-positions = nie można zastosować pozycji: { $detail }
 error-cmd-read-detections = nie można odczytać wykryć: { $detail }
 error-cmd-read-reference = nie można odczytać zdjęcia referencyjnego: { $detail }
+error-cmd-read-light-picture = nie można odczytać zdjęcia lampki: { $detail }
 error-cmd-reject-detections = nie można odrzucić wykryć: { $detail }
 error-cmd-restore-detections = nie można przywrócić wykryć: { $detail }

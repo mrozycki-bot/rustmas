@@ -548,12 +548,14 @@ impl Logic {
             .await)
     }
 
-    /// A saved picture of the latest attempt of a view.
+    /// A saved picture of the latest attempt of a view, or of `attempt` if it is given: that has
+    /// to be the latest attempt or the latest completed one, whose detections are reviewed.
     pub async fn picture(
         &self,
         id: &SessionId,
         view: CaptureView,
         picture: Picture,
+        attempt: Option<u32>,
     ) -> Result<(Vec<u8>, PictureFormat), CaptureError> {
         let request = self.begin(id).await?;
         check_view(&request.session, view)?;
@@ -564,11 +566,25 @@ impl Logic {
         {
             check_index(&request.session, index)?;
         }
-        let number = request
+        let latest = request
             .session
             .latest(view)
             .map(|attempt| attempt.number)
             .ok_or_else(|| CaptureError::NotFound("no such picture".into()))?;
+        let number = match attempt {
+            None => latest,
+            Some(number)
+                if number == latest
+                    || request.session.completed(view).map(|a| a.number) == Some(number) =>
+            {
+                number
+            }
+            Some(number) => {
+                return Err(CaptureError::Conflict(format!(
+                    "attempt {number} is neither the latest nor the latest completed attempt of the {view} view"
+                )));
+            }
+        };
         let files = self.storage.attempt(id, view, number);
         run(move || Ok(files.load_picture(picture)?)).await
     }

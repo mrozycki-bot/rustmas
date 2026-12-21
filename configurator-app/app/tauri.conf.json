@@ -33,6 +33,9 @@
     "targets": "all",
     "icon": [
       "icons/icon.png"
-    ]
+    ],
+    "iOS": {
+      "developmentTeam": "9XS98ZA9N8"
+    }
   }
 }

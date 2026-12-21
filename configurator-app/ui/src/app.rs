@@ -15,6 +15,7 @@ use yew::prelude::*;
 use crate::{
     camera,
     capture::{self, CaptureAction, CaptureState},
+    lights::Lights,
     review::Review,
     sessions::Sessions,
     tauri, words,
@@ -27,6 +28,7 @@ pub enum Screen {
     Capture(Options),
     Result { id: String },
     Review { id: String, view: CaptureView },
+    Lights { id: String, view: CaptureView },
 }
 
 fn browser_languages() -> Vec<String> {
@@ -214,6 +216,9 @@ pub fn app() -> Html {
                         },
                         Screen::Review { id, view } => html! {
                             <Review id={id} view={view} on_go={go.clone()} />
+                        },
+                        Screen::Lights { id, view } => html! {
+                            <Lights id={id} view={view} on_go={go.clone()} />
                         },
                     }
                 }

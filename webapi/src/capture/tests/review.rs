@@ -268,3 +268,48 @@ async fn rejecting_too_many_lights_fails_the_result_only() {
     assert!(message.contains("3D position"), "{message}");
     assert!(dir.backups().is_empty());
 }
+
+#[actix_web::test]
+async fn the_pictures_of_the_reviewed_attempt_can_be_read_during_a_redo() {
+    let dir = TestDir::new();
+    let backend = Backend::start(&dir).await;
+    let first = [Some((20, 20)), Some((60, 30))];
+    let session = backend.create("2d", first.len()).await;
+    let base = format!("/capture/sessions/{session}/views/front");
+    backend.capture_view(&session, "front", &first).await;
+    let reviewed = ok(
+        "detections",
+        backend.get(&format!("{base}/detections/")).await,
+    )["attempt"]
+        .as_u64()
+        .unwrap();
+
+    // A redo has taken the on picture of light 0 again, elsewhere.
+    backend.start_view(&session, "front").await;
+    backend
+        .capture_light(&session, "front", 0, Some((100, 90)))
+        .await;
+    let on = |query: String| {
+        let backend = &backend;
+        let path = format!("{base}/lights/0/on/{query}");
+        async move { backend.bytes(&path).await }
+    };
+    let (status, _, latest) = on(String::new()).await;
+    assert_eq!(status, 200);
+    assert_eq!(latest, png(Some((100, 90))));
+    let (status, _, same) = on(format!("?attempt={}", reviewed + 1)).await;
+    assert_eq!(status, 200);
+    assert_eq!(same, latest);
+    let (status, content_type, old) = on(format!("?attempt={reviewed}")).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&old));
+    assert_eq!(content_type, "image/png");
+    assert_eq!(old, png(first[0]));
+
+    for (query, expected) in [
+        (format!("?attempt={}", reviewed + 2), 409),
+        ("?attempt=x".to_owned(), 400),
+    ] {
+        let (status, _, body) = on(query).await;
+        assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
+    }
+}

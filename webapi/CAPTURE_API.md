@@ -385,6 +385,10 @@ if the lights couldn't be set.
 can cause. While a view is being redone, these are the pictures of the new attempt: compare
 `latest.attempt` and `completed.attempt` in the status.
 
+The pictures of a light (`off`, `on`, `marked` and `debug`) take an optional `?attempt=`, which
+may name the latest attempt or the latest completed one, so that a client reviewing detections
+gets the pictures they belong to even while the view is being redone. Any other attempt gives 409.
+
 Reviewing detections
 --------------------
 

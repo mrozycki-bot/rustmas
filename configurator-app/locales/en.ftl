@@ -101,6 +101,22 @@ review-loading = Loading the picture...
 review-outdated = The view has been captured again meanwhile; the new detections are shown
 review-counts = { $found } found, { $missing } not found, { $rejected } rejected
 review-hint = Green: found. Red: not found. Crossed: rejected. Tap a green ring to reject that detection (a reflection, something which moved), tap a crossed one to take it back.
+review-one-by-one = Light by light
+
+# Screen 6: single lights
+lights-heading = Light { $index } (0 to { $last })
+lights-found = Found (confidence { $confidence }%)
+lights-rejected = Rejected (confidence { $confidence }%)
+lights-not-found = Not found (confidence { $confidence }%)
+lights-skipped = Skipped: no picture
+lights-previous = Previous
+lights-next = Next
+lights-reject = Reject
+lights-restore = Restore
+lights-close-up = Close-up
+lights-whole = Whole picture
+lights-loading = Loading the picture...
+lights-hint = The picture with only this light on. Green: the detection is used. Red: not found or rejected. Reject a detection which is not this light (a reflection, something which moved).
 
 # Aiming & directions
 side-front = from the front
@@ -246,5 +262,6 @@ error-cmd-compute-positions = cannot compute the positions: { $detail }
 error-cmd-apply-positions = cannot apply the positions: { $detail }
 error-cmd-read-detections = cannot read the detections: { $detail }
 error-cmd-read-reference = cannot read the reference picture: { $detail }
+error-cmd-read-light-picture = cannot read the picture of the light: { $detail }
 error-cmd-reject-detections = cannot reject the detections: { $detail }
 error-cmd-restore-detections = cannot restore the detections: { $detail }

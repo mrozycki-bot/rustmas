@@ -10,8 +10,8 @@ use rustmas_webapi_client::capture::{CaptureClient, CaptureClientError};
 use tauri::{Manager, State, ipc::Channel};
 use tauri_plugin_rustmas_device::{DeviceExt, NativeInfo};
 use webapi_model::capture::{
-    CaptureErrorDetail, CaptureLightsRequest, CaptureSessionList, CaptureSessionStatus,
-    CaptureView, CaptureViewDetections, ReplacePointsResponse,
+    CaptureErrorDetail, CaptureLightsRequest, CapturePicture, CaptureSessionList,
+    CaptureSessionStatus, CaptureView, CaptureViewDetections, ReplacePointsResponse,
 };
 
 use crate::{
@@ -249,6 +249,24 @@ pub async fn view_reference_raw(
         .reference_raw(&id, view)
         .await
         .map_err(|e| failed(&t, "error-cmd-read-reference", &e))?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// The on picture of a light, as uploaded, of the reviewed attempt: the bytes only, as for the
+/// reference picture.
+#[tauri::command]
+pub async fn view_light_picture(
+    state: State<'_, AppState>,
+    id: String,
+    view: CaptureView,
+    index: usize,
+    attempt: u32,
+) -> Result<tauri::ipc::Response> {
+    let t = state.translator();
+    let (_, bytes) = client(&state)?
+        .light_picture(&id, view, index, CapturePicture::On, Some(attempt))
+        .await
+        .map_err(|e| failed(&t, "error-cmd-read-light-picture", &e))?;
     Ok(tauri::ipc::Response::new(bytes))
 }
 

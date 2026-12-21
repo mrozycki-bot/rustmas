@@ -32,6 +32,7 @@ pub fn run() {
             commands::session_apply,
             commands::view_detections,
             commands::view_reference_raw,
+            commands::view_light_picture,
             commands::view_reject,
             commands::view_restore,
             commands::capture_start,

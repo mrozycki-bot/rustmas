@@ -95,6 +95,16 @@ button:disabled { opacity: 0.45; }
 .review .canvas img { position: absolute; left: 0; top: 0; max-width: none; pointer-events: none; }
 .review .marks { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .review .hint, .review .error { padding: 0.4rem 0.8rem; }
+.review .zoom-buttons { position: absolute; right: 0.5rem; bottom: 0.5rem; display: flex; gap: 0.4rem; }
+.review .zoom-buttons button { min-height: 2.4rem; min-width: 2.6rem; padding: 0.3rem 0.6rem; opacity: 0.85; }
+.review .canvas.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.lights .light-info { display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; padding: 0 0.8rem 0.4rem; }
+.lights .state { color: var(--muted); }
+.lights .state.ok { color: #9be39e; }
+.lights .state.bad { color: #ff8d88; }
+.lights .light-slider { margin: 0.5rem 0.8rem 0; width: auto; }
+.lights .light-buttons { display: flex; gap: 0.5rem; padding: 0.5rem 0.8rem 0; }
+.lights .light-buttons button { flex: 1; }
 .ring { fill: none; stroke-width: 2.5; }
 .ring.found { stroke: #3ddc84; }
 .ring.missing { stroke: #ff5252; }

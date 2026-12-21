@@ -39,6 +39,17 @@ impl Viewport {
         }
     }
 
+    /// Zoomed in `factor` times from `whole` (within the limits of [`Viewport::zoom`]), with the
+    /// picture point `point` in the middle of an area of size `area`.
+    pub fn centred_on(whole: Viewport, area: (f64, f64), point: (f64, f64), factor: f64) -> Self {
+        let scale = whole.scale * factor.clamp(1.0, MAX_ZOOM);
+        Self {
+            scale,
+            x: area.0 / 2.0 - point.0 * scale,
+            y: area.1 / 2.0 - point.1 * scale,
+        }
+    }
+
     pub fn to_picture(self, screen: (f64, f64)) -> (f64, f64) {
         (
             (screen.0 - self.x) / self.scale,
@@ -111,6 +122,13 @@ pub fn change_for(light: &CaptureLightDetection) -> Option<Change> {
         Mark::Rejected => Some(Change::Restore(light.index)),
         Mark::NotFound => None,
     }
+}
+
+/// The index `delta` lights away from `index`, among `count` lights, stopping at the ends.
+pub fn step_light(index: usize, count: usize, delta: isize) -> usize {
+    index
+        .saturating_add_signed(delta)
+        .min(count.saturating_sub(1))
 }
 
 /// The light nearest to `tap` (in picture pixels) among those with something to change, if it is
@@ -186,6 +204,29 @@ mod tests {
         assert_eq!(whole.zoom(0.1, (0.0, 0.0), whole).scale, whole.scale);
         let most = whole.zoom(1000.0, (0.0, 0.0), whole).scale;
         assert!((most - whole.scale * MAX_ZOOM).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_close_up_puts_the_light_in_the_middle() {
+        let area = (400.0, 800.0);
+        let whole = Viewport::fit(area, (1920.0, 1080.0));
+
+        let close = Viewport::centred_on(whole, area, (1500.0, 200.0), 4.0);
+
+        assert!((close.scale - whole.scale * 4.0).abs() < 1e-9);
+        let (x, y) = close.to_screen((1500.0, 200.0));
+        assert!((x - 200.0).abs() < 1e-9 && (y - 400.0).abs() < 1e-9);
+        let most = Viewport::centred_on(whole, area, (0.0, 0.0), 1000.0);
+        assert!((most.scale - whole.scale * MAX_ZOOM).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stepping_through_lights_stops_at_the_ends() {
+        assert_eq!(step_light(0, 500, -1), 0);
+        assert_eq!(step_light(0, 500, 1), 1);
+        assert_eq!(step_light(498, 500, 10), 499);
+        assert_eq!(step_light(10, 500, -3), 7);
+        assert_eq!(step_light(0, 0, 1), 0);
     }
 
     #[test]

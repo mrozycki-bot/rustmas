@@ -378,39 +378,51 @@ async fn upload_reference(
 
 async fn light_picture(
     path: &(String, String, String),
+    query: Query,
     kind: impl FnOnce(usize) -> Picture,
     capture: Capture,
 ) -> HttpResponse {
     picture(
         async {
             let (id, view, index) = light_path(&path.0, &path.1, &path.2)?;
-            capture.picture(&id, view, kind(index)).await
+            let attempt = named_attempt(query)?;
+            capture.picture(&id, view, kind(index), attempt).await
         }
         .await,
     )
 }
 
 #[get("/sessions/{id}/views/{view}/lights/{index}/off/")]
-async fn off_picture(path: web::Path<(String, String, String)>, capture: Capture) -> HttpResponse {
-    light_picture(&path, Picture::Off, capture).await
+async fn off_picture(
+    path: web::Path<(String, String, String)>,
+    query: Query,
+    capture: Capture,
+) -> HttpResponse {
+    light_picture(&path, query, Picture::Off, capture).await
 }
 
 #[get("/sessions/{id}/views/{view}/lights/{index}/on/")]
-async fn on_picture(path: web::Path<(String, String, String)>, capture: Capture) -> HttpResponse {
-    light_picture(&path, Picture::On, capture).await
+async fn on_picture(
+    path: web::Path<(String, String, String)>,
+    query: Query,
+    capture: Capture,
+) -> HttpResponse {
+    light_picture(&path, query, Picture::On, capture).await
 }
 
 #[get("/sessions/{id}/views/{view}/lights/{index}/marked/")]
 async fn marked_picture(
     path: web::Path<(String, String, String)>,
+    query: Query,
     capture: Capture,
 ) -> HttpResponse {
-    light_picture(&path, Picture::Marked, capture).await
+    light_picture(&path, query, Picture::Marked, capture).await
 }
 
 #[get("/sessions/{id}/views/{view}/lights/{index}/debug/{stage}/")]
 async fn debug_picture(
     path: web::Path<(String, String, String, String)>,
+    query: Query,
     capture: Capture,
 ) -> HttpResponse {
     let (id, view, index, stage) = path.into_inner();
@@ -419,6 +431,7 @@ async fn debug_picture(
     };
     light_picture(
         &(id, view, index),
+        query,
         |index| Picture::Stage(index, stage),
         capture,
     )
@@ -430,7 +443,7 @@ async fn reference_picture(path: web::Path<(String, String)>, capture: Capture) 
     picture(
         async {
             let (id, view) = view_path(&path.0, &path.1)?;
-            capture.picture(&id, view, Picture::Reference).await
+            capture.picture(&id, view, Picture::Reference, None).await
         }
         .await,
     )
