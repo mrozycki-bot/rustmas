@@ -22,7 +22,7 @@ parts which changed:
 | `event_generators` | The event generators with their schemas and values, as in `/events/schema/`. |
 
 ```json
-{"revision": 12, "values": {"animation_id": "pl.krul.rustmas.classic", "values": {"speed_factor": 1.5}, "unsaved": true}}
+{"revision": 12, "values": {"animation_id": "io.rustmas.classic", "values": {"speed_factor": 1.5}, "unsaved": true}}
 ```
 
 - A client which is slow to read skips states, but always gets the latest one.
