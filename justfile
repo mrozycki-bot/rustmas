@@ -109,6 +109,46 @@ ui-bundle:
     echo "  $out"
     echo "  $out.tar.gz ($(du -h "$out.tar.gz" | cut -f1))"
 
+# `animations-bundle` builds every plugin in animations/ with the workspace's own `crabwrap`
+# (no `cargo install` needed) and packs the `.crab` files, to copy into the backend's
+# `plugin_path` (then Settings → Animations → Refresh list). target/animations is left alone.
+
+# Build all animations into target/animations-bundle and target/animations-bundle.tar.gz
+animations-bundle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset RUSTFLAGS
+
+    if ! rustup target list --installed 2>/dev/null | grep -qx wasm32-wasip2; then
+        echo "Error: the wasm32-wasip2 target is missing. Add it with: rustup target add wasm32-wasip2" >&2
+        exit 1
+    fi
+
+    target="${CARGO_TARGET_DIR:-$PWD/target}"
+    out="$target/animations-bundle"
+    rm -rf "$out" "$out.tar.gz"
+    mkdir -p "$out"
+
+    cargo build --release -p animation-wrapper --bin crabwrap
+    crabwrap="$target/release/crabwrap"
+
+    count=0
+    for dir in animations/*/; do
+        [ -f "$dir/manifest.json" ] || continue
+        name="$(basename "$dir" | tr - _)"
+        echo "==> $name"
+        (cd "$dir" && rm -f ./*.crab && "$crabwrap")
+        mv "$dir/$name.crab" "$out/"
+        count=$((count + 1))
+    done
+
+    # No macOS metadata files (._*) in the archive.
+    COPYFILE_DISABLE=1 tar -czf "$out.tar.gz" -C "$out" .
+    echo
+    echo "Animations bundle ($count plugins):"
+    echo "  $out"
+    echo "  $out.tar.gz ($(du -h "$out.tar.gz" | cut -f1))"
+
 # Local development server (`rustmas-webapi` + `trunk serve` for `rustmas-webui`).
 # Requires `trunk` (>= 0.17) and the `wasm32-unknown-unknown` target.
 # Copies `Rustmas.example.yaml`, `db.sqlite.example` and `lights.csv.example` on first run if
