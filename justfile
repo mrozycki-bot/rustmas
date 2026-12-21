@@ -74,6 +74,41 @@ app-android:
 app-ios:
     cd configurator-app && LANG=en_US.UTF-8 cargo tauri ios build --debug --target aarch64-sim --ci
 
+# Features of the WebUI built by `ui-bundle`; empty for none (`just ui_features= ui-bundle`).
+ui_features := "visualizer"
+# The path the WebUI is served at; the web API is expected at `api/` under it.
+ui_public_url := "/"
+
+# `ui-bundle` writes release files to copy to the web server's root (/var/www/rustmas in
+# webapi/deployment/nginx.example), so that the Pi does not have to build them.
+
+# Build the WebUI for deployment into target/ui-bundle and target/ui-bundle.tar.gz
+ui-bundle:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    unset RUSTFLAGS
+
+    if ! command -v trunk >/dev/null 2>&1; then
+        echo "Error: 'trunk' is not installed. Install it with: cargo install trunk" >&2
+        exit 1
+    fi
+
+    target="${CARGO_TARGET_DIR:-$PWD/target}"
+    out="$target/ui-bundle"
+    rm -rf "$out" "$out.tar.gz"
+    build=(trunk build --release --public-url "{{ ui_public_url }}" --dist "$out")
+    if [ -n "{{ ui_features }}" ]; then
+        build+=(--features "{{ ui_features }}")
+    fi
+    (cd webui && "${build[@]}")
+    # No macOS metadata files (._*) in the archive.
+    rm -f "$out/.trunk-lock"
+    COPYFILE_DISABLE=1 tar -czf "$out.tar.gz" -C "$out" .
+    echo
+    echo "WebUI bundle (features: {{ if ui_features == "" { "none" } else { ui_features } }}):"
+    echo "  $out"
+    echo "  $out.tar.gz ($(du -h "$out.tar.gz" | cut -f1))"
+
 # Local development server (`rustmas-webapi` + `trunk serve` for `rustmas-webui`).
 # Requires `trunk` (>= 0.17) and the `wasm32-unknown-unknown` target.
 # Copies `Rustmas.example.yaml`, `db.sqlite.example` and `lights.csv.example` on first run if

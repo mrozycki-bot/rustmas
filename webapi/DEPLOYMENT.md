@@ -130,31 +130,28 @@ Everything is working fine.
 WebUI
 -----
 
-You can prepare the WebUI for deployment using [trunk](http://trunkrs.dev). Installing it on
-a Raspberry Pi might not be optimal, and since it produces the same output regardless of where
-it's ran, you might prefer to build the WebUI on a more powerful computer.
-
-Install trunk and build the WebUI by running the following from the `webui` directory:
+Build the WebUI on another computer: installing [trunk](http://trunkrs.dev) on a Raspberry Pi
+is slow, and the output is the same wherever it is built. With [just](https://just.systems),
+`trunk` and the `wasm32-unknown-unknown` target, run this from the repository's root:
 
 ```
 cargo install trunk
 rustup target add wasm32-unknown-unknown
-trunk build --release
+just ui-bundle
 ```
 
-You can also include a visualizer embedded in the UI by using the `visualizer` feature:
-
-```
-trunk build --release --features visualizer
-```
+It writes the release files to `target/ui-bundle`, and the same files to
+`target/ui-bundle.tar.gz`. The WebUI includes the 3D visualizer of the tree by default; to leave it
+out, run `just ui_features= ui-bundle`. If the WebUI is not served at the root of the server, give
+its path with `just ui_public_url=/rustmas/ ui-bundle` (the web API is then expected at
+`/rustmas/api/`).
 
 > [!IMPORTANT]
-> For this to work, you need `trunk` in version 0.17.0 or newer. Earlier versions
-> ignore the `--features` flag.
+> This needs `trunk` in version 0.17.0 or newer. Earlier versions ignore the `--features` flag.
 
-This will make the compiled WASM file significantly larger and will impact loading time,
-so it is turned off by default. The visualizer will also only show up on large displays
-(tablets, computer screens), and not on a phone.
+Copy the archive to the Pi, for example with
+`scp target/ui-bundle.tar.gz pi@rustmaspi.local:`; it is unpacked into the web server's directory
+below.
 
 Reverse proxy
 -------------
@@ -176,13 +173,18 @@ After that, you will need to enable the configuration with:
 sudo ln -s /etc/nginx/sites-available/rustmaspi.local /etc/nginx/sites-enabled/
 ```
 
-You will also need to copy the compiled WebUI files to `/var/www/rustmas`:
+You will also need to put the WebUI files in `/var/www/rustmas`. On the Pi, from the directory
+where you copied `ui-bundle.tar.gz`:
 
 ```
-sudo mkdir /var/www/rustmas
-sudo chown www-data /var/www/rustmas
-sudo cp webui/dist/* /var/www/rustmas
+sudo mkdir -p /var/www/rustmas
+sudo rm -rf /var/www/rustmas/*
+sudo tar -xzf ui-bundle.tar.gz -C /var/www/rustmas
+sudo chown -R www-data /var/www/rustmas
 ```
+
+Removing the old files first matters when updating: the names of the built files change with
+every build.
 
 After that is done, you need to restart nginx:
 

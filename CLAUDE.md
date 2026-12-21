@@ -100,6 +100,9 @@ cargo run --release -p rustmas-webapi   # add --no-default-features to drop audi
 (cd webui && trunk serve --features local,visualizer)   # trunk >= 0.17
 ```
 
+`just ui-bundle` builds the WebUI for deployment (release, `visualizer` on, API at `api/`) into
+`target/ui-bundle` and `target/ui-bundle.tar.gz`; `webapi/DEPLOYMENT.md` says how to install it.
+
 Capturing positions needs a running backend and
 `cargo run --release --bin rustmas-configurator -- capture` (OpenCV; camera 0 by default, so don't
 run it without the owner's say). For HTTP-only tests of the capture API use `lights: []`.
