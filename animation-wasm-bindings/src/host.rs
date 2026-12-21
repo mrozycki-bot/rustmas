@@ -312,7 +312,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(&wasm, EMPTY_COMPONENT).unwrap();
-        wrap::wrap_plugin(&crab, &wasm, &manifest).unwrap();
+        wrap::wrap_plugin(&crab, &wasm, &manifest, None).unwrap();
 
         let result = AnimationPlugin::new(&crab, Vec::new()).await;
         std::fs::remove_dir_all(&dir).unwrap();

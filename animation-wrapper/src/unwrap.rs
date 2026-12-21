@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{BufReader, Read, Seek},
     path::Path,
@@ -6,6 +7,8 @@ use std::{
 
 use animation_api::plugin_config::PluginManifest;
 use tar::Archive;
+
+use crate::LOCALES_DIR;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginUnwrapError {
@@ -40,6 +43,32 @@ fn manifest_from_crab(path: &Path) -> Result<PluginManifest, PluginUnwrapError> 
         .ok_or(PluginUnwrapError::MissingManifest)??;
 
     Ok(serde_json::from_reader(entry_reader)?)
+}
+
+/// The translations in a CRAB file (`locales/<language>.ftl`): language and source. Files that
+/// are not UTF-8 are left out.
+pub fn translations_from_crab<P: AsRef<Path>>(
+    path: P,
+) -> Result<BTreeMap<String, String>, PluginUnwrapError> {
+    let reader = BufReader::new(File::open(path.as_ref())?);
+    let mut archive = Archive::new(reader);
+    let mut translations = BTreeMap::new();
+    for entry in archive.entries_with_seek()? {
+        let mut entry = entry?;
+        let language = entry.path().ok().and_then(|p| {
+            let p = p.to_str()?;
+            let language = p.strip_prefix(LOCALES_DIR)?.strip_prefix('/')?;
+            Some(language.strip_suffix(".ftl")?.to_owned())
+        });
+        let Some(language) = language.filter(|l| !l.is_empty() && !l.contains('/')) else {
+            continue;
+        };
+        let mut source = String::new();
+        if entry.read_to_string(&mut source).is_ok() {
+            translations.insert(language, source);
+        }
+    }
+    Ok(translations)
 }
 
 pub fn unwrap_plugin<P: AsRef<Path>>(path: P) -> Result<PluginManifest, PluginUnwrapError> {

@@ -204,7 +204,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(&wasm, "not really wasm").unwrap();
-        wrap::wrap_plugin(path, &wasm, &manifest).unwrap();
+        wrap::wrap_plugin(path, &wasm, &manifest, None).unwrap();
     }
 
     fn set_age(path: &Path, age: Duration) {

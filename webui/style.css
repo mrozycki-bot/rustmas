@@ -80,7 +80,8 @@
     /* Bevels: light from the top left. */
     --raised: inset 1px 1px 0 #fff, inset -1px -1px 0 #9a9a9a;
     --sunken: inset 1px 1px 0 #8a8a8a, inset -1px -1px 0 #fff;
-    --display: Silkscreen, "Courier New", monospace;
+    /* Silkscreen has no letters beyond Latin-1 (ą, ę, ł...): Pixelify Sans draws those. */
+    --display: Silkscreen, "Pixelify Sans", "Courier New", monospace;
 }
 
 html,
@@ -423,6 +424,8 @@ body {
     margin: 0;
     font-family: var(--display);
     font-weight: 700;
+    /* Silkscreen's small letters are capitals already; this gives the fallback's ę an Ę. */
+    text-transform: uppercase;
     color: var(--text);
 }
 
@@ -853,6 +856,7 @@ body {
 .section-head h3 {
     margin: 0;
     font-family: var(--display);
+    text-transform: uppercase;
     font-size: 18px;
 }
 
@@ -962,6 +966,13 @@ body {
 
 .installed .btn.ico {
     color: var(--muted);
+}
+
+.languages {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-width: 360px;
 }
 
 /* Messages */

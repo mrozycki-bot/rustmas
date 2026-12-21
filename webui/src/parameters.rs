@@ -8,6 +8,7 @@ use yew::{Callback, Html, Properties, UseReducerHandle, html};
 
 use crate::{
     controls::{Debouncer, ParameterControl},
+    i18n::{Translator, use_t},
     state::{Action, AppState, Ops},
     window,
 };
@@ -20,16 +21,35 @@ pub struct ParametersPanelProps {
     pub class: &'static str,
 }
 
+/// The question before switching, with the animation picked in bold.
+fn switch_prompt(t: &Translator, next: &str, current: &str) -> Html {
+    // Stands for the animation picked, to find where the message puts it.
+    const MARK: &str = "\u{E000}";
+    let text = t.t_args(
+        "switch-prompt",
+        &[("next", MARK.into()), ("current", current.into())],
+    );
+    match text.split_once(MARK) {
+        Some((before, after)) => html! {
+            <>{ before.to_owned() }<b>{ next.to_owned() }</b>{ after.to_owned() }</>
+        },
+        None => html! { { text } },
+    }
+}
+
 #[yew::function_component(ParametersPanel)]
 pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
     let state = &props.state;
     let debouncer = yew::use_mut_ref(|| Debouncer::new(Duration::from_millis(100)));
+    let t = use_t();
 
     let name = state.current_name();
     let config = state
         .config
         .as_ref()
-        .filter(|c| state.current.as_deref() == Some(c.id.as_str()));
+        .filter(|c| state.current.as_deref() == Some(c.id.as_str()))
+        .map(|c| state.texts.configuration(&t, c));
+    let config = config.as_ref();
 
     let on_change = |id: String| {
         let state = state.clone();
@@ -46,10 +66,7 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
     };
 
     let prompt = state.pending_switch.as_ref().map(|pending| {
-        let pending_name = state
-            .animation(pending)
-            .map(|a| a.name.clone())
-            .unwrap_or_else(|| pending.clone());
+        let pending_name = state.name(pending);
         let switch = {
             let ops = props.ops.clone();
             let (id, name) = (pending.clone(), pending_name.clone());
@@ -67,15 +84,18 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
         html! {
             <div class="prompt" role="alert">
                 <span>
-                    { "Switch to " }<b>{ pending_name }</b>{ "? Your unsaved changes to " }
-                    { name.clone().unwrap_or_default() }{ " will be lost." }
+                    { switch_prompt(&t, &pending_name, &name.clone().unwrap_or_default()) }
                 </span>
                 <div class="actions">
-                    <button type="button" class="btn gold" onclick={switch}>{ "Switch" }</button>
-                    <button type="button" class="btn" onclick={save_then_switch}>
-                        { "Save, then switch" }
+                    <button type="button" class="btn gold" onclick={switch}>
+                        { t.t("switch-confirm") }
                     </button>
-                    <button type="button" class="btn plain" onclick={keep}>{ "Keep editing" }</button>
+                    <button type="button" class="btn" onclick={save_then_switch}>
+                        { t.t("switch-save-first") }
+                    </button>
+                    <button type="button" class="btn plain" onclick={keep}>
+                        { t.t("switch-keep") }
+                    </button>
                 </div>
             </div>
         }
@@ -83,15 +103,15 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
 
     let body = match (&state.current, config) {
         (None, _) => html! {
-            <p class="note">{ "The lights are off. Pick an animation to turn them on." }</p>
+            <p class="note">{ t.t("params-lights-off") }</p>
         },
-        (Some(_), None) => html! { <p class="note">{ "Loading…" }</p> },
+        (Some(_), None) => html! { <p class="note">{ t.t("loading") }</p> },
         (Some(_), Some(config)) => {
             let triggers = &config.schema.custom_triggers;
             html! {
                 <>
                     if config.schema.parameters.is_empty() {
-                        <p class="note">{ "This animation has no parameters." }</p>
+                        <p class="note">{ t.t("params-none") }</p>
                     }
                     { for config.schema.parameters.iter().map(|schema| html! {
                         <ParameterControl key={schema.id.clone()} schema={schema.clone()}
@@ -100,7 +120,7 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
                     }) }
                     if !triggers.is_empty() {
                         <div class="control">
-                            <span class="control-name">{ "Actions" }</span>
+                            <span class="control-name">{ t.t("params-actions") }</span>
                             <div class="triggers">
                                 { for triggers.iter().map(|trigger| {
                                     let onclick = {
@@ -140,25 +160,25 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
         };
         html! {
             <div class="params-foot">
-                <button type="button" class="btn" title="Reload the plugin from disk"
-                    onclick={reload}>{ "Reload" }</button>
-                <button type="button" class="btn" title="Back to the last saved values"
-                    onclick={reset}>{ "Reset" }</button>
-                <button type="button" class="btn gold" onclick={save}>{ "Save" }</button>
+                <button type="button" class="btn" title={t.t("params-reload-hint")}
+                    onclick={reload}>{ t.t("params-reload") }</button>
+                <button type="button" class="btn" title={t.t("params-reset-hint")}
+                    onclick={reset}>{ t.t("params-reset") }</button>
+                <button type="button" class="btn gold" onclick={save}>{ t.t("params-save") }</button>
             </div>
         }
     });
 
     html! {
         <section class={format!("panel params window {}", props.class)}
-            aria-label="Animation parameters">
-            { window::panel_tab("Parameters") }
+            aria-label={t.t("params-panel")}>
+            { window::panel_tab(&t.t("tab-parameters")) }
             <div class="params-head">
                 <div>
-                    <h2 class="display-heading">{ name.unwrap_or_else(|| "Lights off".into()) }</h2>
+                    <h2 class="display-heading">{ name.unwrap_or_else(|| t.t("lights-off")) }</h2>
                 </div>
                 if state.dirty {
-                    <span class="pill">{ "Unsaved" }</span>
+                    <span class="pill">{ t.t("params-unsaved") }</span>
                 }
             </div>
             { for prompt }

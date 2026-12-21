@@ -6,7 +6,10 @@ use animation_api::event::Event;
 use rustmas_webapi_client::{Animation, Configuration, ParameterValue, RustmasApiClient};
 use yew::{Reducible, UseReducerDispatcher};
 
-use crate::notify::Notifier;
+use crate::{
+    i18n::{AnimationTexts, Translator},
+    notify::Notifier,
+};
 
 #[derive(Clone, Default, PartialEq)]
 pub struct AppState {
@@ -22,6 +25,8 @@ pub struct AppState {
     pub dirty: bool,
     /// An animation picked while there were unsaved changes, waiting for an answer.
     pub pending_switch: Option<String>,
+    /// The translations of the animations into the language of the page.
+    pub texts: AnimationTexts,
 }
 
 impl AppState {
@@ -33,20 +38,36 @@ impl AppState {
         self.current.as_deref().and_then(|id| self.animation(id))
     }
 
-    /// The name of the animation playing, if any.
+    /// The animations with their names translated, sorted by them; `None` until loaded.
+    pub fn translated_animations(&self) -> Option<Vec<Animation>> {
+        let mut animations: Vec<Animation> = self
+            .animations
+            .as_ref()?
+            .iter()
+            .map(|a| self.texts.animation(a))
+            .collect();
+        animations.sort_by_key(|a| a.name.to_lowercase());
+        Some(animations)
+    }
+
+    /// The translated name of the animation `id`.
+    pub fn name(&self, id: &str) -> String {
+        let name = self
+            .animation(id)
+            .map(|a| a.name.as_str())
+            .or_else(|| {
+                self.config
+                    .as_ref()
+                    .filter(|c| c.id == id)
+                    .map(|c| c.name.as_str())
+            })
+            .unwrap_or(id);
+        self.texts.name(id, name)
+    }
+
+    /// The translated name of the animation playing, if any.
     pub fn current_name(&self) -> Option<String> {
-        let id = self.current.as_deref()?;
-        Some(
-            self.animation(id)
-                .map(|a| a.name.clone())
-                .or_else(|| {
-                    self.config
-                        .as_ref()
-                        .filter(|c| c.id == id)
-                        .map(|c| c.name.clone())
-                })
-                .unwrap_or_else(|| id.to_owned()),
-        )
+        self.current.as_deref().map(|id| self.name(id))
     }
 }
 
@@ -64,6 +85,7 @@ pub enum Action {
     Saved,
     AskSwitch(String),
     CancelSwitch,
+    Translated(AnimationTexts),
 }
 
 fn sorted(mut animations: Vec<Animation>) -> Vec<Animation> {
@@ -128,6 +150,7 @@ impl Reducible for AppState {
                 pending_switch: None,
                 ..state
             },
+            Action::Translated(texts) => AppState { texts, ..state },
         })
     }
 }
@@ -138,6 +161,7 @@ pub struct Ops {
     pub api: RustmasApiClient,
     pub dispatch: UseReducerDispatcher<AppState>,
     pub notify: Notifier,
+    pub t: Translator,
 }
 
 impl Ops {
@@ -159,11 +183,13 @@ impl Ops {
                         return;
                     }
                 }
-                Err(e) => return ops.notify.failure("Couldn't load the animations", &e),
+                Err(e) => {
+                    return ops.notify.failure(&ops.t.t("error-load-animations"), &e);
+                }
             }
             match ops.api.get_params().await {
                 Ok(config) => ops.dispatch.dispatch(Action::Switched(config)),
-                Err(e) => ops.notify.failure("Couldn't load the parameters", &e),
+                Err(e) => ops.notify.failure(&ops.t.t("error-load-parameters"), &e),
             }
         });
     }
@@ -174,7 +200,7 @@ impl Ops {
             Err(e) => {
                 ops.dispatch.dispatch(Action::CancelSwitch);
                 ops.notify
-                    .failure(&format!("Couldn't switch to {name}"), &e)
+                    .failure(&ops.t.t_args("error-switch", &[("name", name.into())]), &e)
             }
         });
     }
@@ -183,7 +209,7 @@ impl Ops {
         self.spawn(async move |ops| {
             if let Err(e) = ops.api.save_params().await {
                 ops.dispatch.dispatch(Action::CancelSwitch);
-                return ops.notify.failure("Couldn't save the parameters", &e);
+                return ops.notify.failure(&ops.t.t("error-save"), &e);
             }
             ops.dispatch.dispatch(Action::Saved);
             ops.switch(id, name);
@@ -194,9 +220,9 @@ impl Ops {
         self.spawn(async |ops| match ops.api.turn_off().await {
             Ok(()) => {
                 ops.dispatch.dispatch(Action::Switched(None));
-                ops.notify.info("Lights turned off");
+                ops.notify.info(ops.t.t("done-turn-off"));
             }
-            Err(e) => ops.notify.failure("Couldn't turn the lights off", &e),
+            Err(e) => ops.notify.failure(&ops.t.t("error-turn-off"), &e),
         });
     }
 
@@ -204,7 +230,7 @@ impl Ops {
     pub fn send_values(&self, values: HashMap<String, ParameterValue>) {
         self.spawn(async move |ops| {
             if let Err(e) = ops.api.set_params(&values).await {
-                ops.notify.failure("Couldn't change the parameters", &e);
+                ops.notify.failure(&ops.t.t("error-change-parameters"), &e);
             }
         });
     }
@@ -213,9 +239,9 @@ impl Ops {
         self.spawn(async |ops| match ops.api.save_params().await {
             Ok(()) => {
                 ops.dispatch.dispatch(Action::Saved);
-                ops.notify.info("Parameters saved");
+                ops.notify.info(ops.t.t("done-save"));
             }
-            Err(e) => ops.notify.failure("Couldn't save the parameters", &e),
+            Err(e) => ops.notify.failure(&ops.t.t("error-save"), &e),
         });
     }
 
@@ -223,9 +249,9 @@ impl Ops {
         self.spawn(async |ops| match ops.api.reset_params().await {
             Ok(config) => {
                 ops.dispatch.dispatch(Action::Reloaded(config));
-                ops.notify.info("Back to the saved values");
+                ops.notify.info(ops.t.t("done-reset"));
             }
-            Err(e) => ops.notify.failure("Couldn't reset the parameters", &e),
+            Err(e) => ops.notify.failure(&ops.t.t("error-reset"), &e),
         });
     }
 
@@ -233,9 +259,9 @@ impl Ops {
         self.spawn(async |ops| match ops.api.reload_animation().await {
             Ok(config) => {
                 ops.dispatch.dispatch(Action::Reloaded(config));
-                ops.notify.info("Animation reloaded");
+                ops.notify.info(ops.t.t("done-reload"));
             }
-            Err(e) => ops.notify.failure("Couldn't reload the animation", &e),
+            Err(e) => ops.notify.failure(&ops.t.t("error-reload"), &e),
         });
     }
 
@@ -246,8 +272,12 @@ impl Ops {
                 .send_event(Event::CustomTrigger { trigger_id })
                 .await
             {
-                Ok(()) => ops.notify.info(format!("Sent “{name}”")),
-                Err(e) => ops.notify.failure(&format!("Couldn't send “{name}”"), &e),
+                Ok(()) => ops
+                    .notify
+                    .info(ops.t.t_args("done-trigger", &[("name", name.into())])),
+                Err(e) => ops
+                    .notify
+                    .failure(&ops.t.t_args("error-trigger", &[("name", name.into())]), &e),
             }
         });
     }

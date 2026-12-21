@@ -44,3 +44,7 @@ cargo install --path animation-wrapper
 
 Running this utility will produce a `.crab` file, which can then be installed through the WebUI
 by going to Settings, Animations and uploading the file through the form at the top of the list.
+
+Translations of an animation are Fluent files in its `locales/` directory, one per language
+(`locales/pl.ftl`), which `crabwrap` checks and packs into the `.crab` file. See
+`animation-template/locales/pl.ftl` for the names of the messages.

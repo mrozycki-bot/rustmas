@@ -25,6 +25,11 @@ when the user drags on the tree in the WebUI's visualizer), add `"pointer_input"
 `manifest.json`. The WebUI then starts it with dragging set to paint instead of orbiting the
 camera. Leave it out otherwise; it defaults to `false`.
 
+The texts of the animation (its name, and the names and descriptions of its parameters, their
+options and its triggers) are English in the code. To translate them, add `locales/<language>.ftl`
+files ([Fluent](https://projectfluent.org/)); `locales/pl.ftl` shows the names of the messages.
+`crabwrap` packs them into the `.crab` file, and the WebUI shows them in the language chosen.
+
 In order to build this plugin, you will have to install a `wasm32-wasip2`
 Rust target. This requires Rust version 1.85 or newer.
 

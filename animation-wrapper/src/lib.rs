@@ -1,3 +1,6 @@
+/// The directory of an animation, and of a CRAB file, with its translations (`<language>.ftl`).
+pub const LOCALES_DIR: &str = "locales";
+
 #[cfg(feature = "wrap")]
 pub mod wrap;
 

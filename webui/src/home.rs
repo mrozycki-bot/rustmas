@@ -8,6 +8,7 @@ use crate::{
     Route,
     animations::AnimationPanel,
     camera_bar::{CameraBar, DragMode},
+    i18n::{AnimationTexts, use_t},
     icons,
     notify::use_notifier,
     parameters::ParametersPanel,
@@ -97,12 +98,14 @@ pub struct HomeProps {
 pub fn home(props: &HomeProps) -> Html {
     let api = yew::use_context::<rustmas_webapi_client::RustmasApiClient>().expect("an API client");
     let notify = use_notifier();
+    let t = use_t();
     let navigator = use_navigator().expect("a router");
     let state = yew::use_reducer(AppState::default);
     let ops = Ops {
-        api,
+        api: api.clone(),
         dispatch: state.dispatcher(),
         notify,
+        t: t.clone(),
     };
     let handle = yew::use_memo((), |_| SceneHandle::default());
     let handle = (*handle).clone();
@@ -120,6 +123,28 @@ pub fn home(props: &HomeProps) -> Html {
     yew::use_effect_with((), {
         let ops = ops.clone();
         move |_| ops.load()
+    });
+
+    // The translations of the animations, again for another language or other animations.
+    yew::use_effect_with((t.locale().clone(), state.animations.clone()), {
+        let dispatch = state.dispatcher();
+        move |(locale, animations)| {
+            if animations.is_some() {
+                let language = locale.code().to_owned();
+                wasm_bindgen_futures::spawn_local(async move {
+                    match api.animation_translations(&language).await {
+                        Ok(texts) => {
+                            dispatch.dispatch(Action::Translated(AnimationTexts::new(texts)))
+                        }
+                        Err(e) => {
+                            // The names stay in English.
+                            log::error!("Couldn't load the translations of the animations: {e}");
+                            dispatch.dispatch(Action::Translated(AnimationTexts::default()));
+                        }
+                    }
+                });
+            }
+        }
     });
 
     yew::use_effect_with((handle.clone(), *auto_rotate), |(handle, on)| {
@@ -219,7 +244,7 @@ pub fn home(props: &HomeProps) -> Html {
         Callback::from(move |()| auto_rotate.set(false))
     };
 
-    let shown = |t: Tab| if *tab == t { "shown" } else { "" };
+    let shown = |which: Tab| if *tab == which { "shown" } else { "" };
     let status_dot = if lights_on {
         "dot status on"
     } else {
@@ -240,22 +265,22 @@ pub fn home(props: &HomeProps) -> Html {
                 <div class="now-playing window desktop-only" aria-live="polite">
                     <span class={status_dot} aria-hidden="true"></span>
                     if let Some(name) = &name {
-                        <span class="label">{ "Now playing" }</span>
+                        <span class="label">{ t.t("now-playing") }</span>
                         <span class="name">{ name }</span>
                     } else {
-                        <span class="name">{ "Lights off" }</span>
+                        <span class="name">{ t.t("lights-off") }</span>
                     }
                 </div>
                 <div class="top-actions">
                     <button type="button" class={if lights_on { "btn" } else { "btn on" }}
-                        aria-label="Turn the lights off" title="Turn the lights off"
+                        aria-label={t.t("turn-off-label")} title={t.t("turn-off-label")}
                         onclick={turn_off}>
-                        { icons::power() }<span class="desktop-only">{ "Off" }</span>
+                        { icons::power() }<span class="desktop-only">{ t.t("turn-off") }</span>
                     </button>
                     <button type="button" class={if on_settings { "btn on" } else { "btn" }}
-                        aria-label="Settings" aria-pressed={on_settings.to_string()}
+                        aria-label={t.t("settings")} aria-pressed={on_settings.to_string()}
                         onclick={toggle_settings}>
-                        { icons::gear() }<span class="desktop-only">{ "Settings" }</span>
+                        { icons::gear() }<span class="desktop-only">{ t.t("settings") }</span>
                     </button>
                 </div>
             </header>
@@ -267,36 +292,36 @@ pub fn home(props: &HomeProps) -> Html {
                     <div class="controls-bar">
                         <div class="current window">
                             <span class={status_dot} aria-hidden="true"></span>
-                            <span class="name">{ name.clone().unwrap_or_else(|| "Lights off".into()) }</span>
+                            <span class="name">{ name.clone().unwrap_or_else(|| t.t("lights-off")) }</span>
                         </div>
                         <button type="button" class="btn gold" onclick={open_sheet}>
-                            { icons::sliders() }{ "Controls" }
+                            { icons::sliders() }{ t.t("controls") }
                         </button>
                     </div>
                 }
                 <div class={if *sheet_open { "sheet window open" } else { "sheet window" }}>
                     <div class="phone-only">
-                        { window::tab("Controls", Some((close_sheet, "Hide controls"))) }
+                        { window::tab(&t.t("controls"), Some((close_sheet, t.t("controls-hide")))) }
                     </div>
                     <div class="sheet-tabs">
-                        <div class="segmented" role="tablist" aria-label="Controls">
-                            { for [(Tab::Animations, "Animations"), (Tab::Parameters, "Parameters"),
-                                    (Tab::View, "View")].into_iter().map(|(t, label)| {
-                                let on = *tab == t;
+                        <div class="segmented" role="tablist" aria-label={t.t("controls")}>
+                            { for [(Tab::Animations, "tab-animations"), (Tab::Parameters, "tab-parameters"),
+                                    (Tab::View, "tab-view")].into_iter().map(|(which, label)| {
+                                let on = *tab == which;
                                 let onclick = {
                                     let tab = tab.clone();
-                                    Callback::from(move |_| tab.set(t))
+                                    Callback::from(move |_| tab.set(which))
                                 };
                                 html! {
                                     <button type="button" role="tab" aria-selected={on.to_string()}
                                         class={if on { "item sel" } else { "item" }} {onclick}>
-                                        { label }
+                                        { t.t(label) }
                                     </button>
                                 }
                             }) }
                         </div>
                     </div>
-                    <AnimationPanel animations={state.animations.clone()}
+                    <AnimationPanel animations={state.translated_animations()}
                         current={state.current.clone()} {on_pick}
                         class={shown(Tab::Animations)} />
                     <ParametersPanel state={state.clone()} ops={ops.clone()}

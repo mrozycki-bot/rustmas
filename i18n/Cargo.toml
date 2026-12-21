@@ -1,0 +1,20 @@
+[package]
+name = "rustmas-i18n"
+version = "0.1.0"
+edition = "2024"
+description = "Fluent messages: choosing a language, formatting with fallbacks, checking .ftl files"
+
+[dependencies]
+fluent-bundle = "0.16"
+fluent-langneg = "0.13"
+fluent-syntax = { version = "0.12", optional = true }
+unic-langid = "0.9"
+
+[features]
+default = []
+# Checks of .ftl files, for tests.
+check = ["fluent-syntax"]
+
+[dev-dependencies]
+rustmas-i18n = { path = ".", features = ["check"] }
+unic-langid = "0.9"

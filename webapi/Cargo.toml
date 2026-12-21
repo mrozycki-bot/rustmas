@@ -8,8 +8,11 @@ rustmas-animator = { path = "../animator", default-features = false }
 lightfx = { path = "../lightfx" }
 webapi-model = { path = "../webapi-model" }
 rustmas-light-detection = { path = "../light-detection" }
-animation-wrapper = { path = "../animation-wrapper", default-features = false }
+animation-wrapper = { path = "../animation-wrapper", default-features = false, features = [
+    "unwrap",
+] }
 animation-api = { path = "../animation-api" }
+rustmas-i18n = { path = "../i18n" }
 
 actix-web-actors = "4.2.0"
 actix = "0.13.0"

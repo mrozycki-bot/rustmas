@@ -2,6 +2,7 @@ mod animations;
 mod camera_bar;
 mod controls;
 mod home;
+mod i18n;
 mod icons;
 mod notify;
 mod parameters;
@@ -13,6 +14,7 @@ mod window;
 use std::error::Error;
 
 use home::Home;
+use i18n::Language;
 use notify::Notifications;
 use rustmas_webapi_client::RustmasApiClient;
 use url::Url;
@@ -53,13 +55,15 @@ pub fn app() -> Html {
 
     html! {
         <ContextProvider<RustmasApiClient> context={(*api).clone()}>
-            <BrowserRouter>
-                <div class="app">
-                    <Notifications>
-                        <Switch<Route> render={switch} />
-                    </Notifications>
-                </div>
-            </BrowserRouter>
+            <Language>
+                <BrowserRouter>
+                    <div class="app">
+                        <Notifications>
+                            <Switch<Route> render={switch} />
+                        </Notifications>
+                    </div>
+                </BrowserRouter>
+            </Language>
         </ContextProvider<RustmasApiClient>>
     }
 }
@@ -69,7 +73,7 @@ fn switch(route: Route) -> Html {
     match route {
         Route::Home => html! { <Home settings={None::<String>} /> },
         Route::SettingsMain => html! { <Home settings={Some("events".to_owned())} /> },
-        Route::Settings { section } if section == "events" || section == "animations" => {
+        Route::Settings { section } if settings::SECTIONS.iter().any(|(id, _)| *id == section) => {
             html! { <Home settings={Some(section)} /> }
         }
         Route::Settings { .. } | Route::NotFound => html! { <Redirect<Route> to={Route::Home} /> },

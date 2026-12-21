@@ -14,6 +14,8 @@ use wasm_bindgen::JsCast;
 use web_sys::{HtmlInputElement, HtmlSelectElement};
 use yew::{Callback, Html, Properties, TargetCast, html};
 
+use crate::i18n::{Translator, use_t};
+
 const MAX_SPEED: f64 = 5.0;
 
 /// The speed slider goes from -2 to 2: linear up to 1x, then up to 5x.
@@ -41,15 +43,18 @@ fn decimals(step: f64) -> usize {
 }
 
 /// The colours offered as swatches before the custom one.
-fn swatches() -> Vec<(Color, String)> {
+fn swatches(t: &Translator) -> Vec<(Color, String)> {
     [2200, 2400, 2600, 2800]
         .into_iter()
-        .map(|k| (Color::kelvin(k), format!("{k} K warm white")))
+        .map(|k| {
+            let label = t.t_args("color-warm-white", &[("kelvin", k.into())]);
+            (Color::kelvin(k), label)
+        })
         .chain([
-            (Color::rgb(255, 255, 255), "White".to_owned()),
-            (Color::rgb(255, 0, 0), "Red".to_owned()),
-            (Color::rgb(0, 255, 0), "Green".to_owned()),
-            (Color::rgb(0, 0, 255), "Blue".to_owned()),
+            (Color::rgb(255, 255, 255), t.t("color-white")),
+            (Color::rgb(255, 0, 0), t.t("color-red")),
+            (Color::rgb(0, 255, 0), t.t("color-green")),
+            (Color::rgb(0, 0, 255), t.t("color-blue")),
         ])
         .collect()
 }
@@ -149,7 +154,7 @@ fn choice(
     }
 }
 
-fn color(name: &str, current: Color, props: &ParameterControlProps) -> Html {
+fn color(t: &Translator, name: &str, current: Color, props: &ParameterControlProps) -> Html {
     let custom = |done: bool| {
         let on_change = props.on_change.clone();
         move |event: web_sys::Event| {
@@ -165,7 +170,7 @@ fn color(name: &str, current: Color, props: &ParameterControlProps) -> Html {
     let onchange = Callback::from(custom(true));
     html! {
         <div class="swatches" role="group" aria-label={name.to_owned()}>
-            { for swatches().into_iter().map(|(color, label)| {
+            { for swatches(t).into_iter().map(|(color, label)| {
                 let on = color == current;
                 let onclick = {
                     let on_change = props.on_change.clone();
@@ -179,9 +184,9 @@ fn color(name: &str, current: Color, props: &ParameterControlProps) -> Html {
                 }
             }) }
             <label class="btn custom-color">
-                { "Custom…" }
+                { t.t("color-custom") }
                 <input type="color" value={current.to_hex_string()} {oninput} {onchange}
-                    aria-label={format!("{name}: custom colour")} />
+                    aria-label={t.t_args("color-custom-label", &[("name", name.into())])} />
             </label>
         </div>
     }
@@ -190,6 +195,7 @@ fn color(name: &str, current: Color, props: &ParameterControlProps) -> Html {
 #[yew::function_component(ParameterControl)]
 pub fn parameter_control(props: &ParameterControlProps) -> Html {
     let schema = &props.schema;
+    let t = use_t();
     let number = props.value.as_ref().and_then(|v| v.number());
     let (display, widget) = match &schema.value {
         ValueSchema::Speed => {
@@ -199,8 +205,8 @@ pub fn parameter_control(props: &ParameterControlProps) -> Html {
                     { slider(&schema.name, (-2.0, 2.0, 0.05), speed_to_raw(speed), raw_to_speed,
                         &props.on_change) }
                     <div class="speed-scale" aria-hidden="true">
-                        <span>{ "◀ Reverse" }</span><span>{ "Paused" }</span>
-                        <span>{ "Fast ▶" }</span>
+                        <span>{ t.t("speed-reverse") }</span><span>{ t.t("speed-paused") }</span>
+                        <span>{ t.t("speed-fast") }</span>
                     </div>
                 </>
             };
@@ -250,7 +256,7 @@ pub fn parameter_control(props: &ParameterControlProps) -> Html {
                 .unwrap_or(Color::rgb(0, 0, 0));
             (
                 current.to_hex_string().to_uppercase(),
-                color(&schema.name, current, props),
+                color(&t, &schema.name, current, props),
             )
         }
     };

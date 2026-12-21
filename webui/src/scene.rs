@@ -16,10 +16,10 @@ pub enum View {
 
 impl View {
     pub const ALL: [(View, &'static str, &'static str); 4] = [
-        (View::Front, "Front", "F"),
-        (View::Right, "Right", "R"),
-        (View::Back, "Back", "B"),
-        (View::Left, "Left", "L"),
+        (View::Front, "view-front", "F"),
+        (View::Right, "view-right", "R"),
+        (View::Back, "view-back", "B"),
+        (View::Left, "view-left", "L"),
     ];
 }
 
@@ -214,6 +214,15 @@ mod visualizer_scene {
     use web_sys::{AddEventListenerOptions, HtmlCanvasElement, PointerEvent, WheelEvent};
     use yew::{Callback, Html, html};
 
+    use crate::i18n::use_t;
+
+    /// Why the tree is not drawn.
+    enum Problem {
+        NoPoints,
+        NoWebGl2,
+        Other(String),
+    }
+
     use super::{SceneProps, prefers_reduced_motion};
 
     #[derive(Default)]
@@ -256,7 +265,8 @@ mod visualizer_scene {
     pub fn scene(props: &SceneProps) -> Html {
         let api = yew::use_context::<RustmasApiClient>().expect("an API client");
         let canvas_ref = yew::use_node_ref();
-        let message = yew::use_state(|| None::<String>);
+        let message = yew::use_state(|| None::<Problem>);
+        let t = use_t();
         let pointers = yew::use_mut_ref(Pointers::default);
 
         // Start the visualizer once the points are known; stop it when unmounted.
@@ -276,8 +286,7 @@ mod visualizer_scene {
                             Ok(points) => points,
                             Err(e) => {
                                 log::error!("Failed to load the points: {e}");
-                                message
-                                    .set(Some("Couldn't load the positions of the lights.".into()));
+                                message.set(Some(Problem::NoPoints));
                                 return;
                             }
                         };
@@ -298,10 +307,8 @@ mod visualizer_scene {
                             Err(e) => {
                                 log::error!("Cannot start the visualizer: {e}");
                                 message.set(Some(match e {
-                                    rustmas_visualizer::Error::NoWebGl2 => {
-                                        "This browser can't draw the tree: it has no WebGL2.".into()
-                                    }
-                                    e => format!("The tree can't be drawn: {e}"),
+                                    rustmas_visualizer::Error::NoWebGl2 => Problem::NoWebGl2,
+                                    e => Problem::Other(e.to_string()),
                                 }));
                             }
                         }
@@ -502,8 +509,16 @@ mod visualizer_scene {
                     onpointercancel={onpointerup}
                     oncontextmenu={Callback::from(|e: yew::MouseEvent| e.prevent_default())}
                 ></canvas>
-                if let Some(text) = &*message {
-                    <p class="scene-message">{ text }</p>
+                if let Some(problem) = &*message {
+                    <p class="scene-message">{
+                        match problem {
+                            Problem::NoPoints => t.t("scene-no-points"),
+                            Problem::NoWebGl2 => t.t("scene-no-webgl2"),
+                            Problem::Other(e) => {
+                                t.t_args("scene-error", &[("error", e.as_str().into())])
+                            }
+                        }
+                    }</p>
                 }
             </>
         }

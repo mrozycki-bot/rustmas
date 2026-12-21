@@ -1,4 +1,4 @@
-//! Settings: event sources, and installing and removing animations.
+//! Settings: event sources, installing and removing animations, and the language.
 
 use std::{collections::HashMap, time::Duration};
 
@@ -10,13 +10,19 @@ use yew_router::prelude::{Navigator, Routable, use_navigator};
 use crate::{
     Route,
     controls::{Debouncer, ParameterControl},
+    i18n::{self, use_language_choice, use_t},
     icons,
     notify::use_notifier,
     state::{Action, AppState},
     window,
 };
 
-const SECTIONS: [(&str, &str); 2] = [("events", "Events"), ("animations", "Animations")];
+/// The sections: route and message of the name.
+pub const SECTIONS: [(&str, &str); 3] = [
+    ("events", "settings-events"),
+    ("animations", "settings-animations"),
+    ("language", "settings-language"),
+];
 
 #[derive(Properties, PartialEq)]
 pub struct SettingsProps {
@@ -52,26 +58,29 @@ fn route_link(
 #[yew::function_component(Settings)]
 pub fn settings(props: &SettingsProps) -> Html {
     let navigator = use_navigator().expect("a router");
+    let t = use_t();
     let close = {
         let navigator = navigator.clone();
         Callback::from(move |_: MouseEvent| navigator.push(&Route::Home))
     };
     html! {
         <div class="settings window">
-            { window::tab("Settings", Some((close, "Close settings"))) }
-            <nav class="snav" aria-label="Settings sections">
+            { window::tab(&t.t("settings"), Some((close, t.t("settings-close")))) }
+            <nav class="snav" aria-label={t.t("settings-sections")}>
                 { route_link(&navigator, Route::Home, "btn plain back", false,
-                    html! { <>{ icons::chevron_left() }{ "Back" }</> }) }
-                <h2 class="sr-only">{ "Settings" }</h2>
+                    html! { <>{ icons::chevron_left() }{ t.t("settings-back") }</> }) }
+                <h2 class="sr-only">{ t.t("settings") }</h2>
                 { for SECTIONS.iter().map(|(id, label)| {
                     let on = props.section == *id;
                     route_link(&navigator, Route::Settings { section: id.to_string() },
-                        if on { "item sel" } else { "item" }, on, html! { { *label } })
+                        if on { "item sel" } else { "item" }, on, html! { { t.t(label) } })
                 }) }
             </nav>
             <div class="scroll settings-body">
                 if props.section == "animations" {
                     <AnimationsSettings state={props.state.clone()} />
+                } else if props.section == "language" {
+                    <LanguageSettings />
                 } else {
                     <EventsSettings />
                 }
@@ -86,6 +95,7 @@ type EventValues = HashMap<String, HashMap<String, ParameterValue>>;
 fn events_settings() -> Html {
     let api = yew::use_context::<RustmasApiClient>().expect("an API client");
     let notify = use_notifier();
+    let t = use_t();
     let generators = yew::use_state(|| None::<Vec<Configuration>>);
     let values = yew::use_state(EventValues::new);
     let debouncer = yew::use_mut_ref(|| Debouncer::new(Duration::from_millis(100)));
@@ -95,6 +105,7 @@ fn events_settings() -> Html {
         let notify = notify.clone();
         let generators = generators.clone();
         let values = values.clone();
+        let failed = t.t("error-events-load");
         move |_| {
             wasm_bindgen_futures::spawn_local(async move {
                 match api.events_schema().await {
@@ -107,7 +118,7 @@ fn events_settings() -> Html {
                         );
                         generators.set(Some(schema));
                     }
-                    Err(e) => notify.failure("Couldn't load the event sources", &e),
+                    Err(e) => notify.failure(&failed, &e),
                 }
             });
         }
@@ -116,13 +127,13 @@ fn events_settings() -> Html {
     let restart = {
         let api = api.clone();
         let notify = notify.clone();
+        let t = t.clone();
         Callback::from(move |_| {
-            let api = api.clone();
-            let notify = notify.clone();
+            let (api, notify, t) = (api.clone(), notify.clone(), t.clone());
             wasm_bindgen_futures::spawn_local(async move {
                 match api.restart_events().await {
-                    Ok(()) => notify.info("Event sources restarted"),
-                    Err(e) => notify.failure("Couldn't restart the event sources", &e),
+                    Ok(()) => notify.info(t.t("events-restarted")),
+                    Err(e) => notify.failure(&t.t("error-events-restart"), &e),
                 }
             });
         })
@@ -133,6 +144,7 @@ fn events_settings() -> Html {
         let notify = notify.clone();
         let values = values.clone();
         let debouncer = debouncer.clone();
+        let failed = t.t("error-events-change");
         Callback::from(move |(value, done): (ParameterValue, bool)| {
             let mut new_values = (*values).clone();
             new_values
@@ -143,9 +155,10 @@ fn events_settings() -> Html {
             if done || debouncer.borrow_mut().poll() {
                 let api = api.clone();
                 let notify = notify.clone();
+                let failed = failed.clone();
                 wasm_bindgen_futures::spawn_local(async move {
                     if let Err(e) = api.set_events_params(&new_values).await {
-                        notify.failure("Couldn't change the event sources", &e);
+                        notify.failure(&failed, &e);
                     }
                 });
             }
@@ -153,14 +166,15 @@ fn events_settings() -> Html {
     };
 
     let cards = match &*generators {
-        None => html! { <p class="note">{ "Loading the event sources…" }</p> },
+        None => html! { <p class="note">{ t.t("events-loading") }</p> },
         Some(generators) => {
             let shown: Vec<_> = generators
                 .iter()
                 .filter(|g| !g.schema.parameters.is_empty())
+                .map(|g| i18n::event_source(&t, g))
                 .collect();
             if shown.is_empty() {
-                html! { <p class="note">{ "No event source has settings." }</p> }
+                html! { <p class="note">{ t.t("events-none") }</p> }
             } else {
                 html! {
                     <div class="cards">
@@ -185,11 +199,11 @@ fn events_settings() -> Html {
         <>
             <div class="section-head">
                 <div>
-                    <h3>{ "Event sources" }</h3>
-                    <p>{ "Beats, sound and MIDI that animations can react to." }</p>
+                    <h3>{ t.t("events-title") }</h3>
+                    <p>{ t.t("events-intro") }</p>
                 </div>
                 <button type="button" class="btn" onclick={restart}>
-                    { icons::rotate() }{ "Restart events" }
+                    { icons::rotate() }{ t.t("events-restart") }
                 </button>
             </div>
             { cards }
@@ -206,6 +220,7 @@ struct AnimationsSettingsProps {
 fn animations_settings(props: &AnimationsSettingsProps) -> Html {
     let api = yew::use_context::<RustmasApiClient>().expect("an API client");
     let notify = use_notifier();
+    let t = use_t();
     let file = yew::use_state(|| None::<String>);
     let over = yew::use_state(|| false);
     let busy = yew::use_state(|| false);
@@ -260,6 +275,7 @@ fn animations_settings(props: &AnimationsSettingsProps) -> Html {
     let install = {
         let api = api.clone();
         let notify = notify.clone();
+        let t = t.clone();
         let state = props.state.clone();
         let file = file.clone();
         let busy = busy.clone();
@@ -274,22 +290,26 @@ fn animations_settings(props: &AnimationsSettingsProps) -> Html {
             };
             let name = (*file).clone().unwrap_or_default();
             busy.set(true);
-            let (api, notify, state, file, busy) = (
+            let (api, notify, state, file, busy, t) = (
                 api.clone(),
                 notify.clone(),
                 state.clone(),
                 file.clone(),
                 busy.clone(),
+                t.clone(),
             );
             wasm_bindgen_futures::spawn_local(async move {
                 match api.install_animation(form.1).await {
                     Ok(animations) => {
                         state.dispatch(Action::AnimationsChanged(animations));
-                        notify.info(format!("Installed {name}"));
+                        notify.info(t.t_args("done-install", &[("name", name.as_str().into())]));
                         form.0.reset();
                         file.set(None);
                     }
-                    Err(e) => notify.failure(&format!("Couldn't install {name}"), &e),
+                    Err(e) => notify.failure(
+                        &t.t_args("error-install", &[("name", name.as_str().into())]),
+                        &e,
+                    ),
                 }
                 busy.set(false);
             });
@@ -300,15 +320,16 @@ fn animations_settings(props: &AnimationsSettingsProps) -> Html {
         let api = api.clone();
         let notify = notify.clone();
         let state = props.state.clone();
+        let t = t.clone();
         Callback::from(move |_| {
-            let (api, notify, state) = (api.clone(), notify.clone(), state.clone());
+            let (api, notify, state, t) = (api.clone(), notify.clone(), state.clone(), t.clone());
             wasm_bindgen_futures::spawn_local(async move {
                 match api.discover_animations().await {
                     Ok(animations) => {
-                        notify.info(format!("Found {} animations", animations.len()));
+                        notify.info(t.t_args("done-found", &[("count", animations.len().into())]));
                         state.dispatch(Action::AnimationsChanged(animations));
                     }
-                    Err(e) => notify.failure("Couldn't refresh the list", &e),
+                    Err(e) => notify.failure(&t.t("error-refresh"), &e),
                 }
             });
         })
@@ -319,34 +340,42 @@ fn animations_settings(props: &AnimationsSettingsProps) -> Html {
         let notify = notify.clone();
         let state = props.state.clone();
         let asking = asking.clone();
+        let t = t.clone();
         Callback::from(move |_| {
-            let (api, notify, state, asking) =
-                (api.clone(), notify.clone(), state.clone(), asking.clone());
+            let (api, notify, state, asking, t) = (
+                api.clone(),
+                notify.clone(),
+                state.clone(),
+                asking.clone(),
+                t.clone(),
+            );
             let (id, name) = (id.clone(), name.clone());
             wasm_bindgen_futures::spawn_local(async move {
                 match api.remove_animation(id).await {
                     Ok(animations) => {
                         state.dispatch(Action::AnimationsChanged(animations));
-                        notify.info(format!("Removed {name}"));
+                        notify.info(t.t_args("done-remove", &[("name", name.as_str().into())]));
                     }
-                    Err(e) => notify.failure(&format!("Couldn't remove {name}"), &e),
+                    Err(e) => notify.failure(
+                        &t.t_args("error-remove", &[("name", name.as_str().into())]),
+                        &e,
+                    ),
                 }
                 asking.set(None);
             });
         })
     };
 
-    let animations = props.state.animations.as_deref();
-    let label = (*file)
-        .clone()
-        .unwrap_or_else(|| "Choose a .crab file".to_owned());
+    let animations = props.state.translated_animations();
+    let animations = animations.as_deref();
+    let label = (*file).clone().unwrap_or_else(|| t.t("install-choose"));
 
     html! {
         <>
             <div class="section-head">
                 <div>
-                    <h3>{ "Install an animation" }</h3>
-                    <p>{ "A plugin is a .crab file." }</p>
+                    <h3>{ t.t("install-title") }</h3>
+                    <p>{ t.t("install-intro") }</p>
                 </div>
             </div>
             <form ref={form_ref} onsubmit={install} style="display: contents">
@@ -355,28 +384,28 @@ fn animations_settings(props: &AnimationsSettingsProps) -> Html {
                     { icons::upload() }
                     <span class="text">
                         <b>{ label }</b><br />
-                        <span class="hint">{ "Drop a file here or choose one" }</span>
+                        <span class="hint">{ t.t("install-drop") }</span>
                     </span>
                     <input ref={input_ref} type="file" name="file" accept=".crab" {onchange} />
                 </label>
                 <div class="right">
                     <button type="submit" class="btn gold" disabled={file.is_none() || *busy}>
-                        { if *busy { "Installing…" } else { "Install animation" } }
+                        { if *busy { t.t("install-busy") } else { t.t("install-button") } }
                     </button>
                 </div>
             </form>
             <div class="section-head">
                 <div>
-                    <h3>{ "Installed animations" }</h3>
+                    <h3>{ t.t("installed-title") }</h3>
                     <p>{
                         match animations {
-                            Some(a) => format!("{} registered.", a.len()),
-                            None => "Loading…".to_owned(),
+                            Some(a) => t.t_args("installed-count", &[("count", a.len().into())]),
+                            None => t.t("loading"),
                         }
                     }</p>
                 </div>
                 <button type="button" class="btn" onclick={refresh}>
-                    { icons::rotate() }{ "Refresh list" }
+                    { icons::rotate() }{ t.t("installed-refresh") }
                 </button>
             </div>
             <ul class="installed">
@@ -397,18 +426,72 @@ fn animations_settings(props: &AnimationsSettingsProps) -> Html {
                             if is_asking {
                                 <button type="button" class="btn danger"
                                     onclick={remove(animation.id.clone(), animation.name.clone())}>
-                                    { "Remove" }
+                                    { t.t("installed-remove") }
                                 </button>
-                                <button type="button" class="btn plain" onclick={keep}>{ "Keep" }</button>
+                                <button type="button" class="btn plain" onclick={keep}>
+                                    { t.t("installed-keep") }
+                                </button>
                             } else {
                                 <button type="button" class="btn ico plain"
-                                    aria-label={format!("Remove {}", animation.name)} title="Remove"
+                                    aria-label={t.t_args("installed-remove-label",
+                                        &[("name", animation.name.as_str().into())])}
+                                    title={t.t("installed-remove")}
                                     onclick={ask}>{ icons::trash() }</button>
                             }
                         </li>
                     }
                 }) }
             </ul>
+        </>
+    }
+}
+
+#[yew::function_component(LanguageSettings)]
+fn language_settings() -> Html {
+    let t = use_t();
+    let choice = use_language_choice();
+    let languages = i18n::languages();
+    let browser = i18n::browser_locale();
+    let browser_name = languages
+        .iter()
+        .find(|(code, _)| *code == browser.code())
+        .map(|(_, name)| name.clone())
+        .unwrap_or_else(|| browser.code().to_owned());
+    let options = std::iter::once((
+        None,
+        t.t_args("language-automatic", &[("language", browser_name.into())]),
+    ))
+    .chain(
+        languages
+            .into_iter()
+            .map(|(code, name)| (Some(code.to_owned()), name)),
+    );
+
+    html! {
+        <>
+            <div class="section-head">
+                <div>
+                    <h3>{ t.t("language-title") }</h3>
+                    <p>{ t.t("language-intro") }</p>
+                </div>
+            </div>
+            <div class="languages" role="radiogroup" aria-label={t.t("language-title")}>
+                { for options.map(|(code, name)| {
+                    let on = choice.choice == code;
+                    let lang = code.clone();
+                    let onclick = {
+                        let set = choice.set.clone();
+                        Callback::from(move |_| set.emit(code.clone()))
+                    };
+                    html! {
+                        <button type="button" role="radio" aria-checked={on.to_string()}
+                            class={if on { "item sel" } else { "item" }} {lang} {onclick}>
+                            <span class={if on { "dot on" } else { "dot" }} aria-hidden="true"></span>
+                            { name }
+                        </button>
+                    }
+                }) }
+            </div>
         </>
     }
 }

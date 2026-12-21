@@ -25,7 +25,7 @@ async fn install_plugin(dir: &TestDir, backend: &Backend) -> std::path::PathBuf 
     )
     .unwrap();
     let path = plugins.join("gray.crab");
-    wrap_plugin(&path, &wasm, &manifest).unwrap();
+    wrap_plugin(&path, &wasm, &manifest, None).unwrap();
     backend.act("/animations/discover/").await;
     path
 }

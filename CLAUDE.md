@@ -24,12 +24,13 @@ at least 1.88.
 | `animations/*` | `rustmas-animation-*` | 31 bundled plugins. `test-*` ones are for calibration/debugging. |
 | `animator` | `rustmas-animator` | `Controller` (render loop, event loop, lights reservation) and `AnimationFactory` (plugin discovery/loading, points CSV). |
 | `events` | `events` | Event generators: beat and FFT (feature `audio`), MIDI (feature `midi`). |
+| `i18n` | `rustmas-i18n` | Fluent messages: choosing a language, `Translator` with fallback to English, the message names of animation translations (`plugin`), and checks of `.ftl` files (feature `check`; its tests check every `.ftl` of the WebUI and the animations). The phone app has its own copy in `configurator-app/bridge`. |
 | `light-client` | `rustmas-light-client` | HTTP/TCP/UDP/USB-serial output, byte order, gamma correction, reconnect backoff. |
 | `light-detection` | `rustmas-light-detection` | Picture detection, position math and their CSV files, as pure functions: a native port of the former OpenCV configurator code. Used by `webapi`. |
 | `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (replaces the active points). |
 | `webapi-model` | `webapi-model` | Request/response types shared by backend and clients (capture API in `capture`). |
 | `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer; feature `capture` is the capture API client of the configurator. |
-| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`: the design of `docs/webui-redesign-plan.md` with the "BeOS pixel" look of its section 9, one page (`home.rs`) with the scene behind grey windows with yellow title tabs (`window.rs`), a bottom sheet at 900 px wide or less. Styles in `style.css`; pixel fonts bundled in `webui/fonts/`. |
+| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`: the design of `docs/webui-redesign-plan.md` with the "BeOS pixel" look of its section 9, one page (`home.rs`) with the scene behind grey windows with yellow title tabs (`window.rs`), a bottom sheet at 900 px wide or less. Styles in `style.css`; pixel fonts bundled in `webui/fonts/`. Every text is a message of `webui/locales/<language>.ftl` (English and Polish; `build.rs` bundles them all), the language follows the browser or Settings → Language (`i18n.rs`). |
 | `visualizer` | `rustmas-visualizer` | WebGL2 view of the lights, embedded in WebUI (feature `visualizer`), drawn as pixel art at half the CSS size: a spruce grown around the lights (`tree.rs`), orbit camera (`camera.rs`), sky, snow. A library only, no binary. |
 | `capture-driver` | `rustmas-capture-driver` | The capture protocol driven from a client (retries, outages, resuming, questions to the user), without terminal or camera library: a frontend implements `Rig` and receives `Event`s. Its `types` need only serde (feature `runtime` off), for WASM UIs. |
 | `configurator` | `rustmas-configurator` | Terminal frontend of `capture-driver`: takes pictures with a camera (OpenCV, with a preview), uploads them, saves or applies the result. Words of the driver's events in `wording.rs`. |
@@ -43,7 +44,8 @@ the owner's private pictures: never commit or upload anything from it.
 
 ## How it fits together
 
-- **Plugin**: a `.crab` file is a tar of `manifest.json` + `plugin.wasm` (`wasm32-wasip2`).
+- **Plugin**: a `.crab` file is a tar of `manifest.json` + `plugin.wasm` (`wasm32-wasip2`), and
+  optionally translations `locales/<language>.ftl`.
   `api_version` must be `"0.9"`. Parameters, schema and events cross the WASM boundary as
   JSON strings; points and pixels are typed WIT records. Install accepts only IDs made of ASCII
   letters, digits, `.`, `_` and `-` that do not start with `.`, because the ID becomes the file
@@ -63,6 +65,16 @@ the owner's private pictures: never commit or upload anything from it.
   `"pointer_input": true` (optional) makes dragging on the tree paint by default (Draw sets it).
   Both reach the WebUI through `/animations/list/`; rows registered before a manifest change keep
   the old values until Settings → Animations → Refresh list.
+- **Translating an animation**: English stays in the code (`display_name`, `#[schema_field]`,
+  `#[schema_variant]`); other languages are `locales/<language>.ftl` in the animation's directory
+  (all 31 have Polish), packed by `crabwrap`, which refuses a file with unknown message names:
+  `animation-name`, `param-<field>` with an optional `.description`, `param-<field>-<Variant>`,
+  `trigger-<Variant>` (`i18n/src/plugin.rs`, example in `animation-template/locales/pl.ftl`).
+  Renaming a field or variant needs the same change in the `.ftl` files; nothing checks that the
+  names match the schema, a message that matches nothing is just never shown. The backend serves
+  them from the `.crab` files (`GET /animations/translations/?language=pl`), the WebUI looks a
+  text up in the animation's translation, then in its own messages (the decorators' parameters
+  `param-speed_factor` etc., and event sources as `events-<source>-…`), then shows the English.
 - **Parameters**: `set_parameters` in the guest silently ignores JSON that does not deserialize,
   so send the full set. Enum values travel as strings, so the field must deserialize from one. Saved values live in SQLite (`animation_parameters`) and are reconciled
   against the current schema on switch (`webapi/src/parameters/logic.rs`). `EnumSchema` values
@@ -80,7 +92,7 @@ the owner's private pictures: never commit or upload anything from it.
 - **Plugin registry**: the list comes from the `animation_plugins` table, not from the directory.
   It is managed explicitly by design: nothing is discovered at startup, so on a fresh database
   use Settings → Animations → Refresh list (`POST /animations/discover/`).
-- **HTTP API** (trailing slashes matter): `/animations/{list,switch,reload,turn_off,discover,install,remove}/`,
+- **HTTP API** (trailing slashes matter): `/animations/{list,switch,reload,turn_off,discover,install,remove,translations}/`,
   `/params/`, `/params/{save,reset}/`, `/events/{schema,values,send,restart}/`,
   `/visualizer/{frames,points}/`, `/capture/sessions/...` and `/points/center/` (both described in
   `webapi/CAPTURE_API.md`). While a capture session holds the lights,

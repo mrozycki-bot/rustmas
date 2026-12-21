@@ -113,13 +113,25 @@ fn find_project_root() -> std::io::Result<PathBuf> {
 
 fn main() -> std::io::Result<()> {
     let manifest_path = find_manifest()?;
+    // Check the translations before the long build.
+    let locales_dir = std::env::current_dir()?.join(animation_wrapper::LOCALES_DIR);
+    if locales_dir.is_dir() {
+        animation_wrapper::wrap::find_translations(&locales_dir)?;
+    }
 
     build_plugin()?;
 
     let executable_path = find_animation_executable()?;
     let output_path = get_output_path()?;
 
-    animation_wrapper::wrap::wrap_plugin(&output_path, &executable_path, &manifest_path)?;
+    let locales_dir = std::env::current_dir()?.join(animation_wrapper::LOCALES_DIR);
+    let locales_dir = locales_dir.is_dir().then_some(locales_dir.as_path());
+    animation_wrapper::wrap::wrap_plugin(
+        &output_path,
+        &executable_path,
+        &manifest_path,
+        locales_dir,
+    )?;
 
     println!("Plugin ready at {}", output_path.to_string_lossy());
 

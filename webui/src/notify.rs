@@ -6,7 +6,7 @@ use gloo_timers::callback::Timeout;
 use rustmas_webapi_client::GatewayError;
 use yew::{Callback, Html, Properties, Reducible, html};
 
-use crate::icons;
+use crate::{i18n::use_t, icons};
 
 const TOAST_MS: u32 = 2400;
 
@@ -88,6 +88,8 @@ pub struct NotificationsProps {
 #[yew::function_component(Notifications)]
 pub fn notifications(props: &NotificationsProps) -> Html {
     let notices = yew::use_reducer(Notices::default);
+    let t = use_t();
+    let dismiss_label = t.t("dismiss");
 
     let notifier = yew::use_memo((), {
         let notices = notices.dispatcher();
@@ -133,17 +135,19 @@ pub fn notifications(props: &NotificationsProps) -> Html {
                     Notice::Error(text) => html! {
                         <div key={*id} role="alert" class="toast error window">
                             <span>{ text }</span>
-                            <button type="button" class="btn ico plain" aria-label="Dismiss"
+                            <button type="button" class="btn ico plain"
+                                aria-label={dismiss_label.clone()}
                                 onclick={dismiss(*id)}>{ icons::close() }</button>
                         </div>
                     },
                     Notice::Reserved(text) => html! {
                         <div key={*id} role="alert" class="toast reserved window">
                             <span>
-                                { "The lights are in use by a capture session" }<br />
+                                { t.t("lights-reserved") }<br />
                                 <span class="detail">{ text }</span>
                             </span>
-                            <button type="button" class="btn ico plain" aria-label="Dismiss"
+                            <button type="button" class="btn ico plain"
+                                aria-label={dismiss_label.clone()}
                                 onclick={dismiss(*id)}>{ icons::close() }</button>
                         </div>
                     },

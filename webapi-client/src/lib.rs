@@ -11,12 +11,13 @@ use url::Url;
 #[cfg(feature = "js")]
 use web_sys::FormData;
 pub use webapi_model::{
-    Animation, Configuration, GetEventGeneratorSchemaResponse, GetParametersResponse,
-    GetPointsResponse, ListAnimationsResponse, ParameterValue, SwitchAnimationRequest,
+    Animation, AnimationTranslation, AnimationTranslationsResponse, Configuration,
+    GetEventGeneratorSchemaResponse, GetParametersResponse, GetPointsResponse,
+    ListAnimationsResponse, ParameterValue, SwitchAnimationRequest,
 };
 use webapi_model::{
-    ApiResponse, Event, RemoveAnimationRequest, SendEventRequest, SetAnimationParametersRequest,
-    SetEventGeneratorParametersRequest, SwitchAnimationResponse,
+    AnimationTranslationsQuery, ApiResponse, Event, RemoveAnimationRequest, SendEventRequest,
+    SetAnimationParametersRequest, SetEventGeneratorParametersRequest, SwitchAnimationResponse,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -149,6 +150,19 @@ impl RustmasApiClient {
             .post::<ListAnimationsResponse>("animations/discover/", &())
             .await?
             .animations)
+    }
+
+    /// The translations of the animations into the language closest to `language` (BCP 47).
+    pub async fn animation_translations(
+        &self,
+        language: &str,
+    ) -> Result<AnimationTranslationsResponse> {
+        Self::send_request(self.client.get(self.url("animations/translations/")).query(
+            &AnimationTranslationsQuery {
+                language: language.to_owned(),
+            },
+        ))
+        .await
     }
 
     pub async fn switch_animation(&self, animation_id: String) -> Result<Configuration> {

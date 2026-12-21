@@ -89,6 +89,26 @@ pub struct ListAnimationsResponse {
     pub current_animation_id: Option<String>,
 }
 
+/// Asks for the translations of the animations into a language (BCP 47).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AnimationTranslationsQuery {
+    pub language: String,
+}
+
+/// The translations of an animation into the language closest to the one asked for: Fluent
+/// source, with the messages named in `rustmas_i18n::plugin`.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AnimationTranslation {
+    pub language: String,
+    pub source: String,
+}
+
+/// By animation ID; animations without translations into the language are left out.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct AnimationTranslationsResponse {
+    pub animations: HashMap<String, AnimationTranslation>,
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct GetPointsResponse {
     pub points: Vec<(f32, f32, f32)>,

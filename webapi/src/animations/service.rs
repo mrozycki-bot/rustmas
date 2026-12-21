@@ -2,7 +2,10 @@ use actix_multipart::form::{MultipartForm, tempfile::TempFile};
 use actix_web::{HttpResponse, Scope, get, post, web};
 use log::error;
 use serde_json::json;
-use webapi_model::{RemoveAnimationRequest, SwitchAnimationRequest, SwitchAnimationResponse};
+use webapi_model::{
+    AnimationTranslationsQuery, RemoveAnimationRequest, SwitchAnimationRequest,
+    SwitchAnimationResponse,
+};
 
 use crate::{AnimationController, animations, parameters};
 
@@ -120,6 +123,17 @@ async fn list(
     }
 }
 
+#[get("/translations/")]
+async fn translations(
+    query: web::Query<AnimationTranslationsQuery>,
+    animations: web::Data<animations::Logic>,
+) -> HttpResponse {
+    match animations.translations(&query.language).await {
+        Ok(translations) => HttpResponse::Ok().json(translations),
+        Err(e) => HttpResponse::InternalServerError().json(json!({ "error": e.to_string() })),
+    }
+}
+
 #[derive(Debug, MultipartForm)]
 struct AnimationInstallForm {
     #[multipart(limit = "10MB")]
@@ -177,6 +191,7 @@ pub fn service() -> Scope {
         .service(turn_off)
         .service(discover)
         .service(list)
+        .service(translations)
         .service(install)
         .service(remove)
 }

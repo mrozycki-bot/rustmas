@@ -4,7 +4,8 @@ use std::path::Path;
 use log::warn;
 use rustmas_animator::{AnimationFactory, AnimationFactoryError, ControllerError};
 use webapi_model::{
-    Animation, Configuration, ListAnimationsResponse, ParameterValue, capture::AnimationReload,
+    Animation, AnimationTranslation, AnimationTranslationsResponse, Configuration,
+    ListAnimationsResponse, ParameterValue, capture::AnimationReload,
 };
 
 use crate::animations;
@@ -263,5 +264,45 @@ impl Logic {
                 .collect(),
             current_animation_id: controller.current_animation_id().await,
         })
+    }
+
+    /// The translations of the registered animations into the language closest to `language`,
+    /// read from their CRAB files. A file that cannot be read is left out.
+    pub async fn translations(
+        &self,
+        language: &str,
+    ) -> Result<AnimationTranslationsResponse, LogicError> {
+        let plugins: Vec<_> = self
+            .storage
+            .fetch_all()
+            .await
+            .map_err(|e| LogicError::InternalError(e.to_string()))?
+            .into_iter()
+            .map(|p| (p.animation_id, p.path))
+            .collect();
+        let language = language.to_owned();
+        let animations = tokio::task::spawn_blocking(move || {
+            plugins
+                .into_iter()
+                .filter_map(|(id, path)| {
+                    let mut translations = animation_wrapper::unwrap::translations_from_crab(&path)
+                        .inspect_err(|e| warn!("Cannot read the translations in {path:?}: {e}"))
+                        .ok()?;
+                    let available: Vec<String> = translations.keys().cloned().collect();
+                    let best = rustmas_i18n::best_match([&language], &available)?;
+                    let source = translations.remove(best)?;
+                    Some((
+                        id,
+                        AnimationTranslation {
+                            language: best.to_owned(),
+                            source,
+                        },
+                    ))
+                })
+                .collect()
+        })
+        .await
+        .map_err(|e| LogicError::InternalError(e.to_string()))?;
+        Ok(AnimationTranslationsResponse { animations })
     }
 }

@@ -4,16 +4,17 @@ use rustmas_webapi_client::Animation;
 use web_sys::HtmlInputElement;
 use yew::{Callback, Html, Properties, TargetCast, html};
 
-use crate::{icons, window};
+use crate::{i18n::use_t, icons, window};
 
-/// The chips, with the tags each one matches. `All` matches everything but the test animations.
+/// The chips (their messages), with the tags each one matches. `All` matches everything but the
+/// test animations.
 const FILTERS: [(&str, &[&str]); 6] = [
-    ("All", &[]),
-    ("Rainbow", &["rainbow"]),
-    ("3D", &["3d"]),
-    ("Audio & MIDI", &["audio", "midi"]),
-    ("Interactive", &["interactive"]),
-    ("Testing", &["testing"]),
+    ("filter-all", &[]),
+    ("filter-rainbow", &["rainbow"]),
+    ("filter-3d", &["3d"]),
+    ("filter-audio-midi", &["audio", "midi"]),
+    ("filter-interactive", &["interactive"]),
+    ("filter-testing", &["testing"]),
 ];
 
 fn is_test(animation: &Animation) -> bool {
@@ -47,6 +48,7 @@ pub struct AnimationPanelProps {
 pub fn animation_panel(props: &AnimationPanelProps) -> Html {
     let query = yew::use_state(String::new);
     let filter = yew::use_state(|| 0usize);
+    let t = use_t();
 
     let oninput = {
         let query = query.clone();
@@ -57,7 +59,7 @@ pub fn animation_panel(props: &AnimationPanelProps) -> Html {
 
     let count = props.animations.as_ref().map_or(0, Vec::len);
     let list = match &props.animations {
-        None => html! { <p class="note">{ "Loading animations…" }</p> },
+        None => html! { <p class="note">{ t.t("animations-loading") }</p> },
         Some(animations) => {
             let rows: Vec<_> = animations
                 .iter()
@@ -65,11 +67,10 @@ pub fn animation_panel(props: &AnimationPanelProps) -> Html {
                 .collect();
             if rows.is_empty() {
                 if query.trim().is_empty() {
-                    html! { <p class="note">{ "No animation here." }</p> }
+                    html! { <p class="note">{ t.t("animations-none") }</p> }
                 } else {
-                    html! {
-                        <p class="note">{ format!("No animation matches “{}”.", query.trim()) }</p>
-                    }
+                    let text = t.t_args("animations-no-match", &[("query", query.trim().into())]);
+                    html! { <p class="note">{ text }</p> }
                 }
             } else {
                 html! {
@@ -88,7 +89,7 @@ pub fn animation_panel(props: &AnimationPanelProps) -> Html {
                                         <span class={if on { "dot on" } else { "dot" }} aria-hidden="true"></span>
                                         <span class="name">{ &animation.name }</span>
                                         if is_test(animation) {
-                                            <span class="tag">{ "test" }</span>
+                                            <span class="tag">{ t.t("animations-test-tag") }</span>
                                         }
                                     </button>
                                 </li>
@@ -101,16 +102,18 @@ pub fn animation_panel(props: &AnimationPanelProps) -> Html {
     };
 
     html! {
-        <section class={format!("panel anims window {}", props.class)} aria-label="Animations">
-            { window::panel_tab("Animations") }
+        <section class={format!("panel anims window {}", props.class)}
+            aria-label={t.t("tab-animations")}>
+            { window::panel_tab(&t.t("tab-animations")) }
             <div class="panel-head">
                 <label class="search">
                     { icons::search() }
-                    <span class="sr-only">{ "Search animations" }</span>
-                    <input type="search" placeholder={format!("Search {count} animations")}
+                    <span class="sr-only">{ t.t("animations-search") }</span>
+                    <input type="search"
+                        placeholder={t.t_args("animations-search-placeholder", &[("count", count.into())])}
                         value={(*query).clone()} {oninput} />
                 </label>
-                <div class="chips" role="group" aria-label="Filter animations">
+                <div class="chips" role="group" aria-label={t.t("animations-filter")}>
                     { for FILTERS.iter().enumerate().map(|(i, (label, _))| {
                         let on = *filter == i;
                         let onclick = {
@@ -119,7 +122,7 @@ pub fn animation_panel(props: &AnimationPanelProps) -> Html {
                         };
                         html! {
                             <button type="button" class={if on { "chip on" } else { "chip" }}
-                                aria-pressed={on.to_string()} {onclick}>{ *label }</button>
+                                aria-pressed={on.to_string()} {onclick}>{ t.t(label) }</button>
                         }
                     }) }
                 </div>
