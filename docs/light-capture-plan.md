@@ -93,7 +93,7 @@ Math side: port `WithConfidence`, `mark_outliers_by_distance`, `normalize`, `mer
 - 3D: per view `outliers(pixel distance) -> normalize`; then
   `merge -> interpolate -> outliers(3D) -> interpolate -> extrapolate`. **Replaced on 2026-12-21**
   by `light-detection/src/tree.rs`, which finds wrong detections along the whole string and by
-  comparing the views (described at its top), so parity with the old code, here and in WP6, no
+  comparing the views, and takes out perspective (described at its top), so parity with the old code, here and in WP6, no
   longer applies to 3D positions.
 - 2D: `outliers -> normalize`; then `(x, -y, 0) -> interpolate -> extrapolate`.
 - Points CSV: `x,y,z`, no header, `-1,-1,-1` for unconfident points.

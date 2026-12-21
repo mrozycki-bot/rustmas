@@ -21,11 +21,12 @@ fn wrong_detections_hardly_move_the_lights() {
         let far = distances.iter().filter(|distance| **distance > 0.1).count();
         let far = far as f64 / distances.len() as f64;
         let median = quantile(&mut distances, 0.5);
-        // Measured: median 0.013 to 0.016 and up to 2% far. The old computation had 0.09 and 47%
-        // with a tenth of the detections wrong.
-        assert!(median < 0.025, "{strays} wrong: median {median}");
+        // Measured: median 0.011 to 0.013 and up to 0.5% far; without taking out perspective
+        // 0.013 to 0.016 and 2%. The old computation had 0.09 and 47% with a tenth of the
+        // detections wrong.
+        assert!(median < 0.02, "{strays} wrong: median {median}");
         assert!(
-            far < 0.04,
+            far < 0.01,
             "{strays} wrong: {far} of the lights are far off"
         );
     }
