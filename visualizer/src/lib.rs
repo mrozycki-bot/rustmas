@@ -1,5 +1,6 @@
 //! The 3D view of the lights in the WebUI: a spruce grown around the lights, on snow under a
-//! starry sky, drawn with WebGL2. See `docs/webui-redesign-plan.md`, sections 4.6 and 5.2–5.4.
+//! starry sky, drawn with WebGL2 as pixel art. See `docs/webui-redesign-plan.md`, sections 4.6
+//! and 5.2–5.4, and section 9 for the pixel-art look.
 //!
 //! [`Visualizer`] runs its own `requestAnimationFrame` loop on a canvas and listens to the
 //! backend's frames; the page drives the camera through its methods.
@@ -27,8 +28,10 @@ use tree::Tree;
 pub struct Options {
     /// Scales the number of needles: 1 on desktop, about 0.5 on phones.
     pub density: f32,
-    /// The highest device pixel ratio drawn at.
-    pub dpr_max: f32,
+    /// CSS pixels per pixel of the picture, which is pixel art: drawn at this fraction of the
+    /// canvas's CSS size and enlarged without smoothing (the page sets
+    /// `image-rendering: pixelated` on the canvas).
+    pub pixel_size: f32,
     /// No auto-rotate, falling snow or easing.
     pub reduced_motion: bool,
 }
@@ -37,7 +40,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             density: 1.0,
-            dpr_max: 2.0,
+            pixel_size: 2.0,
             reduced_motion: false,
         }
     }
@@ -68,7 +71,6 @@ struct State {
     sky_stale: bool,
     redraw: bool,
     size: (u32, u32),
-    dpr: f32,
     options: Options,
     last_time: Option<f64>,
     time: f32,
@@ -113,21 +115,19 @@ impl State {
 
     /// Follows the canvas's CSS size; whether it changed.
     fn fit(&mut self) -> bool {
-        let dpr = web_sys::window()
-            .map(|w| w.device_pixel_ratio() as f32)
-            .unwrap_or(1.0)
-            .min(self.options.dpr_max)
-            .max(0.5);
+        let scale = 1.0 / self.options.pixel_size.max(1.0);
         let css = (
             self.canvas.client_width().max(1) as f32,
             self.canvas.client_height().max(1) as f32,
         );
-        let size = ((css.0 * dpr).round() as u32, (css.1 * dpr).round() as u32);
-        if size == self.size && dpr == self.dpr {
+        let size = (
+            ((css.0 * scale).round() as u32).max(1),
+            ((css.1 * scale).round() as u32).max(1),
+        );
+        if size == self.size {
             return false;
         }
         self.size = size;
-        self.dpr = dpr;
         self.canvas.set_width(size.0);
         self.canvas.set_height(size.1);
         self.camera.set_aspect(css.0 / css.1);
@@ -187,7 +187,6 @@ impl State {
                 self.size.0,
                 self.size.1,
                 (ground as f64 - 0.01) * h as f64,
-                self.dpr as f64,
             );
             if painted.is_some() {
                 renderer.set_sky(&self.sky);
@@ -200,7 +199,6 @@ impl State {
             width: self.size.0,
             height: self.size.1,
             px_per_unit: self.camera.pixels_per_unit(h),
-            dpr: self.dpr,
             frame,
             ground: (ground - 0.01) * h,
             tree_center: (tx * w, ty * h),
@@ -255,7 +253,6 @@ impl Visualizer {
             sky_stale: true,
             redraw: true,
             size: (0, 0),
-            dpr: 1.0,
             options,
             last_time: None,
             time: 0.0,

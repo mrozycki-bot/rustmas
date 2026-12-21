@@ -9,6 +9,7 @@ use yew::{Callback, Html, Properties, UseReducerHandle, html};
 use crate::{
     controls::{Debouncer, ParameterControl},
     state::{Action, AppState, Ops},
+    window,
 };
 
 #[derive(Properties, PartialEq)]
@@ -149,11 +150,11 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
     });
 
     html! {
-        <section class={format!("panel params glass {}", props.class)}
+        <section class={format!("panel params window {}", props.class)}
             aria-label="Animation parameters">
+            { window::panel_tab("Parameters") }
             <div class="params-head">
                 <div>
-                    <div class="overline">{ "Parameters" }</div>
                     <h2 class="display-heading">{ name.unwrap_or_else(|| "Lights off".into()) }</h2>
                 </div>
                 if state.dirty {

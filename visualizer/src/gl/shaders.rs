@@ -1,4 +1,6 @@
-//! GLSL ES 3.00 shaders of the draw passes.
+//! GLSL ES 3.00 shaders of the draw passes. The picture is pixel art: it is drawn at a fraction
+//! of the CSS resolution and enlarged without smoothing, the ground and the tree are dithered to a
+//! small palette, and lights and snowflakes are clusters of whole pixels.
 
 /// Reads the colour of a light from the light texture (one texel per light).
 const LED_FETCH: &str = r#"
@@ -7,6 +9,20 @@ uniform int u_led_width;
 vec3 led(uint i) {
     int index = int(i);
     return texelFetch(u_leds, ivec2(index % u_led_width, index / u_led_width), 0).rgb;
+}
+"#;
+
+/// Ordered (Bayer 4×4) dithering to a few levels per channel: the pixel-art palette.
+const DITHER: &str = r#"
+const float BAYER[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0,
+    3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+// In a gamma of 2 rather than linearly, so that dark colours (most of the tree) keep their
+// shades.
+vec3 dither(vec3 c, float levels) {
+    ivec2 p = ivec2(gl_FragCoord.xy) & 3;
+    float b = (BAYER[p.y * 4 + p.x] + 0.5) / 16.0;
+    vec3 q = floor(sqrt(clamp(c, 0.0, 1.0)) * (levels - 1.0) + b) / (levels - 1.0);
+    return q * q;
 }
 "#;
 
@@ -19,7 +35,9 @@ void main() {
 }
 "#;
 
-pub const BACKGROUND_FS: &str = r#"#version 300 es
+pub fn background_fs() -> String {
+    format!(
+        r#"#version 300 es
 precision highp float;
 in vec2 v_uv;
 uniform sampler2D u_sky;
@@ -28,33 +46,40 @@ uniform float u_ground;   // the ground's edge under the tree, pixels from the t
 uniform vec2 u_tree;      // centre of the tree, pixels from the top left
 uniform float u_tree_px;  // height of the tree, pixels
 uniform vec3 u_average;   // average colour of the lights
+{DITHER}
 out vec4 o_color;
 
-void main() {
+void main() {{
     vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
-    vec2 px = uv * u_size;
-    vec3 color = texture(u_sky, uv).rgb;
+    vec2 px = floor(uv * u_size);
+    vec3 color = texelFetch(u_sky, ivec2(px), 0).rgb;
     float h = u_size.y;
-    float u = uv.x;
-    float edge = u_ground + sin(u * 11.0) * h * 0.008 + sin(u * 27.0 + 1.0) * h * 0.004
-        + pow(u - 0.5, 2.0) * h * 0.05;
-    float ground = smoothstep(edge - 1.0, edge + 1.0, px.y);
-    float t = clamp((px.y - edge + 10.0) / max(1.0, h - edge + 10.0), 0.0, 1.0);
-    vec3 snow = t < 0.18
-        ? mix(vec3(0.663, 0.722, 0.871), vec3(0.420, 0.478, 0.659), t / 0.18)
-        : mix(vec3(0.420, 0.478, 0.659), vec3(0.102, 0.129, 0.275), (t - 0.18) / 0.82);
-    color = mix(color, snow, ground);
-
-    vec3 glow = min(vec3(1.0), u_average * 1.6);
-    // A pool of the lights' colour on the snow under the tree.
-    vec2 q = (px - vec2(u_tree.x, u_ground + h * 0.03)) / vec2(u_tree_px * 0.7, u_tree_px * 0.7 * 0.32);
-    color += glow * 0.55 * max(0.0, 1.0 - length(q)) * ground;
-    // A faint halo behind the tree.
-    float r = length(px - u_tree) / (u_tree_px * 0.92);
-    color += glow * 0.16 * max(0.0, 1.0 - r);
-    o_color = vec4(color, 1.0);
+    // The snow's edge, in steps of four pixels.
+    float u = floor(px.x / 4.0) * 4.0 / u_size.x;
+    float edge = floor(u_ground + sin(u * 11.0) * h * 0.006 + pow(u - 0.5, 2.0) * h * 0.05);
+    if (px.y >= edge) {{
+        // Bands of snow, a white top row, darker towards the bottom.
+        float t = clamp((px.y - edge - 1.0) / max(1.0, h - edge), 0.0, 1.0);
+        float band = floor(t * 6.0) / 5.0;
+        color = px.y < edge + 1.0 ? vec3(1.0)
+            : mix(vec3(0.839, 0.886, 0.965), vec3(0.275, 0.337, 0.549), band);
+        // A stepped pool of the lights' colour under the tree.
+        // Tinted towards the lights' hue rather than brightened: the snow is light already.
+        float m = max(u_average.r, max(u_average.g, u_average.b));
+        vec3 hue = m > 0.001 ? u_average / m : vec3(0.0);
+        vec2 q = (px - vec2(u_tree.x, edge + h * 0.015)) / vec2(u_tree_px * 0.55, u_tree_px * 0.05);
+        float pool = ceil(max(0.0, 1.0 - max(abs(q.x), abs(q.y))) * 2.0) / 2.0;
+        color = mix(color, color * mix(vec3(0.75), hue, 0.6), pool * min(1.0, m * 3.0) * 0.6);
+    }} else {{
+        // A faint halo behind the tree.
+        float r = length(px - u_tree) / (u_tree_px * 0.92);
+        color += min(vec3(1.0), u_average * 1.6) * 0.12 * max(0.0, 1.0 - r);
+    }}
+    o_color = vec4(dither(color, 9.0), 1.0);
+}}
+"#
+    )
 }
-"#;
 
 pub fn tree_vs() -> String {
     format!(
@@ -118,14 +143,19 @@ void main() {{
     )
 }
 
-pub const COLOR_FS: &str = r#"#version 300 es
+pub fn color_fs() -> String {
+    format!(
+        r#"#version 300 es
 precision highp float;
 in vec3 v_color;
+{DITHER}
 out vec4 o_color;
-void main() {
-    o_color = vec4(v_color, 1.0);
+void main() {{
+    o_color = vec4(dither(v_color, 12.0), 1.0);
+}}
+"#
+    )
 }
-"#;
 
 pub fn lights_vs() -> String {
     format!(
@@ -135,14 +165,13 @@ precision highp int;
 layout(location = 0) in vec3 a_position;
 uniform mat4 u_view_proj;
 uniform vec2 u_viewport;
-uniform float u_px_per_unit;
-uniform float u_min_px;
-uniform float u_radius;   // world units
-uniform float u_scale;
 {LED_FETCH}
-out vec3 v_hue;
-out float v_strength;
-out vec2 v_uv;
+flat out vec3 v_hue;
+flat out float v_strength;
+flat out vec2 v_center;
+
+// Half the size of a light's quad, pixels: the cluster reaches three pixels from its centre.
+const float HALF = 4.0;
 
 void main() {{
     vec3 color = led(uint(gl_InstanceID));
@@ -153,34 +182,43 @@ void main() {{
     }}
     vec2 corner = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
     vec4 c = u_view_proj * vec4(a_position, 1.0);
-    float radius = max(u_min_px, u_radius * u_px_per_unit / c.w) * u_scale;
+    v_center = floor((c.xy / c.w * 0.5 + 0.5) * u_viewport);
     // Not hidden by the twig it sits on.
     c.z -= 0.004 * c.w;
-    c.xy += corner * radius * 2.0 / u_viewport * c.w;
+    c.xy += corner * HALF * 2.0 / u_viewport * c.w;
     gl_Position = c;
     v_hue = color / m;
-    v_strength = min(1.0, m);
-    v_uv = corner;
+    v_strength = min(1.0, (0.25 + m) * 1.1);
 }}
 "#
     )
 }
 
+/// A light as a cluster of pixels: a 3×3 core with a white highlight, a seven-pixel cross and a
+/// faint 5×5 square around it.
 pub const LIGHTS_FS: &str = r#"#version 300 es
 precision highp float;
-in vec3 v_hue;
-in float v_strength;
-in vec2 v_uv;
-uniform float u_alpha;
+flat in vec3 v_hue;
+flat in float v_strength;
+flat in vec2 v_center;
 out vec4 o_color;
 void main() {
-    float r = length(v_uv);
-    if (r > 1.0) discard;
-    vec3 core = mix(vec3(1.0), v_hue, 0.35);
-    float core_a = 1.0 - smoothstep(0.05, 0.17, r);
-    float halo = 0.85 * exp(-r * r * 22.0) + 0.22 * exp(-r * r * 6.0) + 0.06 * (1.0 - r);
-    vec3 color = core * core_a + v_hue * halo * (1.0 - core_a);
-    o_color = vec4(color * v_strength * u_alpha, 1.0);
+    ivec2 d = ivec2(floor(gl_FragCoord.xy) - v_center);
+    int ax = abs(d.x);
+    int ay = abs(d.y);
+    vec3 color = v_hue;
+    float a;
+    if (ax <= 1 && ay <= 1) {
+        a = 1.0;
+        if (d.x == -1 && d.y == 1 && v_strength > 0.6) color = vec3(1.0);
+    } else if ((ay == 0 && ax <= 3) || (ax == 0 && ay <= 3)) {
+        a = 0.55;
+    } else if (ax <= 2 && ay <= 2) {
+        a = 0.3;
+    } else {
+        discard;
+    }
+    o_color = vec4(color * a * v_strength, 1.0);
 }
 "#;
 
@@ -200,7 +238,8 @@ void main() {
     vec3 p = u_box_min + vec3(a_flake.x + sway, y, a_flake.z) * u_box_size;
     vec4 c = u_view_proj * vec4(p, 1.0);
     gl_Position = c;
-    gl_PointSize = clamp(u_px * (0.6 + fract(a_flake.w * 13.0) * 1.6) / c.w, 1.0, 8.0);
+    // One or two pixels: square flakes.
+    gl_PointSize = clamp(floor(u_px * (0.6 + fract(a_flake.w * 13.0) * 1.6) / c.w), 1.0, 2.0);
     v_alpha = (0.35 + 0.45 * fract(a_flake.w * 3.0)) * smoothstep(0.0, 0.08, y) * smoothstep(1.0, 0.9, y);
 }
 "#;
@@ -210,7 +249,7 @@ precision highp float;
 in float v_alpha;
 out vec4 o_color;
 void main() {
-    float a = (1.0 - smoothstep(0.35, 1.0, length(gl_PointCoord * 2.0 - 1.0))) * v_alpha;
-    o_color = vec4(vec3(0.9, 0.93, 1.0) * a, a);
+    float a = v_alpha > 0.55 ? 1.0 : 0.6;
+    o_color = vec4(vec3(1.0) * a, a);
 }
 "#;

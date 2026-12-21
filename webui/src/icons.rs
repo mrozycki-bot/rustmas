@@ -14,9 +14,9 @@ fn stroke(size: u32, width: &'static str, paths: Html) -> Html {
 
 pub fn star() -> Html {
     html! {
-        <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path d="M12 1.5l1.9 7.3 7.6 1.2-7.6 1.6L12 22.5l-1.9-10.9L2.5 10l7.6-1.2z"
-                fill="#f3c66b" />
+        <svg width="22" height="22" viewBox="0 0 11 11" aria-hidden="true" focusable="false"
+            shape-rendering="crispEdges">
+            <path d="M5 0h1v3H5zM5 8h1v3H5zM0 5h3v1H0zM8 5h3v1H8zM4 4h3v3H4z" fill="#ffcb00" />
         </svg>
     }
 }
@@ -44,7 +44,7 @@ pub fn gear() -> Html {
 
 pub fn search() -> Html {
     html! {
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b9bfd8"
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#444"
             stroke-width="2.2" stroke-linecap="round" aria-hidden="true" focusable="false">
             <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
         </svg>
@@ -64,10 +64,6 @@ pub fn sliders() -> Html {
             </>
         },
     )
-}
-
-pub fn chevron_down() -> Html {
-    stroke(20, "2.2", html! { <path d="M6 9l6 6 6-6" /> })
 }
 
 pub fn chevron_left() -> Html {
@@ -92,7 +88,7 @@ pub fn plus() -> Html {
 
 pub fn upload() -> Html {
     html! {
-        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#f3c66b"
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#111"
             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
             focusable="false">
             <path d="M12 16V4M7 9l5-5 5 5" />

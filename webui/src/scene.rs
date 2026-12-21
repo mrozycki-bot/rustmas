@@ -288,8 +288,9 @@ mod visualizer_scene {
                             return;
                         }
                         let options = Options {
-                            density: if phone { 0.5 } else { 1.0 },
-                            dpr_max: if phone { 2.0 } else { 1.5 },
+                            // The picture is drawn at half the CSS size: fewer needles do.
+                            density: if phone { 0.3 } else { 0.45 },
+                            pixel_size: 2.0,
                             reduced_motion: prefers_reduced_motion(),
                         };
                         match Visualizer::new(canvas, points, api.frames(), options) {

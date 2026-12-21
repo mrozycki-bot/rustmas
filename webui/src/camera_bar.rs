@@ -5,6 +5,7 @@ use yew::{Callback, Html, Properties, html};
 use crate::{
     icons,
     scene::{SceneHandle, View},
+    window,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,7 +58,8 @@ pub fn camera_bar(props: &CameraBarProps) -> Html {
     };
 
     html! {
-        <section class={format!("dock glass {}", props.class)} aria-label="Camera">
+        <section class={format!("dock window {}", props.class)} aria-label="Camera">
+            { window::panel_tab("Camera") }
             <div class="grp">
                 <span class="grp-title phone-only">{ "Camera view" }</span>
                 { for View::ALL.iter().map(|(v, label, key)| html! {

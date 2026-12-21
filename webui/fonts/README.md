@@ -5,9 +5,9 @@ License 1.1 (the `OFL-*.txt` files next to them).
 
 | Files | Font | Source |
 |---|---|---|
-| `KaushanScript-latin.woff2`, `KaushanScript-latin-ext.woff2` | Kaushan Script 400 (the "Rustmas" wordmark and headings) | Google Fonts, v19 |
-| `Nunito-latin.woff2`, `Nunito-latin-ext.woff2` | Nunito, variable weight 400–800 (everything else) | Google Fonts, v32 |
+| `Silkscreen-Regular-latin.woff2`, `Silkscreen-Regular-latin-ext.woff2`, `Silkscreen-Bold-latin.woff2`, `Silkscreen-Bold-latin-ext.woff2` | Silkscreen 400 and 700 (the "Rustmas" wordmark and headings) | Google Fonts, v6 |
+| `PixelifySans-latin.woff2`, `PixelifySans-latin-ext.woff2` | Pixelify Sans, variable weight 400–700 (everything else) | Google Fonts, v3 |
 
 The files are Google Fonts' Latin and Latin Extended subsets, as served by
-`fonts.googleapis.com/css2?family=Kaushan+Script&family=Nunito:wght@400..800`; the
-`unicode-range` of each is in `style_dark.css`.
+`fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Pixelify+Sans:wght@400..700`;
+the `unicode-range` of each is in `style.css`.

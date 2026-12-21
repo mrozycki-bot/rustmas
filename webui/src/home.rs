@@ -14,6 +14,7 @@ use crate::{
     scene::{Focus, Scene, SceneHandle, prefers_reduced_motion, use_view_shortcuts},
     settings::Settings,
     state::{Action, AppState, Ops},
+    window,
 };
 
 /// The width at and under which the phone layout is used (same as the stylesheet's).
@@ -236,7 +237,7 @@ pub fn home(props: &HomeProps) -> Html {
                     { icons::star() }
                     <h1 class="wordmark">{ "Rustmas" }</h1>
                 </div>
-                <div class="now-playing glass desktop-only" aria-live="polite">
+                <div class="now-playing window desktop-only" aria-live="polite">
                     <span class={status_dot} aria-hidden="true"></span>
                     if let Some(name) = &name {
                         <span class="label">{ "Now playing" }</span>
@@ -246,12 +247,12 @@ pub fn home(props: &HomeProps) -> Html {
                     }
                 </div>
                 <div class="top-actions">
-                    <button type="button" class={if lights_on { "btn glass" } else { "btn glass on" }}
+                    <button type="button" class={if lights_on { "btn" } else { "btn on" }}
                         aria-label="Turn the lights off" title="Turn the lights off"
                         onclick={turn_off}>
                         { icons::power() }<span class="desktop-only">{ "Off" }</span>
                     </button>
-                    <button type="button" class={if on_settings { "btn glass on" } else { "btn glass" }}
+                    <button type="button" class={if on_settings { "btn on" } else { "btn" }}
                         aria-label="Settings" aria-pressed={on_settings.to_string()}
                         onclick={toggle_settings}>
                         { icons::gear() }<span class="desktop-only">{ "Settings" }</span>
@@ -264,7 +265,7 @@ pub fn home(props: &HomeProps) -> Html {
             } else {
                 if !*sheet_open {
                     <div class="controls-bar">
-                        <div class="current glass">
+                        <div class="current window">
                             <span class={status_dot} aria-hidden="true"></span>
                             <span class="name">{ name.clone().unwrap_or_else(|| "Lights off".into()) }</span>
                         </div>
@@ -273,7 +274,10 @@ pub fn home(props: &HomeProps) -> Html {
                         </button>
                     </div>
                 }
-                <div class={if *sheet_open { "sheet glass open" } else { "sheet glass" }}>
+                <div class={if *sheet_open { "sheet window open" } else { "sheet window" }}>
+                    <div class="phone-only">
+                        { window::tab("Controls", Some((close_sheet, "Hide controls"))) }
+                    </div>
                     <div class="sheet-tabs">
                         <div class="segmented" role="tablist" aria-label="Controls">
                             { for [(Tab::Animations, "Animations"), (Tab::Parameters, "Parameters"),
@@ -291,8 +295,6 @@ pub fn home(props: &HomeProps) -> Html {
                                 }
                             }) }
                         </div>
-                        <button type="button" class="btn ico plain" aria-label="Hide controls"
-                            onclick={close_sheet}>{ icons::chevron_down() }</button>
                     </div>
                     <AnimationPanel animations={state.animations.clone()}
                         current={state.current.clone()} {on_pick}

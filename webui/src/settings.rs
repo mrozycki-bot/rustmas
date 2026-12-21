@@ -3,7 +3,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use rustmas_webapi_client::{Configuration, ParameterValue, RustmasApiClient};
-use web_sys::{DragEvent, FormData, HtmlFormElement, HtmlInputElement};
+use web_sys::{DragEvent, FormData, HtmlFormElement, HtmlInputElement, MouseEvent};
 use yew::{Callback, Html, Properties, UseReducerHandle, html};
 use yew_router::prelude::{Navigator, Routable, use_navigator};
 
@@ -13,6 +13,7 @@ use crate::{
     icons,
     notify::use_notifier,
     state::{Action, AppState},
+    window,
 };
 
 const SECTIONS: [(&str, &str); 2] = [("events", "Events"), ("animations", "Animations")];
@@ -51,12 +52,17 @@ fn route_link(
 #[yew::function_component(Settings)]
 pub fn settings(props: &SettingsProps) -> Html {
     let navigator = use_navigator().expect("a router");
+    let close = {
+        let navigator = navigator.clone();
+        Callback::from(move |_: MouseEvent| navigator.push(&Route::Home))
+    };
     html! {
-        <div class="settings glass">
+        <div class="settings window">
+            { window::tab("Settings", Some((close, "Close settings"))) }
             <nav class="snav" aria-label="Settings sections">
                 { route_link(&navigator, Route::Home, "btn plain back", false,
                     html! { <>{ icons::chevron_left() }{ "Back" }</> }) }
-                <h2 class="display-heading desktop-only">{ "Settings" }</h2>
+                <h2 class="sr-only">{ "Settings" }</h2>
                 { for SECTIONS.iter().map(|(id, label)| {
                     let on = props.section == *id;
                     route_link(&navigator, Route::Settings { section: id.to_string() },

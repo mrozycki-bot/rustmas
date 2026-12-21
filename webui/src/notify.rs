@@ -128,17 +128,17 @@ pub fn notifications(props: &NotificationsProps) -> Html {
             <div class="toasts">
                 { for notices.shown.iter().map(|(id, notice)| match notice {
                     Notice::Info(text) => html! {
-                        <div key={*id} role="status" class="toast glass">{ text }</div>
+                        <div key={*id} role="status" class="toast window">{ text }</div>
                     },
                     Notice::Error(text) => html! {
-                        <div key={*id} role="alert" class="toast error glass">
+                        <div key={*id} role="alert" class="toast error window">
                             <span>{ text }</span>
                             <button type="button" class="btn ico plain" aria-label="Dismiss"
                                 onclick={dismiss(*id)}>{ icons::close() }</button>
                         </div>
                     },
                     Notice::Reserved(text) => html! {
-                        <div key={*id} role="alert" class="toast reserved glass">
+                        <div key={*id} role="alert" class="toast reserved window">
                             <span>
                                 { "The lights are in use by a capture session" }<br />
                                 <span class="detail">{ text }</span>

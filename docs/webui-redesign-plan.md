@@ -481,3 +481,52 @@ of the WebUI with the visualizer is 7.4 MB of wasm (89 MB with Bevy); a release 
 Not checked: reduced motion in a browser (the camera's handling is unit tested), uploading a
 `.crab` file through the drop zone, the CI workflow's system libraries without Bevy (still
 installed), the Nix and Docker builds, a real phone, real lights, a Pi serving the WebUI.
+
+## 9. The BeOS pixel look (2026-12-21)
+
+The owner chose the "BeOS pixel" theme from the theme mockups (the canvas's "Theme ideas" page)
+to **replace** the winter-night look. The layout, behaviour and API of sections 4.2–4.6 and 5 are
+unchanged; only the look is. Where sections 4.1 and 5.4 describe colours, fonts, glass panels or
+glowing bulbs, this section wins.
+
+**Windows** (`webui/style.css`, which replaces `style_dark.css`; `webui/src/window.rs`):
+
+- Each panel is a grey (`#dcdcdc`) window with a 1 px frame, a bevel lit from the top left
+  (`--raised`; pressed things use `--sunken`) and a hard 3 px drop shadow. On top of it, at its
+  left, sits the yellow (`#ffcb00`) BeOS title tab with the window's name: Animations,
+  Parameters, Camera, Settings; on a phone the controls sheet has one tab, "Controls". The panels'
+  own tabs are desktop-only (`window::panel_tab`).
+- Windows that can close have a close box in their tab, a real button with a 44 px touch area:
+  the phone's controls sheet (it replaces the chevron) and Settings (it goes back to the tree).
+  The others have none. The CSS class of a window is `window` (it was `glass`).
+- Buttons are bevelled grey; the default button (`btn gold`) is yellow with a 2 px black outline;
+  a button that is on, a selected row or tab is pale blue (`#c8d4f0`) with dark blue text and, for
+  rows, a dotted outline. Fields and the search box are sunken white. Every corner is square,
+  including the list's dots. Focus rings are blue (`#2f5fb8`), as are sliders.
+- The wordmark is Silkscreen 700 in yellow with a hard black shadow, beside a pixel sparkle;
+  headings are Silkscreen, everything else Pixelify Sans, both bundled (`webui/fonts/README.md`).
+- The keys F, R, B, L are no longer printed in the camera bar (they are in the buttons' titles),
+  so that it stays on one line between the panels.
+
+**Scene** (`visualizer`):
+
+- The picture is drawn at half the CSS size (`Options::pixel_size`, 2 CSS pixels per pixel; it
+  replaces `dpr_max`) without antialiasing, and the page enlarges the canvas with
+  `image-rendering: pixelated`. The WebUI uses needle densities of 0.45 (desktop) and 0.3 (phone).
+- The sky (`sky.rs`) is pixel art: nine hard bands from `#080c28` to `#30468c`, single-pixel
+  stars, seven five-pixel sparkles, a moon with two craters (at 68 % of the width, between the
+  tree and the parameters on a desktop) and two layers of stepped hills. Textures use `NEAREST`.
+- The snow (`background_fs`) has a stepped edge (four-pixel steps), a white top row and six bands
+  getting darker; under the tree, a stepped pool tints the snow towards the lights' hue.
+- The ground and the tree are dithered (`DITHER` in `gl/shaders.rs`: ordered Bayer 4×4, in a
+  gamma of 2 so that the dark tree keeps its shades) to 9 and 12 levels per channel.
+- Each light is a cluster of whole pixels (`LIGHTS_FS`): a 3×3 core with a white highlight on
+  brighter lights, a seven-pixel cross at 55 % and a 5×5 square at 30 %, added to the picture.
+  There is no wider glow pass any more. Snowflakes are squares of one or two pixels.
+
+Checked in the built-in browser against the owner's running `rustmas-webapi` (`lights: []`) and
+`trunk serve --features local,visualizer`: the desktop (1440×900) with Rainbow Spiral and the
+manual sweep test, the phone (390×844) with the controls sheet and its close box, settings on both
+with Settings' close box. `cargo fmt`, `just clippy-webui`, clippy and the tests of the
+visualizer pass. Not measured: frame times and the release wasm size with the new look; not
+checked: Firefox and Safari (`image-rendering: pixelated`, the variable pixel font), a real phone.

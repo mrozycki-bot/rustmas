@@ -4,7 +4,7 @@ use rustmas_webapi_client::Animation;
 use web_sys::HtmlInputElement;
 use yew::{Callback, Html, Properties, TargetCast, html};
 
-use crate::icons;
+use crate::{icons, window};
 
 /// The chips, with the tags each one matches. `All` matches everything but the test animations.
 const FILTERS: [(&str, &[&str]); 6] = [
@@ -101,9 +101,9 @@ pub fn animation_panel(props: &AnimationPanelProps) -> Html {
     };
 
     html! {
-        <section class={format!("panel anims glass {}", props.class)} aria-label="Animations">
+        <section class={format!("panel anims window {}", props.class)} aria-label="Animations">
+            { window::panel_tab("Animations") }
             <div class="panel-head">
-                <h2 class="display-heading desktop-only">{ "Animations" }</h2>
                 <label class="search">
                     { icons::search() }
                     <span class="sr-only">{ "Search animations" }</span>

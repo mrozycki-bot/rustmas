@@ -98,7 +98,8 @@ fn program(gl: &Gl, vs: &str, fs: &str) -> Result<WebGlProgram, String> {
 pub fn context(canvas: &HtmlCanvasElement) -> Option<Gl> {
     let options = js_sys::Object::new();
     let set = |k: &str, v: JsValue| js_sys::Reflect::set(&options, &k.into(), &v);
-    let _ = set("antialias", true.into());
+    // Pixel art: hard edges, enlarged without smoothing by the page.
+    let _ = set("antialias", false.into());
     let _ = set("alpha", false.into());
     let _ = set("powerPreference", "high-performance".into());
     canvas
@@ -115,7 +116,6 @@ pub struct FrameParams {
     pub width: u32,
     pub height: u32,
     pub px_per_unit: f32,
-    pub dpr: f32,
     pub frame: TreeFrame,
     /// Pixels from the top of the ground's edge under the tree.
     pub ground: f32,
@@ -149,8 +149,8 @@ pub struct Renderer {
 
 impl Renderer {
     pub fn new(gl: Gl) -> Result<Self, String> {
-        let background = program(&gl, shaders::BACKGROUND_VS, shaders::BACKGROUND_FS)?;
-        let tree = program(&gl, &shaders::tree_vs(), shaders::COLOR_FS)?;
+        let background = program(&gl, shaders::BACKGROUND_VS, &shaders::background_fs())?;
+        let tree = program(&gl, &shaders::tree_vs(), &shaders::color_fs())?;
         let lights = program(&gl, &shaders::lights_vs(), shaders::LIGHTS_FS)?;
         let snow = program(&gl, shaders::SNOW_VS, shaders::SNOW_FS)?;
         let vao = || {
@@ -211,11 +211,7 @@ impl Renderer {
         let sky_texture = texture()?;
         for t in [&led_texture, &sky_texture] {
             gl.bind_texture(Gl::TEXTURE_2D, Some(t));
-            let filter = if std::ptr::eq(t, &led_texture) {
-                Gl::NEAREST
-            } else {
-                Gl::LINEAR
-            } as i32;
+            let filter = Gl::NEAREST as i32;
             gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MIN_FILTER, filter);
             gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MAG_FILTER, filter);
             gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE as i32);
@@ -369,7 +365,7 @@ impl Renderer {
         gl.use_program(Some(&self.tree));
         self.set_common(&self.tree, p);
         let u = |name| self.uniform_location(&self.tree, name);
-        gl.uniform1f(u("u_min_px").as_ref(), 0.9 * p.dpr.max(1.0));
+        gl.uniform1f(u("u_min_px").as_ref(), 0.9);
         let axis = p.frame;
         gl.uniform3f(
             u("u_axis").as_ref(),
@@ -382,21 +378,14 @@ impl Renderer {
         gl.bind_vertex_array(Some(&self.tree_vao));
         gl.draw_arrays_instanced(Gl::TRIANGLE_STRIP, 0, 4, self.tree_count);
 
-        // The lights: a wide faint glow, then the bulbs.
+        // The lights, as clusters of pixels.
         gl.enable(Gl::BLEND);
         gl.blend_func(Gl::ONE, Gl::ONE);
         gl.depth_mask(false);
         gl.use_program(Some(&self.lights));
         self.set_common(&self.lights, p);
-        let u = |name| self.uniform_location(&self.lights, name);
-        gl.uniform1f(u("u_min_px").as_ref(), 2.5 * p.dpr.max(1.0));
-        gl.uniform1f(u("u_radius").as_ref(), 0.028 * p.frame.height);
         gl.bind_vertex_array(Some(&self.lights_vao));
-        for (scale, alpha) in [(3.2, 0.09), (1.0, 1.0)] {
-            gl.uniform1f(u("u_scale").as_ref(), scale);
-            gl.uniform1f(u("u_alpha").as_ref(), alpha);
-            gl.draw_arrays_instanced(Gl::TRIANGLE_STRIP, 0, 4, self.lights_count);
-        }
+        gl.draw_arrays_instanced(Gl::TRIANGLE_STRIP, 0, 4, self.lights_count);
 
         // Falling snow.
         if p.snow {

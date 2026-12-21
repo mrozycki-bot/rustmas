@@ -8,6 +8,7 @@ mod parameters;
 mod scene;
 mod settings;
 mod state;
+mod window;
 
 use std::error::Error;
 
