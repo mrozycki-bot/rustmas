@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rustmas — lights on a winter night</title>
+<script src="./support.js"></script>
+<script src="/_blob/0e430744a89a52df2298386634929f12"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Kaushan+Script&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#04081d}
+.rx{container-type:inline-size;font-family:Nunito,system-ui,sans-serif;color:#f6ecd6;font-size:15px;line-height:1.4}
+.rx *{box-sizing:border-box}.rx button,.rx input,.rx select{font:inherit;color:inherit}
+.glass{background:rgba(8,13,38,.76);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(243,198,107,.2);border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid rgba(243,198,107,.3);background:rgba(255,255,255,.04);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-weight:700;white-space:nowrap}
+.btn:hover{background:rgba(243,198,107,.14)}.btn:focus-visible,.item:focus-visible,.chip:focus-visible{outline:2px solid #f3c66b;outline-offset:2px}
+.btn.gold{background:#f3c66b;color:#1b1406;border-color:#f3c66b}.btn.gold:hover{background:#ffd98a}.btn.ico{width:44px;padding:0}.btn.on{background:rgba(243,198,107,.2);border-color:#f3c66b;color:#ffe1a0}
+.item{width:100%;min-height:44px;display:flex;align-items:center;gap:12px;padding:0 12px;border:0;border-radius:12px;background:none;cursor:pointer;text-align:left;font-weight:600}
+.item:hover{background:rgba(255,255,255,.06)}.item.sel{background:rgba(243,198,107,.15);color:#ffe1a0}
+.chip{min-height:32px;padding:0 12px;border-radius:999px;border:1px solid rgba(243,198,107,.25);background:none;cursor:pointer;font-size:13px;font-weight:700;color:#c9cee6}.chip.on{background:#f3c66b;color:#1b1406;border-color:#f3c66b}
+.rx input[type=range]{width:100%;accent-color:#f3c66b;height:28px}
+.sheet{display:contents}.mtabs,.mfab,.monly{display:none}
+.panel{position:absolute;top:92px;bottom:24px;display:flex;flex-direction:column;min-height:0}.anims{left:24px;width:300px}.params{right:24px;width:348px}
+.dock{position:absolute;left:50%;bottom:24px;transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:8px}
+.scroll{overflow-y:auto;min-height:0;flex:1;scrollbar-width:thin;scrollbar-color:rgba(243,198,107,.3) transparent}
+.settings{position:absolute;top:92px;bottom:24px;left:50%;transform:translateX(-50%);width:min(980px,calc(100% - 48px));display:flex;overflow:hidden}
+@container (max-width: 900px){
+.top{padding:14px 16px!important}.honly{display:none!important}.monly{display:flex}.mfab{display:flex}
+.sheet{display:none;position:absolute;left:0;right:0;bottom:0;height:66%;flex-direction:column;border-radius:24px 24px 0 0;border-bottom:0}.sheet.open{display:flex}
+.panel,.dock{position:static;transform:none;width:auto;flex:1;min-height:0;display:none;border:0;border-radius:0;background:none;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.panel.m-show{display:flex}.dock.m-show{display:flex;flex-direction:column;align-items:stretch;padding:8px 20px 24px;gap:16px}.dock .grp{flex-wrap:wrap}.mtabs{display:flex}
+.settings{left:0;right:0;bottom:0;top:72px;transform:none;width:auto;flex-direction:column;border-radius:24px 24px 0 0}.snav{flex-direction:row!important;width:auto!important;border-right:0!important;border-bottom:1px solid rgba(243,198,107,.15);padding:12px 16px!important}
+}
+@media (prefers-reduced-motion: reduce){.rx *{transition:none!important}}
+</style>
+</helmet>
+<div class="rx" ref="{{setRoot}}" style="height: {{height}}; position: relative; overflow: hidden; background: #04081d">
+<canvas ref="{{setCanvas}}" aria-label="3D view of the tree and its lights. Drag to orbit, scroll or pinch to zoom." role="img" style="position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab"></canvas>
+
+<header class="top" style="position: absolute; top: 0; left: 0; right: 0; padding: 20px 28px; display: flex; align-items: center; justify-content: space-between; gap: 16px; pointer-events: none">
+<div style="display: flex; align-items: center; gap: 10px; pointer-events: auto">
+<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" style="flex: none"><path d="M12 1.5l1.9 7.3 7.6 1.2-7.6 1.6L12 22.5l-1.9-10.9L2.5 10l7.6-1.2z" fill="#f3c66b"></path></svg>
+<h1 style="margin: 0; font-family: 'Kaushan Script', cursive; font-weight: 400; font-size: 34px; line-height: 1; color: #f6cf7c; text-shadow: 0 0 18px rgba(243,198,107,.45)">Rustmas</h1>
+</div>
+<div class="glass honly" style="display: flex; align-items: center; gap: 10px; padding: 8px 16px 8px 12px; border-radius: 999px; pointer-events: auto">
+<span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 50%; background: {{dotColor}}; box-shadow: 0 0 10px {{dotColor}}"></span>
+<span style="font-size: 13px; color: #b9bfd8">{{statusLabel}}</span>
+<span style="font-weight: 800">{{currentName}}</span>
+</div>
+<div style="display: flex; gap: 8px; pointer-events: auto">
+<button type="button" class="btn glass {{offCls}}" onClick="{{turnOff}}" aria-label="Turn the lights off" title="Turn the lights off" style="border-radius: 12px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8"></path><path d="M6.3 7.3a8 8 0 1 0 11.4 0"></path></svg><span class="honly">Off</span>
+</button>
+<button type="button" class="btn glass {{setCls}}" onClick="{{openSettings}}" aria-label="Settings" style="border-radius: 12px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path></svg><span class="honly">Settings</span>
+</button>
+</div>
+</header>
+
+<sc-if value="{{onHome}}" hint-placeholder-val="{{ true }}">
+<div class="mfab" style="position: absolute; left: 16px; right: 16px; bottom: 20px; align-items: center; gap: 10px; display: {{fabDisplay}}">
+<div class="glass" style="flex: 1; min-width: 0; min-height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 16px; border-radius: 16px">
+<span aria-hidden="true" style="width: 10px; height: 10px; flex: none; border-radius: 50%; background: {{dotColor}}; box-shadow: 0 0 10px {{dotColor}}"></span>
+<span style="font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{currentName}}</span>
+</div>
+<button type="button" class="btn gold" onClick="{{openSheet}}" style="min-height: 52px; border-radius: 16px; padding: 0 20px">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg>Controls
+</button>
+</div>
+
+<div class="sheet glass {{sheetCls}}">
+<div class="mtabs" style="align-items: center; gap: 8px; padding: 10px 12px 6px 16px">
+<div role="tablist" aria-label="Controls" style="flex: 1; display: flex; gap: 4px; padding: 4px; background: rgba(255,255,255,.05); border-radius: 14px">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+<button type="button" role="tab" aria-selected="{{t.sel}}" class="item {{t.cls}}" onClick="{{t.pick}}" style="justify-content: center; min-height: 40px; padding: 0 6px">{{t.label}}</button>
+</sc-for>
+</div>
+<button type="button" class="btn ico" onClick="{{closeSheet}}" aria-label="Hide controls" style="border: 0">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+</button>
+</div>
+
+<section class="panel anims glass {{animsCls}}" aria-label="Animations">
+<div style="padding: 18px 18px 10px; display: flex; flex-direction: column; gap: 12px">
+<h2 class="honly" style="margin: 0; font-family: 'Kaushan Script', cursive; font-weight: 400; font-size: 24px; color: #f6cf7c">Animations</h2>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 12px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.08)">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#b9bfd8" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Search animations</span>
+<input type="search" placeholder="Search 31 animations" value="{{query}}" onChange="{{onQuery}}" style="flex: 1; min-width: 0; border: 0; background: none; outline: none; min-height: 40px">
+</label>
+<div style="display: flex; flex-wrap: wrap; gap: 6px">
+<sc-for list="{{chips}}" as="c" hint-placeholder-count="6">
+<button type="button" class="chip {{c.cls}}" aria-pressed="{{c.on}}" onClick="{{c.pick}}">{{c.label}}</button>
+</sc-for>
+</div>
+</div>
+<div class="scroll" style="padding: 4px 10px 14px">
+<sc-for list="{{list}}" as="a" hint-placeholder-count="10">
+<button type="button" class="item {{a.cls}}" aria-current="{{a.current}}" onClick="{{a.pick}}">
+<span aria-hidden="true" style="width: 9px; height: 9px; flex: none; border-radius: 50%; background: {{a.dot}}; box-shadow: {{a.glow}}"></span>
+<span style="flex: 1">{{a.name}}</span>
+<span style="font-size: 12px; color: #9aa1c4; font-weight: 700">{{a.tag}}</span>
+</button>
+</sc-for>
+<sc-if value="{{noResults}}" hint-placeholder-val="{{ false }}">
+<p style="margin: 12px; color: #b9bfd8">No animation matches “{{query}}”.</p>
+</sc-if>
+</div>
+</section>
+
+<section class="panel params glass {{paramsCls}}" aria-label="Animation parameters">
+<div style="padding: 18px 20px 6px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px">
+<div style="min-width: 0">
+<div style="font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: #b9bfd8">Parameters</div>
+<h2 style="margin: 2px 0 0; font-family: 'Kaushan Script', cursive; font-weight: 400; font-size: 26px; line-height: 1.2; color: #f6cf7c">{{currentName}}</h2>
+</div>
+<sc-if value="{{dirty}}" hint-placeholder-val="{{ false }}">
+<span style="flex: none; margin-top: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(243,198,107,.16); color: #ffe1a0; font-size: 12px; font-weight: 800">Unsaved</span>
+</sc-if>
+</div>
+<sc-if value="{{pending}}" hint-placeholder-val="{{ false }}">
+<div role="alert" style="margin: 8px 16px; padding: 12px 14px; border-radius: 14px; background: rgba(243,198,107,.12); border: 1px solid rgba(243,198,107,.35); display: flex; flex-direction: column; gap: 10px">
+<span>Switch to <b>{{pendingName}}</b>? Your unsaved changes to {{currentName}} will be lost.</span>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button type="button" class="btn gold" onClick="{{confirmSwitch}}">Switch</button><button type="button" class="btn" onClick="{{saveAndSwitch}}">Save, then switch</button><button type="button" class="btn" onClick="{{cancelSwitch}}" style="border: 0">Keep editing</button></div>
+</div>
+</sc-if>
+<div class="scroll" style="padding: 8px 20px 12px; display: flex; flex-direction: column; gap: 18px">
+<sc-if value="{{isOff}}" hint-placeholder-val="{{ false }}">
+<p style="margin: 8px 0; color: #c9cee6">The lights are off. Pick an animation to turn them on.</p>
+</sc-if>
+<sc-if value="{{noParams}}" hint-placeholder-val="{{ false }}">
+<p style="margin: 8px 0; color: #c9cee6">This animation has no parameters.</p>
+</sc-if>
+<sc-for list="{{params}}" as="p" hint-placeholder-count="3">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px">
+<span style="font-weight: 800">{{p.name}}</span>
+<span style="font-variant-numeric: tabular-nums; color: #ffe1a0; font-weight: 800">{{p.display}}</span>
+</div>
+<sc-if value="{{p.hasDesc}}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: #b9bfd8; margin-top: -4px">{{p.desc}}</span></sc-if>
+<sc-if value="{{p.isRange}}" hint-placeholder-val="{{ true }}">
+<label style="display: block"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">{{p.name}}</span><input type="range" min="{{p.min}}" max="{{p.max}}" step="{{p.step}}" value="{{p.val}}" onChange="{{p.onRange}}"></label>
+</sc-if>
+<sc-if value="{{p.isSpeed}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; justify-content: space-between; font-size: 12px; color: #9aa1c4; font-weight: 700; margin-top: -6px"><span>◀ Reverse</span><span>Paused</span><span>Fast ▶</span></div>
+</sc-if>
+<sc-if value="{{p.isEnum}}" hint-placeholder-val="{{ false }}">
+<div role="radiogroup" aria-label="{{p.name}}" style="display: flex; gap: 4px; padding: 4px; background: rgba(255,255,255,.05); border-radius: 14px">
+<sc-for list="{{p.options}}" as="o" hint-placeholder-count="2">
+<button type="button" role="radio" aria-checked="{{o.sel}}" class="item {{o.cls}}" onClick="{{o.pick}}" style="justify-content: center; min-height: 40px">{{o.label}}</button>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{p.isColor}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center">
+<sc-for list="{{p.swatches}}" as="s" hint-placeholder-count="7">
+<button type="button" onClick="{{s.pick}}" aria-label="{{s.label}}" title="{{s.label}}" aria-pressed="{{s.sel}}" style="width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255,255,255,.25); background: {{s.hex}}; box-shadow: {{s.ring}}; cursor: pointer; padding: 0"></button>
+</sc-for>
+<label class="btn" style="min-height: 36px; padding: 0 12px; font-size: 13px; position: relative">Custom…<input type="color" value="{{p.hex}}" onChange="{{p.onColor}}" style="position: absolute; inset: 0; opacity: 0; cursor: pointer"></label>
+</div>
+</sc-if>
+</div>
+</sc-for>
+<sc-if value="{{hasTriggers}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<span style="font-weight: 800">Actions</span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{triggers}}" as="tr" hint-placeholder-count="1"><button type="button" class="btn" onClick="{{tr.fire}}">{{tr.label}}</button></sc-for>
+</div>
+</div>
+</sc-if>
+</div>
+<sc-if value="{{hasParams}}" hint-placeholder-val="{{ true }}">
+<div style="padding: 14px 20px 18px; border-top: 1px solid rgba(243,198,107,.15); display: flex; gap: 8px">
+<button type="button" class="btn" onClick="{{reload}}" title="Reload the plugin from disk" style="flex: 1; padding: 0 10px">Reload</button>
+<button type="button" class="btn" onClick="{{reset}}" title="Back to the last saved values" style="flex: 1; padding: 0 10px">Reset</button>
+<button type="button" class="btn gold" onClick="{{save}}" style="flex: 1.3; padding: 0 10px">Save</button>
+</div>
+</sc-if>
+</section>
+
+<section class="dock glass {{dockCls}}" aria-label="Camera">
+<div class="grp" style="display: flex; gap: 6px; align-items: center">
+<span class="monly" style="width: 100%; font-weight: 800">Camera view</span>
+<sc-for list="{{views}}" as="v" hint-placeholder-count="4">
+<button type="button" class="btn" onClick="{{v.pick}}" title="{{v.title}}" style="border: 0; padding: 0 14px; flex: 1">{{v.label}}<kbd class="honly" style="font-family: inherit; font-size: 11px; color: #9aa1c4; border: 1px solid rgba(255,255,255,.2); border-radius: 5px; padding: 0 5px">{{v.key}}</kbd></button>
+</sc-for>
+</div>
+<span class="honly" aria-hidden="true" style="width: 1px; height: 28px; background: rgba(243,198,107,.25)"></span>
+<div class="grp" style="display: flex; gap: 6px; align-items: center">
+<button type="button" class="btn {{autoCls}}" aria-pressed="{{autoOn}}" onClick="{{toggleAuto}}" style="flex: 1">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"></path><path d="M21 4v5h-5"></path></svg>Auto-rotate
+</button>
+<button type="button" class="btn ico" onClick="{{zoomOut}}" aria-label="Zoom out" style="border: 0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+<button type="button" class="btn ico" onClick="{{zoomIn}}" aria-label="Zoom in" style="border: 0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"></path></svg></button>
+<button type="button" class="btn" onClick="{{resetView}}" style="border: 0">Reset</button>
+</div>
+<sc-if value="{{isDraw}}" hint-placeholder-val="{{ false }}">
+<div class="grp" style="display: flex; gap: 4px; padding: 4px; background: rgba(255,255,255,.05); border-radius: 14px" role="radiogroup" aria-label="Dragging on the tree">
+<sc-for list="{{dragModes}}" as="d" hint-placeholder-count="2"><button type="button" role="radio" aria-checked="{{d.sel}}" class="item {{d.cls}}" onClick="{{d.pick}}" style="justify-content: center; min-height: 36px">{{d.label}}</button></sc-for>
+</div>
+</sc-if>
+<p class="monly" style="margin: 0; color: #b9bfd8; font-size: 13px">Drag the tree to orbit, pinch to zoom.</p>
+</section>
+</div>
+</sc-if>
+
+<sc-if value="{{onSettings}}" hint-placeholder-val="{{ false }}">
+<div class="settings glass">
+<nav class="snav" aria-label="Settings sections" style="width: 220px; flex: none; padding: 20px 14px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid rgba(243,198,107,.15)">
+<a href="#" onClick="{{closeSettings}}" class="btn" style="border: 0; justify-content: flex-start; padding: 0 12px; text-decoration: none; color: inherit">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Back
+</a>
+<h2 class="honly" style="margin: 10px 12px 8px; font-family: 'Kaushan Script', cursive; font-weight: 400; font-size: 26px; color: #f6cf7c">Settings</h2>
+<sc-for list="{{sections}}" as="s" hint-placeholder-count="2">
+<button type="button" class="item {{s.cls}}" aria-current="{{s.current}}" onClick="{{s.pick}}" style="width: auto">{{s.label}}</button>
+</sc-for>
+</nav>
+<div class="scroll" style="padding: 24px 28px 32px; display: flex; flex-direction: column; gap: 22px">
+<sc-if value="{{secEvents}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap">
+<div><h3 style="margin: 0; font-size: 22px">Event sources</h3><p style="margin: 2px 0 0; color: #b9bfd8">Beats, sound and MIDI that animations can react to.</p></div>
+<button type="button" class="btn" onClick="{{restartEvents}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"></path><path d="M21 4v5h-5"></path></svg>Restart events</button>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px">
+<div style="padding: 18px; border-radius: 16px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); display: flex; flex-direction: column; gap: 10px">
+<h4 style="margin: 0; font-size: 17px; color: #ffe1a0">Beats</h4>
+<label style="display: flex; flex-direction: column; gap: 6px; font-weight: 700">Tempo (BPM)<input type="number" min="40" max="240" value="{{bpm}}" onChange="{{onBpm}}" style="min-height: 44px; padding: 0 12px; border-radius: 12px; border: 1px solid rgba(243,198,107,.3); background: rgba(0,0,0,.25)"></label>
+</div>
+<div style="padding: 18px; border-radius: 16px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); display: flex; flex-direction: column; gap: 10px">
+<h4 style="margin: 0; font-size: 17px; color: #ffe1a0">Audio</h4>
+<label style="display: flex; flex-direction: column; gap: 6px; font-weight: 700">Input device<select style="min-height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid rgba(243,198,107,.3); background: #0d1433"><option>Default input</option><option>USB audio interface</option></select></label>
+</div>
+<div style="padding: 18px; border-radius: 16px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); display: flex; flex-direction: column; gap: 10px">
+<h4 style="margin: 0; font-size: 17px; color: #ffe1a0">MIDI</h4>
+<label style="display: flex; flex-direction: column; gap: 6px; font-weight: 700">MIDI input device<select style="min-height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid rgba(243,198,107,.3); background: #0d1433"><option>None</option><option>MIDI keyboard</option></select></label>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{secAnims}}" hint-placeholder-val="{{ false }}">
+<div><h3 style="margin: 0; font-size: 22px">Install an animation</h3><p style="margin: 2px 0 0; color: #b9bfd8">A plugin is a .crab file.</p></div>
+<label style="position: relative; display: flex; align-items: center; gap: 14px; padding: 18px; border-radius: 16px; border: 1.5px dashed rgba(243,198,107,.45); background: rgba(243,198,107,.05); cursor: pointer">
+<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#f3c66b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"></path><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"></path></svg>
+<span style="flex: 1"><b>{{fileLabel}}</b><br><span style="color: #b9bfd8; font-size: 13px">Drop a file here or choose one</span></span>
+<input type="file" accept=".crab" onChange="{{onFile}}" style="position: absolute; inset: 0; opacity: 0; cursor: pointer">
+</label>
+<div style="display: flex; justify-content: flex-end"><button type="button" class="btn gold" onClick="{{install}}" disabled="{{noFile}}" style="opacity: {{installOpacity}}">Install animation</button></div>
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-top: 6px">
+<div><h3 style="margin: 0; font-size: 22px">Installed animations</h3><p style="margin: 2px 0 0; color: #b9bfd8">{{installedCount}} registered.</p></div>
+<button type="button" class="btn" onClick="{{refreshList}}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"></path><path d="M21 4v5h-5"></path></svg>Refresh list</button>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 14px">
+<sc-for list="{{installed}}" as="i" hint-placeholder-count="8">
+<div style="display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 4px 6px 4px 14px; border-radius: 12px; background: rgba(255,255,255,.04)">
+<span style="flex: 1; font-weight: 700">{{i.name}}</span>
+<sc-if value="{{i.asking}}" hint-placeholder-val="{{ false }}"><button type="button" class="btn" onClick="{{i.confirm}}" style="min-height: 40px; border-color: #ff9b8a; color: #ffc2b8">Remove</button><button type="button" class="btn" onClick="{{i.cancel}}" style="min-height: 40px; border: 0">Keep</button></sc-if>
+<sc-if value="{{i.idle}}" hint-placeholder-val="{{ true }}"><button type="button" class="btn ico" onClick="{{i.ask}}" aria-label="Remove {{i.name}}" title="Remove" style="border: 0; color: #b9bfd8"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path></svg></button></sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}">
+<div role="status" class="glass" style="position: absolute; left: 50%; top: 84px; transform: translateX(-50%); padding: 10px 18px; border-radius: 999px; font-weight: 700; white-space: nowrap">{{toast}}</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"height":{"editor":null,"default":"100vh"},"screen":{"editor":"enum","options":["home","settings"],"default":"home"},"sheet":{"editor":"enum","options":["none","animations","params","view"],"default":"none"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const sheet = props.sheet || 'none';
+    this.state = { anim: 'rainbow_spiral', values: null, saved: {}, dirty: false, pending: null,
+      query: '', tag: 'all', screen: props.screen || 'home', sheetOpen: sheet !== 'none',
+      tab: sheet === 'none' ? 'animations' : sheet, auto: true, dragMode: 'orbit', section: 'events',
+      removed: {}, asking: null, file: null, bpm: 120, toast: '', mobile: false };
+    this.state.values = this.defaults('rainbow_spiral');
+    const names = 'Audio Boom|Audio Visualizer|Audio Wave|Barber Pole|Beats|Circle Boom|Circle Grid|Circle Wave|Classic|Doom Fire|Draw|Heartbeat|Lightspeed|Midi Wave|Moon|Particle Fire|Pillars|Present|Rainbow Cable|Rainbow Cylinder|Rainbow Halves|Rainbow Sphere|Rainbow Spiral|Rainbow Waterfall|Random Sweep|Random Wipe|Single Color|Spinning Halves|TEST: Indexing|TEST: Manual Sweep|Waterfall'.split('|');
+    const tagOf = (id) => id.startsWith('test_') ? 'calibration' : /audio|beats|midi/.test(id) ? 'sound' : id.startsWith('rainbow') ? 'rainbow' : /fire/.test(id) ? 'fire' : /circle|pillars|sphere|halves|lightspeed|sweep|wipe/.test(id) ? '3d' : 'classic';
+    this.ANIMS = names.map((n) => { const id = n.toLowerCase().replace(/^test: /, 'test_').replace(/[^a-z0-9]+/g, '_'); return { id, name: n.replace('TEST: ', ''), tag: tagOf(id) }; });
+    this.TAGS = [['all', 'All'], ['rainbow', 'Rainbow'], ['3d', '3D'], ['sound', 'Sound & MIDI'], ['fire', 'Fire'], ['classic', 'Classic'], ['calibration', 'Calibration']];
+  }
+  kelvin(k) {
+    const t = k / 100, c = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+    const r = 255, g = 99.47 * Math.log(t) - 161.12, b = t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04;
+    return '#' + c(r) + c(g) + c(b);
+  }
+  schema(id) {
+    const speed = { id: 'speed', name: 'Speed', type: 'speed', def: 1 };
+    const bright = { id: 'brightness', name: 'Brightness', type: 'pct', def: 1 };
+    switch (id) {
+      case null: return { params: [], triggers: [] };
+      case 'rainbow_spiral': return { params: [speed, bright, { id: 'twist', name: 'Twist', type: 'number', min: 0, max: 3, step: 0.05, def: 1, desc: 'Turns of the spiral from the bottom of the tree to the top' }], triggers: [] };
+      case 'rainbow_waterfall': case 'barber_pole': return { params: [speed, bright, { id: 'twist', name: id === 'barber_pole' ? 'Stripes' : 'Stretch', type: 'number', min: 0, max: 3, step: 0.05, def: 1 }], triggers: [] };
+      case 'single_color': return { params: [{ id: 'color', name: 'Color', type: 'color', def: this.kelvin(2600) }, bright], triggers: [] };
+      case 'classic': return { params: [{ id: 'palette', name: 'Palette', type: 'enum', options: [['multi', 'Traditional'], ['warm', 'Warm white']], def: 'multi' }, { id: 'twinkle', name: 'Twinkle', type: 'pct', def: 0.5 }, speed, bright], triggers: [] };
+      case 'doom_fire': case 'particle_fire': return { params: [{ id: 'height', name: 'Flame height', type: 'pct', def: 1 }, speed, bright], triggers: [] };
+      case 'draw': return { params: [{ id: 'color', name: 'Brush color', type: 'color', def: '#ff4d6d' }, bright], triggers: ['Clear'] };
+      case 'test_indexing': case 'test_manual_sweep': return { params: [], triggers: [] };
+      default: return { params: [speed, bright], triggers: [] };
+    }
+  }
+  defaults(id) { const v = {}; this.schema(id).params.forEach((p) => { v[p.id] = p.def; }); return v; }
+  componentDidMount() { this.attach(); }
+  componentWillUnmount() { clearTimeout(this.tt); clearTimeout(this.wait); if (this.ro) this.ro.disconnect(); if (this.scene) this.scene.destroy(); }
+  componentDidUpdate(pp, ps) {
+    const s = this.state;
+    if (this.scene && (ps.sheetOpen !== s.sheetOpen || ps.mobile !== s.mobile || ps.screen !== s.screen)) this.scene.setFocus(this.focus());
+  }
+  focus() {
+    const s = this.state;
+    if (!s.mobile) return { cx: 0.5, cy: 0.49, h: 0.6 };
+    if (s.screen === 'settings') return { cx: 0.5, cy: 0.6, h: 0.6 };
+    return s.sheetOpen ? { cx: 0.5, cy: 0.21, h: 0.22 } : { cx: 0.5, cy: 0.5, h: 0.6 };
+  }
+  attach() {
+    if (!this.canvas || this.scene) return;
+    if (!window.RustmasScene) { this.wait = setTimeout(() => this.attach(), 100); return; }
+    this.scene = window.RustmasScene.mount(this.canvas, { focus: this.focus(), animation: this.state.anim, params: this.state.values, dprMax: this.state.mobile ? 2 : 1.5 });
+  }
+  flash(msg) { clearTimeout(this.tt); this.setState({ toast: msg }); this.tt = setTimeout(() => this.setState({ toast: '' }), 2400); }
+  apply(anim, values) { if (this.scene) { this.scene.setAnimation(anim || 'off'); this.scene.setParams(values); } }
+  doSwitch(id, keepSaved) {
+    const saved = Object.assign({}, this.state.saved, keepSaved || {});
+    const values = saved[id] ? Object.assign({}, saved[id]) : this.defaults(id);
+    this.setState({ anim: id, values, saved, dirty: false, pending: null });
+    this.apply(id, values);
+  }
+  setValue(id, v) { const values = Object.assign({}, this.state.values, { [id]: v }); this.setState({ values, dirty: true }); if (this.scene) this.scene.setParams(values); }
+  renderVals() {
+    const s = this.state, A = this.ANIMS, cur = A.find((a) => a.id === s.anim), sch = this.schema(s.anim);
+    const q = s.query.trim().toLowerCase();
+    const list = A.filter((a) => !s.removed[a.id] && (s.tag === 'all' ? a.tag !== 'calibration' || q : a.tag === s.tag) && (!q || a.name.toLowerCase().includes(q)))
+      .map((a) => { const on = a.id === s.anim; return { name: a.name, tag: a.tag === 'calibration' ? 'test' : '', cls: on ? 'sel' : '', current: on ? 'true' : 'false',
+        dot: on ? '#f3c66b' : 'rgba(255,255,255,.18)', glow: on ? '0 0 10px #f3c66b' : 'none',
+        pick: () => { if (on) return; if (s.dirty) this.setState({ pending: a.id, tab: 'params' }); else this.doSwitch(a.id); } }; });
+    const params = sch.params.map((p) => {
+      const v = s.values[p.id] != null ? s.values[p.id] : p.def;
+      const o = { name: p.name, desc: p.desc || '', hasDesc: !!p.desc, isRange: false, isSpeed: false, isEnum: false, isColor: false, display: '', options: [], swatches: [] };
+      const MAX = 5, toRaw = (x) => Math.abs(x) > 1 ? ((Math.abs(x) - 1) / (MAX - 1) + 1) * Math.sign(x) : x, fromRaw = (r) => Math.abs(r) > 1 ? ((Math.abs(r) - 1) * (MAX - 1) + 1) * Math.sign(r) : r;
+      if (p.type === 'speed') Object.assign(o, { isRange: true, isSpeed: true, min: -2, max: 2, step: 0.05, val: toRaw(v), display: v.toFixed(2) + '×', onRange: (e) => this.setValue(p.id, fromRaw(parseFloat(e.target.value))) });
+      if (p.type === 'pct') Object.assign(o, { isRange: true, min: 0, max: 1, step: 0.01, val: v, display: Math.round(v * 100) + '%', onRange: (e) => this.setValue(p.id, parseFloat(e.target.value)) });
+      if (p.type === 'number') Object.assign(o, { isRange: true, min: p.min, max: p.max, step: p.step, val: v, display: v.toFixed(2), onRange: (e) => this.setValue(p.id, parseFloat(e.target.value)) });
+      if (p.type === 'enum') Object.assign(o, { isEnum: true, options: p.options.map(([val, label]) => ({ label, sel: v === val ? 'true' : 'false', cls: v === val ? 'sel' : '', pick: () => this.setValue(p.id, val) })) });
+      if (p.type === 'color') {
+        const sw = [2200, 2400, 2600, 2800].map((k) => [this.kelvin(k), k + ' K warm white']).concat([['#ffffff', 'White'], ['#ff2a2a', 'Red'], ['#20d35a', 'Green'], ['#2f6bff', 'Blue']]);
+        Object.assign(o, { isColor: true, hex: v, display: v.toUpperCase(), onColor: (e) => this.setValue(p.id, e.target.value),
+          swatches: sw.map(([hex, label]) => ({ hex, label, sel: hex === v ? 'true' : 'false', ring: hex === v ? '0 0 0 3px #04081d, 0 0 0 5px #f3c66b' : 'none', pick: () => this.setValue(p.id, hex) })) });
+      }
+      return o;
+    });
+    const tabs = [['animations', 'Animations'], ['params', 'Parameters'], ['view', 'View']].map(([id, label]) => ({ label, sel: s.tab === id ? 'true' : 'false', cls: s.tab === id ? 'sel' : '', pick: () => this.setState({ tab: id }) }));
+    const view = (v) => () => { if (this.scene) this.scene.setView(v); this.setState({ auto: false }); };
+    const pendingA = A.find((a) => a.id === s.pending);
+    return {
+      height: this.props.height || '100vh',
+      setRoot: (el) => { if (el && !this.ro && window.ResizeObserver) { this.ro = new ResizeObserver(() => { const m = el.clientWidth <= 900; if (m !== this.state.mobile) this.setState({ mobile: m }); }); this.ro.observe(el); } },
+      setCanvas: (el) => { if (el && el !== this.canvas) { this.canvas = el; this.attach(); } },
+      onHome: s.screen === 'home', onSettings: s.screen === 'settings',
+      currentName: cur ? cur.name : 'Lights off', statusLabel: cur ? 'Now playing' : 'Status',
+      dotColor: cur ? '#f3c66b' : '#5b6286', offCls: cur ? '' : 'on', setCls: s.screen === 'settings' ? 'on' : '',
+      turnOff: () => { this.setState({ anim: null, values: {}, dirty: false, pending: null }); this.apply(null, {}); this.flash('Lights turned off'); },
+      openSettings: () => this.setState({ screen: s.screen === 'settings' ? 'home' : 'settings' }),
+      closeSettings: (e) => { if (e) e.preventDefault(); this.setState({ screen: 'home' }); },
+      fabDisplay: s.sheetOpen ? 'none' : '', openSheet: () => this.setState({ sheetOpen: true }), closeSheet: () => this.setState({ sheetOpen: false }),
+      sheetCls: s.sheetOpen ? 'open' : '', tabs,
+      animsCls: s.tab === 'animations' ? 'm-show' : '', paramsCls: s.tab === 'params' ? 'm-show' : '', dockCls: s.tab === 'view' ? 'm-show' : '',
+      query: s.query, onQuery: (e) => this.setState({ query: e.target.value }),
+      chips: this.TAGS.map(([id, label]) => ({ label, cls: s.tag === id ? 'on' : '', on: s.tag === id ? 'true' : 'false', pick: () => this.setState({ tag: id }) })),
+      list, noResults: list.length === 0,
+      dirty: s.dirty, pending: !!pendingA, pendingName: pendingA ? pendingA.name : '',
+      confirmSwitch: () => this.doSwitch(s.pending),
+      saveAndSwitch: () => { this.doSwitch(s.pending, { [s.anim]: Object.assign({}, s.values) }); this.flash('Saved ' + (cur ? cur.name : '')); },
+      cancelSwitch: () => this.setState({ pending: null }),
+      isOff: !cur, noParams: !!cur && sch.params.length === 0, hasParams: sch.params.length > 0, params,
+      hasTriggers: sch.triggers.length > 0, triggers: sch.triggers.map((t) => ({ label: t, fire: () => this.flash('Sent “' + t + '”') })),
+      save: () => { this.setState({ saved: Object.assign({}, s.saved, { [s.anim]: Object.assign({}, s.values) }), dirty: false }); this.flash('Parameters saved'); },
+      reset: () => { const v = s.saved[s.anim] ? Object.assign({}, s.saved[s.anim]) : this.defaults(s.anim); this.setState({ values: v, dirty: false }); this.apply(s.anim, v); this.flash('Back to the saved values'); },
+      reload: () => { const v = s.saved[s.anim] ? Object.assign({}, s.saved[s.anim]) : this.defaults(s.anim); this.setState({ values: v, dirty: false }); this.apply(s.anim, v); this.flash('Animation reloaded'); },
+      views: [['front', 'Front', 'F'], ['right', 'Right', 'R'], ['back', 'Back', 'B'], ['left', 'Left', 'L']].map(([id, label, key]) => ({ label, key, title: label + ' view (' + key + ')', pick: view(id) })),
+      autoOn: s.auto ? 'true' : 'false', autoCls: s.auto ? 'on' : '',
+      toggleAuto: () => { if (this.scene) this.scene.setAutoRotate(!s.auto); this.setState({ auto: !s.auto }); },
+      zoomIn: () => this.scene && this.scene.zoomBy(1.15), zoomOut: () => this.scene && this.scene.zoomBy(1 / 1.15),
+      resetView: () => { if (this.scene) { this.scene.reset(); this.scene.setAutoRotate(true); } this.setState({ auto: true }); },
+      isDraw: s.anim === 'draw',
+      dragModes: [['orbit', 'Drag orbits'], ['paint', 'Drag paints']].map(([id, label]) => ({ label, sel: s.dragMode === id ? 'true' : 'false', cls: s.dragMode === id ? 'sel' : '', pick: () => this.setState({ dragMode: id }) })),
+      sections: [['events', 'Events'], ['animations', 'Animations']].map(([id, label]) => ({ label, cls: s.section === id ? 'sel' : '', current: s.section === id ? 'page' : 'false', pick: () => this.setState({ section: id }) })),
+      secEvents: s.section === 'events', secAnims: s.section === 'animations',
+      bpm: s.bpm, onBpm: (e) => this.setState({ bpm: e.target.value }), restartEvents: () => this.flash('Event sources restarted'),
+      fileLabel: s.file || 'Choose a .crab file', noFile: !s.file, installOpacity: s.file ? 1 : 0.5,
+      onFile: (e) => { const f = e.target.files && e.target.files[0]; this.setState({ file: f ? f.name : null }); },
+      install: () => { this.flash('Installed ' + s.file); this.setState({ file: null }); },
+      refreshList: () => this.flash('Found ' + A.filter((a) => !s.removed[a.id]).length + ' animations'),
+      installedCount: A.filter((a) => !s.removed[a.id]).length,
+      installed: A.filter((a) => !s.removed[a.id]).map((a) => ({ name: a.name, asking: s.asking === a.id, idle: s.asking !== a.id,
+        ask: () => this.setState({ asking: a.id }), cancel: () => this.setState({ asking: null }),
+        confirm: () => { this.setState({ removed: Object.assign({}, s.removed, { [a.id]: true }), asking: null }); this.flash('Removed ' + a.name); } })),
+      hasToast: !!s.toast, toast: s.toast
+    };
+  }
+}
+</script>
+</body>
+</html>

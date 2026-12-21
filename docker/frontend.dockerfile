@@ -9,7 +9,7 @@ RUN apk add musl-dev && apk add libressl-dev && apk add g++ \
 	&& cargo install wasm-bindgen-cli --version 0.2.93 \
     && cargo install wasm-opt
 COPY . .
-RUN cd webui && trunk build --features visualizer,local
+RUN cd webui && trunk build --release --features visualizer,local
 
 FROM nginx:mainline-alpine3.20 AS rustmas-frontend
 WORKDIR /usr/share/nginx/html

@@ -110,7 +110,8 @@ mod tests {
                 author: "test".into(),
                 api_version: PluginApiVersion::V0_9,
                 version: "1.0".into(),
-                tags: Vec::new(),
+                tags: vec!["3d".into(), "rainbow".into()],
+                pointer_input: true,
             },
             path: path.into(),
         }
@@ -137,5 +138,32 @@ mod tests {
         assert_eq!(animations.len(), 1);
         assert_eq!(animations[0].manifest.display_name, "New");
         assert_eq!(animations[0].path, PathBuf::from("new.crab"));
+    }
+
+    #[actix_web::test]
+    async fn the_list_carries_the_tags_and_pointer_input() {
+        let config = RustmasConfig {
+            database_path: "sqlite::memory:".into(),
+            controller: ControllerConfig {
+                points_path: PathBuf::new(),
+                lights: Vec::new(),
+                plugin_path: PathBuf::new(),
+            },
+            capture: CaptureConfig::default(),
+            server: Default::default(),
+        };
+        let storage = Storage::new(SharedDbConnection::from_config(&config).await.unwrap());
+        storage.install(&plugin("Draw", "draw.crab")).await.unwrap();
+
+        let animations: Vec<_> = storage
+            .fetch_all()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(crate::animations::logic::to_animation)
+            .collect();
+        assert_eq!(animations.len(), 1);
+        assert_eq!(animations[0].tags, vec!["3d", "rainbow"]);
+        assert!(animations[0].pointer_input);
     }
 }

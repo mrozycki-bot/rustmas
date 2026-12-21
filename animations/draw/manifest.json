@@ -9,5 +9,6 @@
         "2d",
         "3d",
         "interactive"
-    ]
+    ],
+    "pointer_input": true
 }

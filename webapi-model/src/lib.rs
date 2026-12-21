@@ -71,10 +71,16 @@ pub struct SetAnimationParametersRequest {
     pub values: HashMap<String, ParameterValue>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Animation {
     pub id: String,
     pub name: String,
+    /// The tags of the plugin's manifest (`3d`, `rainbow`, `testing`, ...).
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The animation reacts to pointer events; see `PluginManifest::pointer_input`.
+    #[serde(default)]
+    pub pointer_input: bool,
 }
 
 #[derive(Serialize, Deserialize)]

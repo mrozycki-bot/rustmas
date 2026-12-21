@@ -20,6 +20,11 @@ method. To add buttons to the animation's controls, set the `CustomTriggers`
 type to an enum deriving `EnumSchema`. Pressing a button sends a
 `CustomTrigger` event.
 
+If your animation reacts to the pointer (`MouseDown`, `MouseMove` and `MouseUp` events, sent
+when the user drags on the tree in the WebUI's visualizer), add `"pointer_input": true` to
+`manifest.json`. The WebUI then starts it with dragging set to paint instead of orbiting the
+camera. Leave it out otherwise; it defaults to `false`.
+
 In order to build this plugin, you will have to install a `wasm32-wasip2`
 Rust target. This requires Rust version 1.85 or newer.
 

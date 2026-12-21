@@ -9,7 +9,7 @@ animation-api = { path = "../animation-api" }
 rustmas-visualizer = { path = "../visualizer", optional = true }
 rustmas-webapi-client = { path = "../webapi-client", features = ["js"] }
 
-gloo-utils = "0.1"
+gloo-timers = "0.3"
 instant = { version = "0.1.12", features = ["wasm-bindgen"] }
 log = "0.4.18"
 serde = { version = "1.0", features = ["derive"] }
@@ -18,19 +18,25 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 wasm-logger = "0.2.0"
 web-sys = { version = "0.3.60", features = [
+    "AddEventListenerOptions",
+    "DataTransfer",
     "Document",
-    "DomRect",
+    "DragEvent",
     "Element",
     "EventTarget",
+    "File",
+    "FileList",
     "FormData",
-    "HtmlAnchorElement",
     "HtmlElement",
+    "HtmlCanvasElement",
     "HtmlFormElement",
     "HtmlInputElement",
     "HtmlSelectElement",
-    "HtmlDialogElement",
     "KeyboardEvent",
-    "Screen",
+    "MediaQueryList",
+    "PointerEvent",
+    "Storage",
+    "WheelEvent",
     "Window",
 ] }
 yew = { version = "0.21", features = ["csr"] }

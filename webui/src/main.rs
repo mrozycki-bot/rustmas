@@ -1,16 +1,22 @@
 mod animations;
+mod camera_bar;
 mod controls;
+mod home;
+mod icons;
+mod notify;
+mod parameters;
+mod scene;
 mod settings;
-mod utils;
+mod state;
 
 use std::error::Error;
 
-use animations::AnimationControl;
+use home::Home;
+use notify::Notifications;
 use rustmas_webapi_client::RustmasApiClient;
-use settings::Settings;
 use url::Url;
 use yew::prelude::*;
-use yew_router::{BrowserRouter, Routable, Switch};
+use yew_router::{BrowserRouter, Routable, Switch, prelude::Redirect};
 
 #[derive(Debug, Clone, PartialEq, Routable)]
 enum Route {
@@ -40,37 +46,32 @@ fn create_api() -> RustmasApiClient {
     RustmasApiClient::new(api_url)
 }
 
-fn window_width() -> i32 {
-    web_sys::window()
-        .and_then(|w| w.screen().ok())
-        .and_then(|s| s.avail_width().ok())
-        .unwrap_or_default()
-}
-
 #[yew::function_component(App)]
 pub fn app() -> Html {
-    let api = create_api();
+    let api = yew::use_memo((), |_| create_api());
 
     html! {
-        <ContextProvider<RustmasApiClient> context={api.clone()}>
+        <ContextProvider<RustmasApiClient> context={(*api).clone()}>
             <BrowserRouter>
-                <header>
-                    <h1>{"Rustmas"}</h1>
-                </header>
-                <div class="content">
-                    <Switch<Route> render={switch} />
+                <div class="app">
+                    <Notifications>
+                        <Switch<Route> render={switch} />
+                    </Notifications>
                 </div>
             </BrowserRouter>
         </ContextProvider<RustmasApiClient>>
     }
 }
 
-fn switch(routes: Route) -> Html {
-    match routes {
-        Route::Home => html! { <AnimationControl /> },
-        Route::Settings { section } => html! { <Settings section={section} /> },
-        Route::SettingsMain => html! { <Settings section={None::<String>} /> },
-        Route::NotFound => html! { <h2> {"Not found"} </h2> },
+/// Every route renders the same page, so that the scene keeps running.
+fn switch(route: Route) -> Html {
+    match route {
+        Route::Home => html! { <Home settings={None::<String>} /> },
+        Route::SettingsMain => html! { <Home settings={Some("events".to_owned())} /> },
+        Route::Settings { section } if section == "events" || section == "animations" => {
+            html! { <Home settings={Some(section)} /> }
+        }
+        Route::Settings { .. } | Route::NotFound => html! { <Redirect<Route> to={Route::Home} /> },
     }
 }
 

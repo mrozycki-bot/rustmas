@@ -29,15 +29,15 @@ at least 1.88.
 | `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (replaces the active points). |
 | `webapi-model` | `webapi-model` | Request/response types shared by backend and clients (capture API in `capture`). |
 | `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer; feature `capture` is the capture API client of the configurator. |
-| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`. Uses `style_dark.css`. |
-| `visualizer` | `rustmas-visualizer` | Bevy 0.14 view of the lights, embedded in WebUI (feature `visualizer`). Standalone binary is unsupported. |
+| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`: the "winter night" design of `docs/webui-redesign-plan.md`, one page (`home.rs`) with the scene behind glass panels, a bottom sheet at 900 px wide or less. Styles in `style_dark.css`; fonts bundled in `webui/fonts/`. |
+| `visualizer` | `rustmas-visualizer` | WebGL2 view of the lights, embedded in WebUI (feature `visualizer`): a spruce grown around the lights (`tree.rs`), orbit camera (`camera.rs`), sky, snow. A library only, no binary. |
 | `capture-driver` | `rustmas-capture-driver` | The capture protocol driven from a client (retries, outages, resuming, questions to the user), without terminal or camera library: a frontend implements `Rig` and receives `Event`s. Its `types` need only serde (feature `runtime` off), for WASM UIs. |
 | `configurator` | `rustmas-configurator` | Terminal frontend of `capture-driver`: takes pictures with a camera (OpenCV, with a preview), uploads them, saves or applies the result. Words of the driver's events in `wording.rs`. |
 
 Also: `configurator-app/` (the phone app: **its own Cargo workspace**, outside the table above, with its own lock file and Rust toolchain; see its README and `docs/configurator-app-plan.md`), `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `docker/`,
 `flake.nix` and `nix/` (packages and a NixOS module, guide in `nix/README.md`),
 `webapi/deployment/` (systemd and nginx examples), `webapi/CAPTURE_API.md` (capture protocol and
-API), `docs/light-capture-plan.md` (its design, the choices made and what was verified).
+API), `docs/light-capture-plan.md` (its design, the choices made and what was verified), `docs/webui-redesign-plan.md` (the WebUI redesign and the WebGL2 visualizer that replaced Bevy, with its status in section 8; mockup pictures and prototype code in `docs/webui-redesign/`).
 `captures/` (ignored by git and Docker) is where the backend keeps capture sessions, and may hold
 the owner's private pictures: never commit or upload anything from it.
 
@@ -59,6 +59,10 @@ the owner's private pictures: never commit or upload anything from it.
   A new crate under `animations/` needs `Cargo.toml` (`cdylib`), `.cargo/config.toml`,
   `manifest.json`, `src/lib.rs`. The `.crab` file `crabwrap` writes is named after the directory,
   with `_` for `-` (`animations/audio-boom` gives `audio_boom.crab`), not after the manifest `id`.
+  The manifest's `tags` give the WebUI's filter chips (`testing` ones are hidden under "All"), and
+  `"pointer_input": true` (optional) makes dragging on the tree paint by default (Draw sets it).
+  Both reach the WebUI through `/animations/list/`; rows registered before a manifest change keep
+  the old values until Settings → Animations → Refresh list.
 - **Parameters**: `set_parameters` in the guest silently ignores JSON that does not deserialize,
   so send the full set. Enum values travel as strings, so the field must deserialize from one. Saved values live in SQLite (`animation_parameters`) and are reconciled
   against the current schema on switch (`webapi/src/parameters/logic.rs`). `EnumSchema` values
@@ -196,8 +200,8 @@ As of 2026-12-04.
   default or the range is wrong is the owner's call.
 - A plugin that rejects parameters does so silently; the WIT interface cannot report it.
 - Capture sessions and backups of the points file are never removed automatically.
-- Rejecting detections: the phone app has the client (review screen); the configurator never will. The WebUI knows nothing about capture sessions (refused
-  changes only show in the browser console), and its visualizer needs a reload after new points.
+- Rejecting detections: the phone app has the client (review screen); the configurator never will. The WebUI knows nothing about capture sessions beyond a banner when
+  a change is refused with 409, and its visualizer needs a reload after new points.
 - UDP lights cannot confirm a capture frame, TCP lights only weakly, and two UDP endpoints cannot
   work, as both bind source port 1234.
 - Docker mounts the points file by itself: it is overwritten in place, and replacing it on the host

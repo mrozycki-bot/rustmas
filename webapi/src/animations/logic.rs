@@ -12,6 +12,16 @@ use crate::config::RustmasConfig;
 use crate::db::SharedDbConnection;
 use crate::parameters;
 
+/// The animation as the API lists it.
+pub(crate) fn to_animation(db_plugin: animations::storage::DbAnimation) -> Animation {
+    Animation {
+        id: db_plugin.animation_id,
+        name: db_plugin.manifest.display_name,
+        tags: db_plugin.manifest.tags,
+        pointer_input: db_plugin.manifest.pointer_input,
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum LogicError {
     #[error("failed to perform operation: {0}")]
@@ -249,10 +259,7 @@ impl Logic {
                 .await
                 .map_err(|e| LogicError::InternalError(e.to_string()))?
                 .into_iter()
-                .map(|db_plugin| Animation {
-                    id: db_plugin.animation_id,
-                    name: db_plugin.manifest.display_name,
-                })
+                .map(to_animation)
                 .collect(),
             current_animation_id: controller.current_animation_id().await,
         })
