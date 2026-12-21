@@ -26,7 +26,7 @@ at least 1.88.
 | `events` | `events` | Event generators: beat and FFT (feature `audio`), MIDI (feature `midi`). |
 | `i18n` | `rustmas-i18n` | Fluent messages: choosing a language, `Translator` with fallback to English, the message names of animation translations (`plugin`), and checks of `.ftl` files (feature `check`; its tests check every `.ftl` of the WebUI and the animations). The phone app has its own copy in `configurator-app/bridge`. |
 | `light-client` | `rustmas-light-client` | HTTP/TCP/UDP/USB-serial output, byte order, gamma correction, reconnect backoff. |
-| `light-detection` | `rustmas-light-detection` | Picture detection, position math and their CSV files, as pure functions: a native port of the former OpenCV configurator code, except 3D positions (`tree.rs`), which find wrong detections by themselves. Used by `webapi`. |
+| `light-detection` | `rustmas-light-detection` | Picture detection, position math and their CSV files, as pure functions: a native port of the former OpenCV configurator code, except finding the light in the pictures (`detect.rs`) and 3D positions (`tree.rs`), which find wrong detections by themselves. Used by `webapi`. |
 | `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (replaces the active points). |
 | `webapi-model` | `webapi-model` | Request/response types shared by backend and clients (capture API in `capture`). |
 | `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer; feature `capture` is the capture API client of the configurator. |
@@ -189,7 +189,8 @@ just skip_configurator=true ci       # without OpenCV
   350-light capture replayed through the API gave the positions of the old code within 0.006 units
   (with the same detections rejected). Since 2026-12-21 3D positions are computed differently: on
   that capture 30 of the 32 detections which the owner had rejected by hand are left out by
-  themselves, and rejecting them moves 2 lights by more than 0.05. On Linux, only
+  themselves. The detection changed too, and no longer finds 22 of the 32; its confidence says how
+  much a light stands out, not how bright it is. On Linux, only
   in containers on the Mac (Debian 12 arm64, OpenCV 4.6.0, Rust 1.90.0): `just ci` passes with
   `CARGO_BUILD_JOBS=1` (with the default, the linker was killed for lack of memory in Docker's
   7.75 GiB), and the configurator has run end to end against a `--no-default-features` backend with

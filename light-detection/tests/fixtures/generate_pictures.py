@@ -4,6 +4,9 @@
 Everything under "expected" is what cv2 itself computes, following the old configurator
 (`cv.rs`): `imread(path, 1)`, `BGR2GRAY`, `absdiff`, one default `erode`, `minMaxLoc`.
 
+Of the `detection` cases, the tests still compare the grayscale pictures, and for scenes with a light
+its position. The difference and erosion are what the old configurator computed.
+
 Run from the repository root (the fixtures in the repository were made with OpenCV 5.1.0):
 
     python3 -I light-detection/tests/fixtures/generate_pictures.py

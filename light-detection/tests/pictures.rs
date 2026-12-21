@@ -1,16 +1,16 @@
-//! The picture side against OpenCV. The fixtures and everything they expect come from cv2, see
-//! `tests/fixtures/generate_pictures.py`.
+//! The picture side. Decoding and grayscale are compared with OpenCV: these fixtures and what they
+//! expect come from cv2, see `tests/fixtures/generate_pictures.py`. Finding the light is no longer
+//! what the old configurator did, and has tests of its own.
 
 use std::{fs, path::PathBuf};
 
 use rustmas_light_detection::{
-    DEBUG_STAGE_NAMES, Detection, GrayImage, MAX_PICTURE_SIDE, PictureError, PictureFormat, Rgb,
-    RgbImage, StagePicture, WithConfidence, decode_picture, detect_format, detect_light,
+    DEBUG_STAGE_NAMES, Detection, GrayImage, Luma, MAX_PICTURE_SIDE, PictureError, PictureFormat,
+    Rgb, RgbImage, StagePicture, WithConfidence, decode_picture, detect_format, detect_light,
     detect_light_with_stages, encode_gray_jpeg, encode_jpeg, mark_light, to_grayscale,
 };
 
 const LOSSLESS_DETECTION_CASES: usize = 34;
-const JPEG_DETECTION_CASES: usize = 2;
 const LOSSLESS_DECODING_CASES: usize = 27;
 const JPEG_DECODING_CASES: usize = 16;
 
@@ -53,24 +53,25 @@ fn expected_rgb(name: &str) -> RgbImage {
         .into_rgb8()
 }
 
-/// The four stages cv2 computed for a detection case: gray off, gray on, difference, eroded.
-fn expected_stages(case: &str) -> [GrayImage; 4] {
+/// The grayscale pictures cv2 computed for a detection case, off and on. The file also has the
+/// difference and its erosion, which the old configurator looked for the light in.
+fn expected_gray(case: &str) -> [GrayImage; 2] {
     let name = format!("detection/{case}_expected.png");
     let stacked = image::load_from_memory(&fixture(&name))
         .unwrap_or_else(|error| panic!("{name}: {error}"))
         .into_luma8();
     let (width, height) = (stacked.width(), stacked.height() / 4);
     let length = (width * height) as usize;
-    [0, 1, 2, 3].map(|i| {
+    [0, 1].map(|i| {
         let pixels = stacked.as_raw()[i * length..(i + 1) * length].to_vec();
         GrayImage::from_raw(width, height, pixels).expect("stage size")
     })
 }
 
+/// Where the old configurator found the light.
 struct Maximum {
     case: String,
     position: (usize, usize),
-    value: u8,
 }
 
 fn maxima() -> Vec<Maximum> {
@@ -82,7 +83,6 @@ fn maxima() -> Vec<Maximum> {
             Maximum {
                 case: fields[0].to_owned(),
                 position: (fields[1].parse().unwrap(), fields[2].parse().unwrap()),
-                value: fields[3].parse().unwrap(),
             }
         })
         .collect()
@@ -114,73 +114,33 @@ fn stage_gray(picture: &StagePicture) -> &GrayImage {
 }
 
 #[test]
-fn detection_on_lossless_pictures_matches_opencv_exactly() {
+fn grayscale_of_lossless_pictures_matches_opencv_exactly() {
     let mut cases = 0;
-    for Maximum {
-        case,
-        position,
-        value,
-    } in maxima()
-    {
+    for Maximum { case, .. } in maxima() {
         if case.starts_with("jpeg_") {
             continue;
         }
         let (off, on) = gray_pair(&case, "png");
-        let [expected_off, expected_on, expected_diff, expected_eroded] = expected_stages(&case);
-        assert_eq!(off, expected_off, "{case}: grayscale off");
-        assert_eq!(on, expected_on, "{case}: grayscale on");
-
-        let (detection, stages) = detect_light_with_stages(&off, &on).unwrap();
-        assert_eq!(stage_gray(&stages[0].picture), &expected_off, "{case}");
-        assert_eq!(stage_gray(&stages[1].picture), &expected_on, "{case}");
-        assert_eq!(
-            stage_gray(&stages[2].picture),
-            &expected_diff,
-            "{case}: difference"
-        );
-        assert_eq!(
-            stage_gray(&stages[3].picture),
-            &expected_eroded,
-            "{case}: erosion"
-        );
-
-        assert_eq!(detection.inner, position, "{case}: position");
-        assert_eq!(
-            detection.confidence,
-            f64::from(value) / 255.0,
-            "{case}: confidence"
-        );
-        assert_eq!(
-            detect_light(&off, &on).unwrap(),
-            detection,
-            "{case}: both variants agree"
-        );
+        assert_eq!([off, on], expected_gray(&case), "{case}");
         cases += 1;
     }
     assert_eq!(cases, LOSSLESS_DETECTION_CASES);
 }
 
 #[test]
-fn detection_on_jpeg_pictures_is_close_to_opencv() {
+fn a_light_in_a_noisy_scene_is_found_where_opencv_found_it() {
     let mut cases = 0;
-    for Maximum {
-        case,
-        position,
-        value,
-    } in maxima()
-    {
-        if !case.starts_with("jpeg_") {
-            continue;
-        }
-        let (off, on) = gray_pair(&case, "jpg");
-        let [expected_off, expected_on, _, _] = expected_stages(&case);
-        for (got, want) in [(&off, &expected_off), (&on, &expected_on)] {
+    for Maximum { case, position } in maxima() {
+        let extension = match case.as_str() {
+            "scene" => "png",
+            "jpeg_scene" | "jpeg_scene_odd" => "jpg",
+            _ => continue,
+        };
+        let (off, on) = gray_pair(&case, extension);
+        for (got, want) in [&off, &on].into_iter().zip(&expected_gray(&case)) {
             assert_eq!(got.dimensions(), want.dimensions(), "{case}");
             let difference = largest_difference(got.as_raw(), want.as_raw());
-            assert!(
-                difference <= JPEG_TOLERANCE,
-                "{case}: grayscale differs by {difference}"
-            );
+            assert!(difference <= JPEG_TOLERANCE, "{case}: {difference}");
         }
         let detection = detect_light(&off, &on).unwrap();
         assert!(
@@ -189,14 +149,76 @@ fn detection_on_jpeg_pictures_is_close_to_opencv() {
             "{case}: found {:?}, OpenCV found {position:?}",
             detection.inner
         );
-        assert!(
-            (detection.confidence * 255.0 - f64::from(value)).abs() <= f64::from(JPEG_TOLERANCE),
-            "{case}: confidence {} for OpenCV value {value}",
-            detection.confidence
-        );
+        assert!(detection.confidence > 0.8, "{case}: {detection:?}");
         cases += 1;
     }
-    assert_eq!(cases, JPEG_DETECTION_CASES);
+    assert_eq!(cases, 3);
+}
+
+/// A dark picture with bright 5x5 spots around the given centers.
+fn spots(spots: &[(u32, u32, u8)]) -> GrayImage {
+    let mut picture = GrayImage::from_pixel(200, 100, Luma([20]));
+    for &(x, y, value) in spots {
+        for dx in 0..5 {
+            for dy in 0..5 {
+                picture.put_pixel(x + dx - 2, y + dy - 2, Luma([20 + value]));
+            }
+        }
+    }
+    picture
+}
+
+#[test]
+fn confidence_tells_how_much_brighter_the_light_is_than_anything_else() {
+    let find = |on: &[(u32, u32, u8)]| detect_light(&spots(&[]), &spots(on)).unwrap();
+    // The first of the equally bright pixels, one from the corner of the spot.
+    assert_eq!(find(&[(50, 40, 200)]), detection_at(49, 39, 1.0));
+    // A dim light is as good if there is nothing else.
+    assert_eq!(find(&[(50, 40, 40)]), detection_at(49, 39, 1.0));
+    assert_eq!(find(&[(50, 40, 200), (150, 60, 50)]).confidence, 0.75);
+    assert_eq!(find(&[(50, 40, 200), (52, 80, 100)]).confidence, 0.5);
+    assert_eq!(find(&[(50, 40, 200), (150, 40, 200)]).confidence, 0.0);
+    // Next to the light is its glow.
+    assert_eq!(find(&[(50, 40, 200), (56, 40, 150)]).confidence, 1.0);
+    // Too faint to be told from noise.
+    assert_eq!(find(&[(50, 40, 2)]).confidence, 0.2);
+}
+
+#[test]
+fn what_got_darker_is_not_a_light() {
+    let off = spots(&[(150, 60, 220)]);
+    let on = spots(&[(50, 40, 60)]);
+    assert_eq!(detect_light(&off, &on).unwrap(), detection_at(49, 39, 1.0));
+}
+
+#[test]
+fn noise_is_not_a_light() {
+    for case in ["noise", "noise_wide", "noise_dim"] {
+        let (off, on) = gray_pair(case, "png");
+        let detection = detect_light(&off, &on).unwrap();
+        assert!(!detection.confident(), "{case}: {detection:?}");
+    }
+}
+
+#[test]
+fn lights_at_the_border_and_in_tiny_pictures_are_found() {
+    for case in [
+        "corner_top_left",
+        "corner_bottom_right",
+        "border_left",
+        "border_top",
+    ] {
+        let (off, on) = gray_pair(case, "png");
+        let detection = detect_light(&off, &on).unwrap();
+        let (x, y) = detection.inner;
+        assert!(detection.confident(), "{case}");
+        assert!(on.get_pixel(x as u32, y as u32).0[0] >= 210, "{case}");
+    }
+    for (width, height) in [(1, 1), (1, 2), (2, 1), (1, 17), (17, 1), (2, 2), (3, 3)] {
+        let (off, on) = gray_pair(&format!("size_{width}x{height}"), "png");
+        let (x, y) = detect_light(&off, &on).unwrap().inner;
+        assert!(x < width && y < height);
+    }
 }
 
 #[test]
@@ -239,7 +261,7 @@ fn pictures_of_different_sizes_are_rejected() {
 }
 
 #[test]
-fn debug_stages_have_the_old_names_and_can_be_saved() {
+fn debug_stages_have_fixed_names_and_can_be_saved() {
     let (off, on) = gray_pair("scene", "png");
     let (detection, stages) = detect_light_with_stages(&off, &on).unwrap();
     let names: Vec<&str> = stages.iter().map(|stage| stage.name).collect();
@@ -250,15 +272,15 @@ fn debug_stages_have_the_old_names_and_can_be_saved() {
             "1_base_grayscale",
             "2_led_grayscale",
             "3_diff",
-            "4_eroded",
-            "5_eroded_marked"
+            "4_blurred",
+            "5_blurred_marked"
         ]
     );
 
-    // The last stage is the eroded difference in colour, with the detection marked.
-    let eroded = stage_gray(&stages[3].picture);
-    let mut expected = RgbImage::from_fn(eroded.width(), eroded.height(), |x, y| {
-        Rgb([eroded.get_pixel(x, y).0[0]; 3])
+    // The last stage is the blurred difference in colour, with the detection marked.
+    let blurred = stage_gray(&stages[3].picture);
+    let mut expected = RgbImage::from_fn(blurred.width(), blurred.height(), |x, y| {
+        Rgb([blurred.get_pixel(x, y).0[0]; 3])
     });
     mark_light(&mut expected, &detection);
     assert_eq!(stages[4].picture, StagePicture::Color(expected));

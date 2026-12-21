@@ -1,7 +1,8 @@
 //! Replays a historical capture of all four views through the API, on a backend without lights,
-//! and compares the positions with those computed from the reference measurements, before and after
-//! rejecting the detections which the owner had rejected by hand. That should hardly matter, as
-//! the computation finds wrong detections itself. It also prints how the measurements compare and what the session needs
+//! and compares the positions with those computed from the reference measurements, which the old
+//! code made. Then it rejects the wrong detections which the owner had rejected by hand, if they are
+//! still found in the same place. That should hardly matter, as the computation finds wrong
+//! detections itself. It also prints how the measurements compare and what the session needs
 //! on disk. Of the detections only aggregates and counts are printed, also in failures.
 //!
 //! The captures aren't part of the repository (see [`historical`](super::historical)), so the test
@@ -38,12 +39,12 @@ use super::{
 };
 
 const DEBUG_IMAGES_VARIABLE: &str = "LIGHT_CAPTURES_DEBUG_IMAGES";
-/// How far a light may be from where the reference measurements put it, with the same detections
-/// rejected. A few pixels can decide whether a detection near a limit is used, which moves that
-/// light further than the others: a few lights may be more than `NEAR` away.
-const MAX_DISTANCE: f64 = 0.1;
-const NEAR: f64 = 0.01;
-const MAX_NOT_NEAR: usize = 5;
+/// How far a light may be from where the reference measurements, with the hand edits, put it. Those
+/// lack some lights which are found now, so some lights may be more than `NEAR` away: 15 were, by up
+/// to 0.14, when this was written.
+const MAX_DISTANCE: f64 = 0.2;
+const NEAR: f64 = 0.05;
+const MAX_NOT_NEAR: usize = 25;
 /// Rejecting by hand may move this many lights by more than 0.05.
 const MAX_MOVED: usize = 5;
 /// Pixel positions this close count as the same.
@@ -95,6 +96,8 @@ async fn replays_a_historical_capture() {
     println!("\nMeasurements, {light_count} lights per view");
     let mut original = Agreement::default();
     let mut regenerated = Agreement::default();
+    // Wrong detections which the owner had rejected and which are still found in the same place.
+    let mut still_wrong = Vec::new();
     for (view, edited) in VIEWS.into_iter().zip(&edited) {
         let csv = backend.view_csv(&session, view).await;
         let new = parse_view(&csv, "the view CSV of the session");
@@ -106,7 +109,17 @@ async fn replays_a_historical_capture() {
             edited.len()
         );
         original.add(&old, &new, edited);
-        regenerated.add(&captures.reference_view("views", view), &new, edited);
+        let reference = captures.reference_view("views", view);
+        regenerated.add(&reference, &new, edited);
+        let same_place = |light: &usize| {
+            new[*light].confident() && pixels_apart(&reference[*light], &new[*light]) <= MAX_PIXELS
+        };
+        let lights: BTreeSet<usize> = edited.iter().copied().filter(same_place).collect();
+        println!(
+            "    of those edited by hand, {} are found in the same place",
+            lights.len()
+        );
+        still_wrong.push(lights);
     }
     original.print("original view CSVs (computed before saving as JPEG, with the hand edits)");
     regenerated.print("old code on the saved pictures (reference-opencv4/views)");
@@ -116,7 +129,7 @@ async fn replays_a_historical_capture() {
     Distances::between(&unedited, &computed(&captures, "views"))
         .print("nothing rejected, against the reference measurements");
 
-    for ((view, lights), attempt) in VIEWS.into_iter().zip(&edited).zip(attempts) {
+    for ((view, lights), attempt) in VIEWS.into_iter().zip(&still_wrong).zip(attempts) {
         let request = json!({ "lights": lights, "attempt": attempt });
         let path = format!("{base}/views/{view}/reject/");
         let answer = ok("reject", backend.post_json(&path, request).await);
@@ -285,7 +298,14 @@ impl Distances {
     }
 }
 
-/// How old measurements compare with new ones.
+fn pixels_apart(a: &Detection, b: &Detection) -> f64 {
+    let dx = a.inner.0 as f64 - b.inner.0 as f64;
+    let dy = a.inner.1 as f64 - b.inner.1 as f64;
+    dx.hypot(dy)
+}
+
+/// How old measurements compare with new ones. The confidence isn't compared, as it means something
+/// else now.
 #[derive(Default)]
 struct Agreement {
     rows: usize,
@@ -296,7 +316,6 @@ struct Agreement {
     only_new_edited: usize,
     /// Distances in pixels of the detections found by both.
     pixels: Vec<f64>,
-    max_confidence_difference: f64,
 }
 
 impl Agreement {
@@ -307,9 +326,7 @@ impl Agreement {
             match (old.confident(), new.confident()) {
                 (true, true) => {
                     self.both += 1;
-                    let dx = old.inner.0 as f64 - new.inner.0 as f64;
-                    let dy = old.inner.1 as f64 - new.inner.1 as f64;
-                    self.pixels.push(dx.hypot(dy));
+                    self.pixels.push(pixels_apart(old, new));
                 }
                 (false, false) => self.neither += 1,
                 (true, false) => self.only_old += 1,
@@ -317,11 +334,6 @@ impl Agreement {
                     self.only_new += 1;
                     self.only_new_edited += usize::from(edited.contains(&light));
                 }
-            }
-            // A confidence set to 0 by hand says nothing about the measurement.
-            if !(edited.contains(&light) && old.confidence == 0.0) {
-                let difference = (old.confidence - new.confidence).abs();
-                self.max_confidence_difference = self.max_confidence_difference.max(difference);
             }
         }
     }
@@ -331,8 +343,7 @@ impl Agreement {
         println!(
             "  against the {what}, {} rows:\n    detections found by both {}, by neither {}, only \
              then {}, only now {} (of which edited by hand {})\n    of those found by both, {near} are within \
-             {MAX_PIXELS} px; median {:.1} px, maximum {:.1} px\n    maximum difference of \
-             confidence, hand edits aside: {:.1} levels of 255",
+             {MAX_PIXELS} px; median {:.1} px, maximum {:.1} px",
             self.rows,
             self.both,
             self.neither,
@@ -341,7 +352,6 @@ impl Agreement {
             self.only_new_edited,
             median(&self.pixels),
             self.pixels.iter().copied().fold(0.0, f64::max),
-            self.max_confidence_difference * 255.0,
         );
     }
 }

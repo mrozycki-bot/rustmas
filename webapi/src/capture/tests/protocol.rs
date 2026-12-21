@@ -104,7 +104,7 @@ async fn a_full_3d_session() {
             assert_eq!(on["detection"]["index"], index);
             assert_eq!(on["detection"]["x"], x);
             assert_eq!(on["detection"]["y"], y);
-            assert_eq!(on["detection"]["confidence"], f64::from(240u8) / 255.0);
+            assert_eq!(on["detection"]["confidence"], 1.0);
             assert_eq!(on["lights_ready"], true);
             let next = if index + 1 < TREE_LIGHTS {
                 light(index + 1, "off")
@@ -184,7 +184,7 @@ async fn a_full_3d_session() {
     );
     for (index, row) in rows.iter().enumerate() {
         // Measurements are kept exactly while the view is being captured.
-        assert_eq!(row.confidence, f64::from(240u8) / 255.0);
+        assert_eq!(row.confidence, 1.0);
         let detection = &detections["detections"][index];
         assert_eq!(
             detection,

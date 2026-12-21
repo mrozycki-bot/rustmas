@@ -86,6 +86,12 @@ Image side:
 7. Debug stages, same names as today: `1_base_grayscale`, `2_led_grayscale`, `3_diff`,
    `4_eroded`, `5_eroded_marked`.
 
+Steps 3 to 5 were **replaced on 2026-12-21**: only what gets brighter counts, a 3x3 mean takes the
+place of the erosion (and of its name in the debug stages), and the confidence compares the brightest
+spot with the second brightest elsewhere, see `light-detection/src/detect.rs`. On the historical
+capture, compared with where the other views place each light, 1072 detections are within 30 px
+(920 before) and 17 are more than 60 px off (40 before). `imageproc` is gone.
+
 Math side: port `WithConfidence`, `mark_outliers_by_distance`, `normalize`, `merge_point`,
 `merge_perspectives`, `interpolate_gaps`, `extrapolate_ends` and the CSV functions from
 `configurator/src/capture.rs`, keeping thresholds, integer arithmetic and order of operations.

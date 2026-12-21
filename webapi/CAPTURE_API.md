@@ -340,7 +340,9 @@ The answer to the on picture of a light:
 ```
 
 `step` is the step expected now. `detection` is only present for on pictures; a confidence of at
-most 0.3 means the light wasn't found. `light_error` is present if `lights_ready` is `false`.
+most 0.3 means the light wasn't found. The confidence tells how much the light stands out: it is 1
+if nothing else got brighter between the two pictures, 0.5 if something elsewhere got brighter by
+half as much, and 0 if by as much. A dim light can have a high confidence. `light_error` is present if `lights_ready` is `false`.
 
 The answer to the reference picture comes once all pictures of the attempt are safely on disk,
 which takes longer than other uploads, the more so the more lights there are.
@@ -379,7 +381,7 @@ if the lights couldn't be set.
 * `reference/`: the reference picture with a ring around every detection of the view, except for
   skipped lights. JPEG.
 * `lights/{index}/debug/{stage}/`: only with `debug_images`. Stages: `1_base_grayscale`,
-  `2_led_grayscale`, `3_diff`, `4_eroded`, `5_eroded_marked`. JPEG.
+  `2_led_grayscale`, `3_diff`, `4_blurred`, `5_blurred_marked`. JPEG.
 
 404 if there is no such picture, 422 if the stored file is empty, which a power loss during a view
 can cause. While a view is being redone, these are the pictures of the new attempt: compare

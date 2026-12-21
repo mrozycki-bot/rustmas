@@ -584,8 +584,8 @@ pub fn jpeg(light: Option<(u32, u32)>) -> Vec<u8> {
     encoded(&picture(light), ImageFormat::Jpeg)
 }
 
-/// Where a light at `position` is found: the spot shrinks by one pixel on every side with the
-/// erosion, and the first of its brightest pixels wins.
+/// Where a light at `position` is found: only the pixels one from its edge or more have neighbours
+/// as bright on all sides, and the first of its brightest pixels wins.
 pub fn found_at((x, y): (u32, u32)) -> (u64, u64) {
     (u64::from(x) - 1, u64::from(y) - 1)
 }

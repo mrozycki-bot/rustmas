@@ -1,16 +1,27 @@
-//! Finding a light in a pair of pictures, one taken with the light off and one with it on. A port
-//! of the configurator's OpenCV code (`cv.rs`) that gives the same numbers.
+//! Finding a light in a pair of pictures, one taken with the light off and one with it on.
+//!
+//! The light is the brightest spot of what got brighter. How bright it is says little about whether
+//! it is the light: a light behind branches is dim, and a reflection or somebody walking by is
+//! bright. What tells is whether another spot is nearly as bright, so that is the confidence.
 
 use image::{GrayImage, Rgb, RgbImage};
-use imageproc::morphology::{Mask, grayscale_erode};
 
-use crate::{Detection, PictureError, WithConfidence, encode_gray_jpeg, encode_jpeg};
+use crate::{Detection, NOT_DETECTED, PictureError, WithConfidence, encode_gray_jpeg, encode_jpeg};
 
 /// Radius of the ring drawn by [`mark_light`], in pixels.
 const MARK_RADIUS: i64 = 20;
 /// The ring covers the pixels at most this far from the radius, which makes it about 2 pixels
 /// thick.
 const MARK_HALF_WIDTH: i64 = 1;
+
+/// The second brightest spot is looked for further from the brightest than this part of the longer
+/// side of the picture (60 pixels of 1920), as the glow of the light surrounds it.
+const GLOW_PART: usize = 32;
+/// The same in pixels, for tiny pictures.
+const MIN_GLOW: usize = 10;
+/// A spot which got brighter by less than this, of 255, can be noise, and is less credible the
+/// dimmer it is. The dimmest spots in a real capture were three times as bright.
+const FAINT: f64 = 10.0;
 
 const CONFIDENT_COLOR: Rgb<u8> = Rgb([0, 255, 0]);
 const UNCONFIDENT_COLOR: Rgb<u8> = Rgb([255, 0, 0]);
@@ -20,8 +31,8 @@ pub const DEBUG_STAGE_NAMES: [&str; 5] = [
     "1_base_grayscale",
     "2_led_grayscale",
     "3_diff",
-    "4_eroded",
-    "5_eroded_marked",
+    "4_blurred",
+    "5_blurred_marked",
 ];
 
 /// The picture of a debug stage.
@@ -60,12 +71,14 @@ pub fn to_grayscale(picture: &RgbImage) -> GrayImage {
     gray_picture(picture.dimensions(), values.collect())
 }
 
-/// Finds the light that is on in `on` and off in `off`: the brightest pixel of the difference of
-/// the two pictures, after one erosion that removes noise. The confidence is the value of that
-/// pixel divided by 255. Of several equally bright pixels the first one, row by row, wins.
+/// Finds the light that is on in `on` and off in `off`: the brightest pixel of what got brighter,
+/// averaged over 3x3 pixels against noise. Of several equally bright pixels the first one, row by
+/// row, wins.
+///
+/// The confidence is 1 if nothing else got brighter, and 0 if another spot, away from the glow of
+/// the first one, got as bright. A spot half as bright gives 0.5.
 pub fn detect_light(off: &GrayImage, on: &GrayImage) -> Result<Detection, PictureError> {
-    let diff = absolute_difference(off, on)?;
-    Ok(brightest_pixel(&erode(&diff)))
+    Ok(brightest_spot(&Blurred::new(&increase(off, on)?)))
 }
 
 /// Like [`detect_light`], and also returns the intermediate pictures, in the order of
@@ -74,12 +87,13 @@ pub fn detect_light_with_stages(
     off: &GrayImage,
     on: &GrayImage,
 ) -> Result<(Detection, [DebugStage; 5]), PictureError> {
-    let diff = absolute_difference(off, on)?;
-    let eroded = erode(&diff);
-    let detection = brightest_pixel(&eroded);
+    let diff = increase(off, on)?;
+    let blurred = Blurred::new(&diff);
+    let detection = brightest_spot(&blurred);
+    let blurred = blurred.to_picture();
 
-    let mut marked = RgbImage::from_fn(eroded.width(), eroded.height(), |x, y| {
-        let value = eroded.get_pixel(x, y).0[0];
+    let mut marked = RgbImage::from_fn(blurred.width(), blurred.height(), |x, y| {
+        let value = blurred.get_pixel(x, y).0[0];
         Rgb([value; 3])
     });
     mark_light(&mut marked, &detection);
@@ -88,7 +102,7 @@ pub fn detect_light_with_stages(
         StagePicture::Gray(off.clone()),
         StagePicture::Gray(on.clone()),
         StagePicture::Gray(diff),
-        StagePicture::Gray(eroded),
+        StagePicture::Gray(blurred),
         StagePicture::Color(marked),
     ];
     let mut names = DEBUG_STAGE_NAMES.into_iter();
@@ -131,7 +145,8 @@ pub fn mark_light(picture: &mut RgbImage, detection: &Detection) {
     }
 }
 
-fn absolute_difference(off: &GrayImage, on: &GrayImage) -> Result<GrayImage, PictureError> {
+/// How much brighter every pixel is with the light on. Those which got darker count as unchanged.
+fn increase(off: &GrayImage, on: &GrayImage) -> Result<GrayImage, PictureError> {
     if off.dimensions() != on.dimensions() {
         return Err(PictureError::DimensionMismatch {
             off: off.dimensions(),
@@ -141,7 +156,7 @@ fn absolute_difference(off: &GrayImage, on: &GrayImage) -> Result<GrayImage, Pic
     let values = off
         .pixels()
         .zip(on.pixels())
-        .map(|(off, on)| off.0[0].abs_diff(on.0[0]));
+        .map(|(off, on)| on.0[0].saturating_sub(off.0[0]));
     Ok(gray_picture(off.dimensions(), values.collect()))
 }
 
@@ -149,26 +164,85 @@ fn gray_picture((width, height): (u32, u32), values: Vec<u8>) -> GrayImage {
     GrayImage::from_raw(width, height, values).expect("one value for every pixel")
 }
 
-/// One erosion as OpenCV's `erode` does it by default: every pixel becomes the minimum of its
-/// 3x3 neighbourhood, counting only the neighbours inside the picture.
-fn erode(picture: &GrayImage) -> GrayImage {
-    if picture.is_empty() {
-        // `imageproc` panics on a picture without columns.
-        return picture.clone();
-    }
-    grayscale_erode(picture, &Mask::square(1))
+/// A picture in which every pixel is the mean of its 3x3 neighbourhood, counting only the
+/// neighbours inside the picture.
+struct Blurred {
+    width: usize,
+    height: usize,
+    /// In units of 1/[`Blurred::SCALE`], in which the mean of 1 to 9 neighbours is exact.
+    values: Vec<u16>,
 }
 
-/// The first pixel with the highest value, row by row, as OpenCV's `minMaxLoc` finds it. A black
-/// (or empty) picture gives pixel (0, 0) with confidence 0.
-fn brightest_pixel(picture: &GrayImage) -> Detection {
-    let values = || picture.pixels().map(|pixel| pixel.0[0]);
-    let highest = values().max().unwrap_or(0);
-    // An empty picture has no pixel at all, and is reported as (0, 0) too.
-    let index = values().position(|value| value == highest).unwrap_or(0);
-    let width = (picture.width() as usize).max(1);
+impl Blurred {
+    /// Divisible by every possible number of neighbours: 1, 2, 3, 4, 6 and 9.
+    const SCALE: u16 = 36;
+
+    fn new(picture: &GrayImage) -> Self {
+        let (width, height) = (picture.width() as usize, picture.height() as usize);
+        let pixels = picture.as_raw();
+        let mut values = Vec::with_capacity(width * height);
+        let mut columns = vec![0u16; width];
+        for y in 0..height {
+            let rows = y.saturating_sub(1)..(y + 2).min(height);
+            columns.fill(0);
+            for row in rows.clone() {
+                for (sum, &value) in columns.iter_mut().zip(&pixels[row * width..]) {
+                    *sum += u16::from(value);
+                }
+            }
+            values.extend((0..width).map(|x| {
+                let neighbours = &columns[x.saturating_sub(1)..(x + 2).min(width)];
+                let count = (neighbours.len() * rows.len()) as u16;
+                neighbours.iter().sum::<u16>() * (Self::SCALE / count)
+            }));
+        }
+        Self {
+            width,
+            height,
+            values,
+        }
+    }
+
+    fn to_picture(&self) -> GrayImage {
+        let round = |value: &u16| ((value + Self::SCALE / 2) / Self::SCALE) as u8;
+        let values = self.values.iter().map(round).collect();
+        gray_picture((self.width as u32, self.height as u32), values)
+    }
+}
+
+/// The first pixel with the highest value, row by row, with the confidence that it is the light. A
+/// black (or empty) picture gives pixel (0, 0) with confidence 0.
+fn brightest_spot(picture: &Blurred) -> Detection {
+    let highest = picture.values.iter().copied().max().unwrap_or(0);
+    if highest == 0 {
+        return NOT_DETECTED;
+    }
+    let index = picture.values.iter().position(|&value| value == highest);
+    let index = index.expect("the highest value is there");
+    let (x, y) = (index % picture.width, index / picture.width);
+
+    let glow = (picture.width.max(picture.height) / GLOW_PART).max(MIN_GLOW);
+    let left = x.saturating_sub(glow);
+    let right = (x + glow + 1).min(picture.width);
+    let second = picture
+        .values
+        .chunks_exact(picture.width)
+        .enumerate()
+        .flat_map(|(row, values)| {
+            if row.abs_diff(y) <= glow {
+                [&values[..left], &values[right..]]
+            } else {
+                [values, &[]]
+            }
+        })
+        .flatten()
+        .copied()
+        .max()
+        .unwrap_or(0);
+
+    let levels = f64::from(highest) / f64::from(Blurred::SCALE);
     WithConfidence {
-        inner: (index % width, index / width),
-        confidence: f64::from(highest) / 255.0,
+        inner: (x, y),
+        confidence: (1.0 - f64::from(second) / f64::from(highest)) * (levels / FAINT).min(1.0),
     }
 }
