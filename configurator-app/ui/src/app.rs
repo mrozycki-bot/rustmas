@@ -186,7 +186,11 @@ pub fn app() -> Html {
                         Screen::Server => html! { <Server on_connected={connected} /> },
                         Screen::Sessions => html! {
                             <Sessions
-                                list={(*list).clone().unwrap_or(CaptureSessionList { sessions: Vec::new() })}
+                                list={(*list).clone().unwrap_or(CaptureSessionList {
+                                    sessions: Vec::new(),
+                                    physical_endpoints: None,
+                                    available_space_bytes: None,
+                                })}
                                 on_refresh={refresh.clone()}
                                 on_go={go.clone()}
                             />
@@ -371,7 +375,8 @@ struct CaptureProps {
 #[function_component(CaptureScreen)]
 fn capture_screen(props: &CaptureProps) -> Html {
     let t = use_context::<Translator>().unwrap_or_default();
-    let state = use_reducer(|| CaptureState::with_translator(t.clone()));
+    let kind = props.options.kind;
+    let state = use_reducer(|| CaptureState::new(t.clone(), kind));
     let video = use_node_ref();
 
     {
@@ -480,8 +485,11 @@ fn capture_screen(props: &CaptureProps) -> Html {
             .unwrap_or(0);
         html! {
             <div class="progress">
+                <div class="progress-header">
+                    <span class="progress-side">{ words::progress_side(&t, state.kind, progress.view) }</span>
+                    <span class="progress-counts">{ words::progress_counts(&t, progress.done, progress.total, progress.found) }</span>
+                </div>
                 <div class="bar"><div class="fill" style={format!("width: {percent}%")}></div></div>
-                <span>{ words::progress_line(&t, progress.view, progress.done, progress.total, progress.found) }</span>
                 <div class="progress-timing">
                     <span>{ words::elapsed_line(&t, progress.elapsed_secs()) }</span>
                     <span>{ words::eta_line(&t, progress.eta_secs()) }</span>
@@ -523,17 +531,16 @@ fn capture_screen(props: &CaptureProps) -> Html {
             { for detection_mark }
             <div class="overlay">
                 { for progress }
-                if let Some(detection) = &state.last_detection {
-                    <p class="detection">{ words::detection_line(&t, detection.index, detection.x, detection.y, detection.confidence) }</p>
-                }
                 if let Some(camera) = &state.camera {
                     <p class="hint">{ camera.clone() }</p>
                 }
-                <ul class="log">
-                    { for state.log.iter().rev().take(6).map(|(level, line)| html! {
-                        <li class={ if *level == Level::Warning { "warning" } else { "" } }>{ line.clone() }</li>
-                    }) }
-                </ul>
+                if !state.log.is_empty() {
+                    <ul class="log">
+                        { for state.log.iter().rev().take(4).map(|(level, line)| html! {
+                            <li class={ if *level == Level::Warning { "warning" } else { "" } }>{ line.clone() }</li>
+                        }) }
+                    </ul>
+                }
                 <button class="danger" onclick={stop} disabled={state.stopping}>
                     { if state.stopping { t.t("capture-stopping") } else { t.t("capture-stop") } }
                 </button>

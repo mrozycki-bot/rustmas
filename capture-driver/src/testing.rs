@@ -554,6 +554,8 @@ impl Backend for FakeBackend {
     async fn list_sessions(&self) -> ApiResult<CaptureSessionList> {
         self.call("list", "", |world| {
             Ok(CaptureSessionList {
+                physical_endpoints: Some(world.physical_endpoints),
+                available_space_bytes: None,
                 sessions: world
                     .sessions
                     .iter()

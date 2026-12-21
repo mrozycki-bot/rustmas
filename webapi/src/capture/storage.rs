@@ -440,6 +440,11 @@ impl Storage {
         self.sessions.join(id.as_str())
     }
 
+    /// Free disk space available to unprivileged users on the filesystem storing captures.
+    pub fn available_space_bytes(&self) -> Option<u64> {
+        available_space_on(&self.sessions)
+    }
+
     /// Whether there is a session with this ID. An error if that can't be found out, which
     /// doesn't mean that there is none.
     pub fn exists(&self, id: &SessionId) -> Result<bool, StorageError> {
@@ -604,6 +609,37 @@ fn directory_size(directory: &Path) -> u64 {
             }
         })
         .sum()
+}
+
+#[cfg(unix)]
+fn available_space_on(path: &Path) -> Option<u64> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let target = path
+        .ancestors()
+        .find(|p| !p.as_os_str().is_empty() && p.exists())
+        .unwrap_or_else(|| Path::new("."));
+    let c_path = CString::new(target.as_os_str().as_bytes()).ok()?;
+    let mut stat = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `c_path` is a valid NUL-terminated path and `stat` points to valid writable memory.
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), stat.as_mut_ptr()) };
+    if rc != 0 {
+        return None;
+    }
+    // SAFETY: `statvfs` returned 0, so `stat` is initialized.
+    let stat = unsafe { stat.assume_init() };
+    let block_size = if stat.f_frsize > 0 {
+        stat.f_frsize
+    } else {
+        stat.f_bsize
+    };
+    #[allow(clippy::unnecessary_cast)]
+    (stat.f_bavail as u64).checked_mul(block_size as u64)
+}
+
+#[cfg(not(unix))]
+fn available_space_on(_path: &Path) -> Option<u64> {
+    None
 }
 
 #[cfg(test)]

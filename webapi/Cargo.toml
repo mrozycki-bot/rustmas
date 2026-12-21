@@ -32,6 +32,9 @@ anyhow = "1.0.94"
 itertools = "0.13.0"
 chrono = "0.4.30"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 animation-wrapper = { path = "../animation-wrapper", default-features = false, features = [
     "wrap",

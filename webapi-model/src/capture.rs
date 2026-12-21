@@ -180,6 +180,12 @@ pub struct CaptureAttemptStatus {
 pub struct CaptureSessionList {
     /// Oldest first.
     pub sessions: Vec<CaptureSessionSummary>,
+    /// Number of physical light controllers configured on the backend, if reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub physical_endpoints: Option<usize>,
+    /// Available disk space for captures on the backend, in bytes, if reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub available_space_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

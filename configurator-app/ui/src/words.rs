@@ -66,6 +66,9 @@ pub fn event(t: &Translator, event: &Event) -> Option<(Level, String)> {
     let text = match event {
         Event::SessionKnown { .. }
         | Event::SessionForgotten
+        | Event::Capturing { .. }
+        | Event::NoPhysicalEndpoints
+        | Event::ViewStarted { .. }
         | Event::Progress { .. }
         | Event::ProgressEnd
         | Event::Detection(_)
@@ -75,17 +78,6 @@ pub fn event(t: &Translator, event: &Event) -> Option<(Level, String)> {
         }
         Event::SessionAlreadyActive => t.t("event-session-already-active"),
         Event::DebugImagesUnavailable => t.t("event-debug-images-unavailable"),
-        Event::Capturing {
-            session,
-            light_count,
-        } => t.t_args(
-            "event-capturing",
-            &[
-                ("session", session.into()),
-                ("count", (*light_count).into()),
-            ],
-        ),
-        Event::NoPhysicalEndpoints => t.t("event-no-physical-endpoints"),
         Event::ViewAlreadyComplete {
             view,
             detected,
@@ -100,10 +92,6 @@ pub fn event(t: &Translator, event: &Event) -> Option<(Level, String)> {
         ),
         Event::UnfinishedViewRedone { view } => t.t_args(
             "event-unfinished-view-redone",
-            &[("view", view_name(t, *view).into())],
-        ),
-        Event::ViewStarted { view, .. } => t.t_args(
-            "event-view-started",
             &[("view", view_name(t, *view).into())],
         ),
         Event::CameraReopening => t.t("event-camera-reopening"),
@@ -403,17 +391,27 @@ pub fn applied(t: &Translator, replaced: &ReplacePointsResponse) -> Vec<String> 
     lines
 }
 
-pub fn progress_line(
-    t: &Translator,
-    view: CaptureView,
-    done: usize,
-    total: usize,
-    found: usize,
-) -> String {
+pub fn progress_side(t: &Translator, kind: CaptureKind, view: CaptureView) -> String {
+    let label = view_label(t, view);
+    let views = kind.views();
+    if views.len() <= 1 {
+        return label;
+    }
+    let index = views.iter().position(|&v| v == view).map_or(1, |i| i + 1);
     t.t_args(
-        "capture-progress",
+        "capture-view-of",
         &[
-            ("view", view_label(t, view).into()),
+            ("view", label.into()),
+            ("index", index.into()),
+            ("total", views.len().into()),
+        ],
+    )
+}
+
+pub fn progress_counts(t: &Translator, done: usize, total: usize, found: usize) -> String {
+    t.t_args(
+        "capture-progress-counts",
+        &[
             ("done", done.into()),
             ("total", total.into()),
             ("found", found.into()),
@@ -439,18 +437,6 @@ pub fn elapsed_line(t: &Translator, seconds: u64) -> String {
 pub fn eta_line(t: &Translator, seconds: Option<u64>) -> String {
     let eta = seconds.map_or_else(|| "--:--".to_owned(), duration);
     t.t_args("capture-eta", &[("eta", eta.into())])
-}
-
-pub fn detection_line(t: &Translator, index: usize, x: usize, y: usize, confidence: f64) -> String {
-    t.t_args(
-        "capture-detection",
-        &[
-            ("index", index.into()),
-            ("x", x.into()),
-            ("y", y.into()),
-            ("confidence", format!("{confidence:.2}").into()),
-        ],
-    )
 }
 
 pub fn missing_views(t: &Translator, views: &[CaptureView]) -> String {
@@ -488,6 +474,59 @@ pub fn view_result_line(
                 ("rejected", rejected.into()),
             ],
         ),
+    }
+}
+
+/// How large a byte count is, for people.
+pub fn size_text(bytes: u64) -> String {
+    const KIB: u64 = 1024;
+    const MIB: u64 = 1024 * KIB;
+    const GIB: u64 = 1024 * MIB;
+    const TIB: u64 = 1024 * GIB;
+    if bytes < MIB {
+        format!("{} KiB", bytes.div_ceil(KIB))
+    } else if bytes < GIB {
+        format!("{:.1} MiB", bytes as f64 / MIB as f64)
+    } else if bytes < TIB {
+        format!("{:.1} GiB", bytes as f64 / GIB as f64)
+    } else {
+        format!("{:.1} TiB", bytes as f64 / TIB as f64)
+    }
+}
+
+/// Estimated backend storage required for a new capture (~1.4 MiB per light per side without
+/// debug images, ~3.2 MiB with debug images).
+pub fn estimated_capture_bytes(kind: CaptureKind, light_count: usize, debug_images: bool) -> u64 {
+    let per_light_kib: u64 = if debug_images { 3_277 } else { 1_434 };
+    let views = kind.views().len() as u64;
+    per_light_kib
+        .saturating_mul(1024)
+        .saturating_mul(light_count as u64)
+        .saturating_mul(views)
+}
+
+pub fn sessions_space_line(
+    t: &Translator,
+    required_bytes: Option<u64>,
+    available_bytes: Option<u64>,
+) -> Option<String> {
+    match (required_bytes, available_bytes) {
+        (Some(required), Some(available)) => Some(t.t_args(
+            "sessions-space-both",
+            &[
+                ("required", size_text(required).into()),
+                ("available", size_text(available).into()),
+            ],
+        )),
+        (Some(required), None) => Some(t.t_args(
+            "sessions-space-required",
+            &[("required", size_text(required).into())],
+        )),
+        (None, Some(available)) => Some(t.t_args(
+            "sessions-space-available",
+            &[("available", size_text(available).into())],
+        )),
+        (None, None) => None,
     }
 }
 
@@ -581,6 +620,7 @@ pub fn webview_camera_description(
             ],
         ),
     };
+    description.push(' ');
     description.push_str(&suffix);
     description
 }
@@ -808,5 +848,77 @@ mod tests {
         assert_eq!(eta_line(&en(), Some(125)), "ETA: 02:05");
         assert_eq!(eta_line(&pl(), None), "Pozostało: --:--");
         assert_eq!(eta_line(&pl(), Some(125)), "Pozostało: 02:05");
+    }
+
+    #[test]
+    fn progress_side_and_counts_are_formatted() {
+        assert_eq!(
+            progress_side(&en(), CaptureKind::ThreeD, CaptureView::Right),
+            "Right (2 of 4)"
+        );
+        assert_eq!(
+            progress_side(&pl(), CaptureKind::ThreeD, CaptureView::Back),
+            "Tył (3 z 4)"
+        );
+        assert_eq!(
+            progress_side(&en(), CaptureKind::TwoD, CaptureView::Front),
+            "Front"
+        );
+        assert_eq!(
+            progress_counts(&en(), 12, 500, 11),
+            "Light 12 of 500, 11 found"
+        );
+        assert_eq!(
+            progress_counts(&pl(), 12, 500, 11),
+            "Lampka 12 z 500, wykryto 11"
+        );
+    }
+
+    #[test]
+    fn webview_camera_description_is_compact() {
+        assert_eq!(
+            webview_camera_description(&en(), 3840, 2160, 1920, 1080, &[], &[]),
+            "3840×2160 → 1920×1080 · all auto"
+        );
+        assert_eq!(
+            webview_camera_description(
+                &pl(),
+                1920,
+                1080,
+                1920,
+                1080,
+                &["ekspozycja".to_owned()],
+                &["ostrość".to_owned()],
+            ),
+            "1920×1080 · zablokowane: ekspozycja · auto: ostrość"
+        );
+    }
+
+    #[test]
+    fn size_and_space_estimate_are_formatted() {
+        assert_eq!(size_text(12 * 1024), "12 KiB");
+        assert_eq!(
+            size_text(estimated_capture_bytes(CaptureKind::TwoD, 1, false)),
+            "1.4 MiB"
+        );
+        assert_eq!(
+            size_text(estimated_capture_bytes(CaptureKind::TwoD, 1, true)),
+            "3.2 MiB"
+        );
+        let three_d_debug = estimated_capture_bytes(CaptureKind::ThreeD, 500, true);
+        assert_eq!(size_text(three_d_debug), "6.3 GiB");
+        assert_eq!(
+            sessions_space_line(&en(), Some(three_d_debug), Some(20 * 1024 * 1024 * 1024)),
+            Some("Estimated space: 6.3 GiB (20.0 GiB available)".to_owned())
+        );
+        assert_eq!(
+            sessions_space_line(&pl(), Some(three_d_debug), Some(20 * 1024 * 1024 * 1024)),
+            Some("Szacowane miejsce: 6.3 GiB (dostępne 20.0 GiB)".to_owned())
+        );
+        assert_eq!(
+            sessions_space_line(&en(), None, Some(5 * 1024 * 1024 * 1024)),
+            Some("Available space: 5.0 GiB".to_owned())
+        );
+        assert_eq!(sessions_space_line(&en(), None, None), None);
     }
 }

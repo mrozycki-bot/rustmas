@@ -5,7 +5,7 @@ use rustmas_configurator_app_bridge::{
     Outcome, Translator,
     driver::{Aim, Event, Level, Question},
 };
-use webapi_model::capture::{CaptureDetection, CaptureView};
+use webapi_model::capture::{CaptureDetection, CaptureKind, CaptureView};
 
 use crate::words;
 
@@ -105,9 +105,10 @@ impl CaptureProgress {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CaptureState {
     pub translator: Translator,
+    pub kind: CaptureKind,
     pub log: Vec<(Level, String)>,
     /// The view being captured, its light counts, and timing.
     pub progress: Option<CaptureProgress>,
@@ -140,11 +141,27 @@ pub enum CaptureAction {
     Finished(Outcome),
 }
 
+impl Default for CaptureState {
+    fn default() -> Self {
+        Self::new(Translator::default(), CaptureKind::ThreeD)
+    }
+}
+
 impl CaptureState {
-    pub fn with_translator(translator: Translator) -> Self {
+    pub fn new(translator: Translator, kind: CaptureKind) -> Self {
         Self {
             translator,
-            ..Self::default()
+            kind,
+            log: Vec::new(),
+            progress: None,
+            last_detection: None,
+            camera: None,
+            camera_size: None,
+            aim: None,
+            ask: None,
+            session: None,
+            stopping: false,
+            outcome: None,
         }
     }
 
@@ -379,14 +396,35 @@ mod tests {
             .reduce(CaptureAction::Event(Event::LightsReleased, 0))
             .reduce(CaptureAction::Event(
                 Event::Camera {
-                    description: "1920x1080".to_owned(),
+                    description: "1920×1080".to_owned(),
                 },
                 0,
             ))
-            .reduce(CaptureAction::Event(Event::NoPhysicalEndpoints, 0));
+            .reduce(CaptureAction::Event(
+                Event::Capturing {
+                    session: "s1".to_owned(),
+                    light_count: 10,
+                },
+                0,
+            ))
+            .reduce(CaptureAction::Event(
+                Event::ViewStarted {
+                    view: CaptureView::Front,
+                    attempt: 1,
+                },
+                0,
+            ))
+            .reduce(CaptureAction::Event(Event::NoPhysicalEndpoints, 0))
+            .reduce(CaptureAction::Event(
+                Event::LightSkipped {
+                    view: CaptureView::Front,
+                    index: 3,
+                },
+                0,
+            ));
         assert_eq!(state.log.len(), 2);
         assert_eq!(state.log[1].0, Level::Warning);
-        assert_eq!(state.camera.as_deref(), Some("1920x1080"));
+        assert_eq!(state.camera.as_deref(), Some("1920×1080"));
     }
 
     #[test]

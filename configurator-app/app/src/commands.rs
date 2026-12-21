@@ -331,6 +331,7 @@ fn native_camera_description(t: &Translator, info: &NativeInfo) -> String {
             ],
         ),
     };
+    description.push(' ');
     description.push_str(&suffix);
     description
 }
@@ -564,13 +565,11 @@ mod tests {
         };
         assert_eq!(
             native_camera_description(&en, &info),
-            "The camera (back) delivers 1920x1080 pictures. Locked: exposure, white balance. \
-             Automatic: focus"
+            "1920×1080 (back) · locked: exposure, white balance · auto: focus"
         );
         assert_eq!(
             native_camera_description(&pl, &info),
-            "Aparat (tylny) dostarcza zdjęcia 1920x1080. Zablokowane: ekspozycja, balans bieli. \
-             Automatyczne: ostrość"
+            "1920×1080 (tylny) · zablokowane: ekspozycja, balans bieli · auto: ostrość"
         );
     }
 

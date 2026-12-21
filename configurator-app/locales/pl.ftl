@@ -41,7 +41,10 @@ sessions-kind-3d = 3D: cztery strony choinki
 sessions-kind-2d = 2D: lampki rozłożone płasko, jedna strona
 sessions-light-count-label = Liczba lampek
 sessions-light-count-invalid = Liczba lampek musi wynosić od 1 do { $max }
-sessions-debug-images-label = Zachowaj obrazy diagnostyczne (wymaga znacznie więcej miejsca na serwerze)
+sessions-debug-images-label = Zachowaj obrazy diagnostyczne
+sessions-space-both = Szacowane miejsce: { $required } (dostępne { $available })
+sessions-space-required = Szacowane miejsce: { $required }
+sessions-space-available = Dostępne miejsce: { $available }
 sessions-start = Rozpocznij
 sessions-empty = Nie ma jeszcze żadnych sesji.
 sessions-state-active = zajmuje lampki
@@ -65,12 +68,13 @@ sessions-release = Zwolnij lampki
 sessions-delete = Usuń
 sessions-delete-confirm = Tak, usuń razem ze wszystkimi zdjęciami (bez możliwości cofnięcia)
 sessions-delete-cancel = Nie
+sessions-no-physical-endpoints = Serwer nie ma skonfigurowanych fizycznych sterowników lampek. Lampki zapalą się tylko, jeśli są połączone przez API wizualizatora (w przeciwnym razie sprawdź listę `lights` w pliku Rustmas.yaml).
 
 # Screen 3: Capture
-capture-progress = { $view }: lampka { $done } z { $total }, wykryto { $found }
+capture-view-of = { $view } ({ $index } z { $total })
+capture-progress-counts = Lampka { $done } z { $total }, wykryto { $found }
 capture-elapsed = Czas: { $elapsed }
 capture-eta = Pozostało: { $eta }
-capture-detection = Lampka { $index }: wykryto w ({ $x }, { $y }), pewność { $confidence }
 capture-stop = Zatrzymaj
 capture-stopping = Zatrzymywanie...
 capture-start = Start
@@ -138,20 +142,12 @@ spoiled-too-old = minęła ponad minuta od zdjęcia z wyłączonymi lampkami
 event-session-recovered = Sesja została utworzona, mimo że odpowiedź zaginęła: { $session }
 event-session-already-active = Sesja jest już aktywna. Upewnij się, że nic innego jej nie nagrywa
 event-debug-images-unavailable = Sesja została utworzona bez obrazów diagnostycznych i nie można już tego zmienić
-event-capturing =
-    Nagrywanie sesji { $session } ({ $count } { $count ->
-        [one] lampka
-        [few] lampki
-       *[other] lampek
-    })
-event-no-physical-endpoints = Serwer nie ma skonfigurowanych fizycznych sterowników lampek: żadne prawdziwe lampki się nie zapalą. Sprawdź listę `lights` w pliku Rustmas.yaml
 event-view-already-complete =
     Widok „{ $view }” jest już ukończony (wykryto { $detected } z { $total } { $total ->
         [one] lampki
        *[other] lampek
     })
 event-unfinished-view-redone = Ponowne nagrywanie widoku „{ $view }” nie zostało ukończone, więc jest wykonywane teraz
-event-view-started = Nagrywanie widoku „{ $view }”
 event-camera-reopening = Ponowne otwieranie aparatu
 event-picture-failed = Nie można zrobić zdjęcia: { $reason }
 event-light-skipped = Pominięto lampkę { $index } w widoku „{ $view }”
@@ -205,12 +201,12 @@ camera-lock-exposure = ekspozycja
 camera-lock-white-balance = balans bieli
 camera-lock-focus = ostrość
 
-camera-desc-native = Aparat ({ $name }) dostarcza zdjęcia { $width }x{ $height }
-camera-desc-webview = Aparat dostarcza zdjęcia { $width }x{ $height }
-camera-desc-webview-scaled = Aparat dostarcza zdjęcia { $width }x{ $height }, które są wysyłane jako { $uploadWidth }x{ $uploadHeight }
-camera-locks-none = . Niczego nie udało się zablokować: ekspozycja, balans bieli i ostrość są automatyczne
-camera-locks-all = . Zablokowane: { $locked }
-camera-locks-partial = . Zablokowane: { $locked }. Automatyczne: { $automatic }
+camera-desc-native = { $width }×{ $height } ({ $name })
+camera-desc-webview = { $width }×{ $height }
+camera-desc-webview-scaled = { $width }×{ $height } → { $uploadWidth }×{ $uploadHeight }
+camera-locks-none = · wszystko auto
+camera-locks-all = · zablokowane: { $locked }
+camera-locks-partial = · zablokowane: { $locked } · auto: { $automatic }
 
 # Camera & plugin errors
 camera-err-no-window = brak okna przeglądarki

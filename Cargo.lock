@@ -7170,6 +7170,7 @@ dependencies = [
  "futures-core",
  "image",
  "itertools 0.13.0",
+ "libc",
  "lightfx 0.1.0",
  "log",
  "reqwest",

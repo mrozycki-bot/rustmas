@@ -95,15 +95,21 @@ impl Logic {
     pub async fn list(&self) -> Result<CaptureSessionList, CaptureError> {
         let storage = self.storage.clone();
         let holder = self.lights.holder();
-        let sessions = run(move || {
-            Ok(storage
+        let (sessions, available_space_bytes) = run(move || {
+            let sessions = storage
                 .ids()?
                 .iter()
                 .filter_map(|id| review::summary(&storage, id, holder.as_ref() == Some(id)))
-                .collect())
+                .collect();
+            let available_space_bytes = storage.available_space_bytes();
+            Ok((sessions, available_space_bytes))
         })
         .await?;
-        Ok(CaptureSessionList { sessions })
+        Ok(CaptureSessionList {
+            sessions,
+            physical_endpoints: Some(self.endpoint_count),
+            available_space_bytes,
+        })
     }
 
     /// Creates a session and makes it the active one.

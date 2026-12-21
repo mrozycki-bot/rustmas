@@ -20,23 +20,27 @@ pub struct SessionsProps {
     pub on_go: Callback<Screen>,
 }
 
-/// How large a session is, for people.
-pub fn size_text(bytes: u64) -> String {
-    const MIB: f64 = 1024.0 * 1024.0;
-    if bytes < 1024 * 1024 {
-        format!("{} KiB", bytes.div_ceil(1024))
-    } else {
-        format!("{:.1} MiB", bytes as f64 / MIB)
-    }
-}
-
 #[function_component(Sessions)]
 pub fn sessions(props: &SessionsProps) -> Html {
     let t = use_context::<Translator>().unwrap_or_default();
     let kind = use_state(|| CaptureKind::ThreeD);
     let count = use_state(|| "500".to_owned());
-    let debug_images = use_state(|| false);
+    let debug_images = use_state(|| true);
     let error = use_state(|| None::<String>);
+
+    let parsed_count = count
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|n| (1..=MAX_CAPTURE_LIGHT_COUNT).contains(n));
+    let required_space =
+        parsed_count.map(|n| words::estimated_capture_bytes(*kind, n, *debug_images));
+    let available_space = props.list.available_space_bytes;
+    let space_line = words::sessions_space_line(&t, required_space, available_space);
+    let space_tight = matches!(
+        (required_space, available_space),
+        (Some(required), Some(available)) if required > available
+    );
 
     let start = {
         let (kind, count, debug_images, error, t) = (
@@ -93,6 +97,9 @@ pub fn sessions(props: &SessionsProps) -> Html {
                 <button class="secondary" onclick={refresh}>{ t.t("sessions-refresh") }</button>
                 <button class="secondary" onclick={settings}>{ t.t("sessions-server") }</button>
             </div>
+            if props.list.physical_endpoints == Some(0) {
+                <p class="warning">{ t.t("sessions-no-physical-endpoints") }</p>
+            }
             <form class="card" onsubmit={start}>
                 <h2>{ t.t("sessions-new-title") }</h2>
                 <label>
@@ -118,6 +125,9 @@ pub fn sessions(props: &SessionsProps) -> Html {
                         })} />
                     { format!(" {}", t.t("sessions-debug-images-label")) }
                 </label>
+                if let Some(line) = space_line {
+                    <p class={ if space_tight { "warning" } else { "hint" } }>{ line }</p>
+                }
                 <button type="submit">{ t.t("sessions-start") }</button>
                 if let Some(message) = &*error { <p class="error">{ message.clone() }</p> }
             </form>
@@ -207,7 +217,7 @@ fn session_row(props: &RowProps) -> Html {
         session.light_count,
         session.completed_views.len(),
         all_views.len(),
-        &size_text(session.size_bytes),
+        &words::size_text(session.size_bytes),
         session.state,
     );
 

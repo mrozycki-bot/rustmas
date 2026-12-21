@@ -235,9 +235,13 @@ async fn a_full_3d_session() {
     assert!(!dir.session(&session).exists());
     assert_error(backend.get(&format!("{base}/")).await, 404);
     assert_error(backend.post(&format!("{base}/delete/")).await, 404);
-    assert_eq!(
-        backend.read("/capture/sessions/").await,
-        json!({ "sessions": [] })
+    let list = backend.read("/capture/sessions/").await;
+    assert_eq!(list["sessions"], json!([]));
+    assert_eq!(list["physical_endpoints"], json!(0));
+    assert!(
+        list["available_space_bytes"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
     );
 }
 
@@ -472,9 +476,13 @@ async fn invalid_requests_are_refused() {
         400,
     );
     assert!(!backend.lights_reserved().await);
-    assert_eq!(
-        backend.read("/capture/sessions/").await,
-        json!({ "sessions": [] })
+    let list = backend.read("/capture/sessions/").await;
+    assert_eq!(list["sessions"], json!([]));
+    assert_eq!(list["physical_endpoints"], json!(0));
+    assert!(
+        list["available_space_bytes"]
+            .as_u64()
+            .is_some_and(|n| n > 0)
     );
 
     // The largest number of lights.
@@ -1585,7 +1593,10 @@ async fn early_lights_uploads_flush_headers_and_handle_errors() {
     backend.start_view(&session, "front").await;
 
     let client = reqwest::Client::new();
-    let base = format!("http://{}/capture/sessions/{session}/views/front", backend.address);
+    let base = format!(
+        "http://{}/capture/sessions/{session}/views/front",
+        backend.address
+    );
 
     // Pre-validation errors still return 415/422 before touching the lights.
     let bad = client
@@ -1620,7 +1631,9 @@ async fn early_lights_uploads_flush_headers_and_handle_errors() {
         .unwrap();
     assert_eq!(resp.status(), 200);
     assert_eq!(
-        resp.headers().get("x-lights-ready").and_then(|v| v.to_str().ok()),
+        resp.headers()
+            .get("x-lights-ready")
+            .and_then(|v| v.to_str().ok()),
         Some("true")
     );
     let body: Value = resp.json().await.unwrap();
@@ -1637,7 +1650,9 @@ async fn early_lights_uploads_flush_headers_and_handle_errors() {
         .unwrap();
     assert_eq!(resp.status(), 200);
     assert_eq!(
-        resp.headers().get("x-lights-ready").and_then(|v| v.to_str().ok()),
+        resp.headers()
+            .get("x-lights-ready")
+            .and_then(|v| v.to_str().ok()),
         Some("true")
     );
     let body: Value = resp.json().await.unwrap();

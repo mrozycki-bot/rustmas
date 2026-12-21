@@ -11,10 +11,10 @@ view-right = right
 view-back = back
 view-left = left
 
-view-label-front = front
-view-label-right = right
-view-label-back = back
-view-label-left = left
+view-label-front = Front
+view-label-right = Right
+view-label-back = Back
+view-label-left = Left
 
 step-light-off = the off picture of light { $index }
 step-light-on = the on picture of light { $index }
@@ -42,7 +42,10 @@ sessions-kind-3d = 3D: four sides of the tree
 sessions-kind-2d = 2D: lights laid out flat, one side
 sessions-light-count-label = Number of lights
 sessions-light-count-invalid = The number of lights is from 1 to { $max }
-sessions-debug-images-label = Keep the debug images (needs much more space on the backend)
+sessions-debug-images-label = Keep the debug images
+sessions-space-both = Estimated space: { $required } ({ $available } available)
+sessions-space-required = Estimated space: { $required }
+sessions-space-available = Available space: { $available }
 sessions-start = Start
 sessions-empty = There are no sessions yet.
 sessions-state-active = holds the lights
@@ -57,12 +60,13 @@ sessions-release = Release the lights
 sessions-delete = Delete
 sessions-delete-confirm = Yes, delete it with all its pictures (no undo)
 sessions-delete-cancel = No
+sessions-no-physical-endpoints = No physical light controllers are configured on the backend. Lights will only turn on if connected via the visualizer API (otherwise check the `lights` list in Rustmas.yaml).
 
 # Screen 3: Capture
-capture-progress = { $view }: light { $done } of { $total }, { $found } found
+capture-view-of = { $view } ({ $index } of { $total })
+capture-progress-counts = Light { $done } of { $total }, { $found } found
 capture-elapsed = Elapsed: { $elapsed }
 capture-eta = ETA: { $eta }
-capture-detection = Light { $index }: found at ({ $x }, { $y }), confidence { $confidence }
 capture-stop = Stop
 capture-stopping = Stopping...
 capture-start = Start
@@ -118,11 +122,8 @@ spoiled-too-old = more than a minute has passed since the off picture
 event-session-recovered = The session had been created although the answer got lost: { $session }
 event-session-already-active = The session is active already. Make sure that nothing else is capturing it
 event-debug-images-unavailable = The session was created without debug images, which cannot be changed anymore
-event-capturing = Capturing session { $session } with { $count } lights
-event-no-physical-endpoints = The backend has no physical light endpoints configured: no real lights will light up. Check the `lights` list in its Rustmas.yaml
 event-view-already-complete = The { $view } view is complete already, with { $detected } of { $total } lights detected
 event-unfinished-view-redone = Capturing the { $view } view again was not finished, so it is done now
-event-view-started = Capturing the { $view } view
 event-camera-reopening = Opening the camera again
 event-picture-failed = Cannot take a picture: { $reason }
 event-light-skipped = Skipped light { $index } of the { $view } view
@@ -172,12 +173,12 @@ camera-lock-exposure = exposure
 camera-lock-white-balance = white balance
 camera-lock-focus = focus
 
-camera-desc-native = The camera ({ $name }) delivers { $width }x{ $height } pictures
-camera-desc-webview = The camera delivers { $width }x{ $height } pictures
-camera-desc-webview-scaled = The camera delivers { $width }x{ $height } pictures, which are uploaded as { $uploadWidth }x{ $uploadHeight }
-camera-locks-none = . Nothing could be locked: exposure, white balance and focus are automatic
-camera-locks-all = . Locked: { $locked }
-camera-locks-partial = . Locked: { $locked }. Automatic: { $automatic }
+camera-desc-native = { $width }×{ $height } ({ $name })
+camera-desc-webview = { $width }×{ $height }
+camera-desc-webview-scaled = { $width }×{ $height } → { $uploadWidth }×{ $uploadHeight }
+camera-locks-none = · all auto
+camera-locks-all = · locked: { $locked }
+camera-locks-partial = · locked: { $locked } · auto: { $automatic }
 
 # Camera & plugin errors
 camera-err-no-window = there is no window
