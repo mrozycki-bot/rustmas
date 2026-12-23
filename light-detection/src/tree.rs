@@ -13,11 +13,12 @@
 //! - The views of a light are compared: all of them must agree on its height, and opposite ones on
 //!   its horizontal position. When they don't, the largest agreeing group of views is kept.
 //!
-//! The effect of perspective is estimated from how much the views disagree about heights, and
-//! taken out of the positions.
+//! Where the cameras were is found from the lights too, see [`cameras`]. Perspective and crooked
+//! pictures are taken out of the positions, and views taken in another order are put right.
 
 use nalgebra::Vector3;
 
+use crate::cameras::{self, Views};
 use crate::compute::{
     Normalized, distance_2d, extrapolate_ends, interpolate_gaps, merge_perspectives, normalize,
 };
@@ -37,7 +38,7 @@ const MAX_GAP: usize = 10;
 /// disagreements are normally distributed.
 const DISAGREEMENT_FACTOR: f64 = 4.5;
 /// Smaller disagreements are always accepted. In units of the result, where a tree is 2 high.
-const MIN_DISAGREEMENT: f64 = 0.02;
+const MIN_DISAGREEMENT: f64 = 0.05;
 /// Views sharing fewer lights than this are not compared with each other.
 const MIN_SHARED: usize = 8;
 
@@ -51,12 +52,27 @@ const UNTRUSTED: f64 = 0.1;
 /// Computes 3D positions from detections taken from four sides. Every view must list the same
 /// lights in the same order, and a light that was not seen from a side is a
 /// [`NOT_DETECTED`](crate::NOT_DETECTED) entry (or any other unconfident detection).
+///
+/// If there are enough lights, only the front must be the right view: the others are put in order,
+/// see [`compute_3d_and_order`].
 pub fn compute_3d(
     front: &[Detection],
     right: &[Detection],
     back: &[Detection],
     left: &[Detection],
 ) -> Result<Vec<Position>, ComputeError> {
+    compute_3d_and_order(front, right, back, left).map(|(positions, _)| positions)
+}
+
+/// Like [`compute_3d`], and also returns which of the given views were really taken from the
+/// front, right, back and left, as far as the lights tell. It is the order of the arguments
+/// unless the user went around the tree another way than asked to.
+pub fn compute_3d_and_order(
+    front: &[Detection],
+    right: &[Detection],
+    back: &[Detection],
+    left: &[Detection],
+) -> Result<(Vec<Position>, [View; 4]), ComputeError> {
     let (f, r, b, l) = (front.len(), right.len(), back.len(), left.len());
     if f != r || f != b || f != l {
         return Err(ComputeError::LengthMismatch {
@@ -67,7 +83,7 @@ pub fn compute_3d(
         });
     }
 
-    let views = trusted_views([front, right, back, left])?;
+    let (views, order) = trusted_views([front, right, back, left])?;
     let used = views.each_ref().map(|view| confident(view));
 
     let [front, right, back, left] = views;
@@ -82,26 +98,28 @@ pub fn compute_3d(
 
     let mut positions = extrapolate_ends(interpolate_gaps(merged))?;
     fit_to_unit_box(&mut positions, &located, &used);
-    Ok(positions)
+    Ok((positions, order.map(|view| VIEWS[view])))
 }
 
-/// The views in common units and without perspective, with the detections which seem wrong marked
-/// as unconfident.
-fn trusted_views(views: [&[Detection]; 4]) -> Result<[Vec<Normalized>; 4], ComputeError> {
+/// The views in common units, straightened and in the order in which they were really taken, with
+/// the detections which seem wrong marked as unconfident. Also returns that order.
+fn trusted_views(views: [&[Detection]; 4]) -> Result<(Views, [usize; 4]), ComputeError> {
     let mut normalized = Vec::with_capacity(4);
     for (view, detections) in VIEWS.into_iter().zip(views) {
         let detections = keep_best_chain(detections.to_vec(), distance_2d);
         normalized.push(normalize(view, &detections)?);
     }
-    let mut views: [Vec<Normalized>; 4] = normalized.try_into().expect("four views");
-    align_views(&mut views);
-    let flat = without_perspective(&views);
-    drop_disagreeing(&mut views, &flat);
+    let arrange = |order: [usize; 4]| {
+        let mut views = order.map(|view| normalized[view].clone());
+        align_views(&mut views);
+        views
+    };
+    let order = cameras::best_order(arrange).unwrap_or([0, 1, 2, 3]);
+    let mut views = arrange(order);
+    let straight = straightened(&views);
+    drop_disagreeing(&mut views, &straight);
     // Again, as a wrong detection from the side gives a light the wrong distance to the camera.
-    // Without perspective the views can be aligned better.
-    let mut views = without_perspective(&views);
-    align_views(&mut views);
-    Ok(views)
+    Ok((straightened(&views), order))
 }
 
 fn confident<T: Default>(points: &[WithConfidence<T>]) -> Vec<bool> {
@@ -192,7 +210,7 @@ fn shared<'a>(
 
 /// Scales and shifts the views so that they agree on heights, and opposite views on horizontal
 /// positions. Views which share too few lights stay as they are.
-fn align_views(views: &mut [Vec<Normalized>; 4]) {
+fn align_views(views: &mut Views) {
     let (reference, others) = views.split_first_mut().expect("four views");
     for view in others {
         if let Some((scale, shift)) = fit_heights(reference, view) {
@@ -245,7 +263,7 @@ fn fit_heights(reference: &[Normalized], view: &[Normalized]) -> Option<(f64, f6
 
 /// How much all pairs of views disagree: about heights, and for opposite views about horizontal
 /// positions.
-fn disagreements(views: &[Vec<Normalized>; 4]) -> (Vec<f64>, Vec<f64>) {
+fn disagreements(views: &Views) -> (Vec<f64>, Vec<f64>) {
     let (mut heights, mut horizontal) = (Vec::new(), Vec::new());
     for a in 0..4 {
         for b in a + 1..4 {
@@ -258,64 +276,13 @@ fn disagreements(views: &[Vec<Normalized>; 4]) -> (Vec<f64>, Vec<f64>) {
     (heights, horizontal)
 }
 
-/// The views with the effect of perspective taken out: a light nearer to the camera appears further
-/// from the middle of the picture. How near a light is comes from the views from the sides; the
-/// distance of the camera and its height are those for which the views agree best about heights.
-/// Lights not seen from the sides stay as they are, and so do views which share too few lights.
-fn without_perspective(views: &[Vec<Normalized>; 4]) -> [Vec<Normalized>; 4] {
-    let middle = |light: usize, a: usize, b: usize| {
-        let seen = |view: usize| {
-            let point = &views[view][light];
-            point.confident().then_some(point.inner.0)
-        };
-        match (seen(a), seen(b)) {
-            (Some(a), Some(b)) => (a - b) / 2.0,
-            (Some(a), None) => a,
-            (None, Some(b)) => -b,
-            (None, None) => 0.0,
-        }
-        // The tree is 2 high, and hardly wider.
-        .clamp(-1.0, 1.0)
-    };
-    let near: Vec<[f64; 4]> = (0..views[0].len())
-        .map(|light| {
-            let (x, z) = (middle(light, 0, 2), middle(light, 1, 3));
-            [-z, x, z, -x]
-        })
-        .collect();
-    let flatten = |inverse_distance: f64, camera_height: f64| -> [Vec<Normalized>; 4] {
-        std::array::from_fn(|view| {
-            let points = views[view].iter().zip(&near);
-            points
-                .map(|(point, near)| {
-                    let shrink = 1.0 - near[view] * inverse_distance;
-                    let (x, y) = point.inner;
-                    Normalized {
-                        inner: (x * shrink, camera_height + (y - camera_height) * shrink),
-                        confidence: point.confidence,
-                    }
-                })
-                .collect()
-        })
-    };
-
-    let mut best = (f64::INFINITY, views.clone());
-    if disagreements(views).0.len() < MIN_SHARED {
-        return best.1;
+/// The views as straight cameras infinitely far away would have seen them, see
+/// [`Cameras::straighten`]. With too few lights to find the cameras they stay as they are.
+fn straightened(views: &Views) -> Views {
+    match cameras::fit(views) {
+        Some((cameras, _)) => cameras.straighten(views),
+        None => views.clone(),
     }
-    // From infinitely far to 2 from the axis of the tree, which is 2 high.
-    for inverse_distance in (0..=20).map(|step| f64::from(step) * 0.025) {
-        for camera_height in (-5..=5).map(|step| f64::from(step) * 0.2) {
-            let flat = flatten(inverse_distance, camera_height);
-            let Some(typical) = median(disagreements(&flat).0) else {
-                return flat;
-            };
-            if typical < best.0 {
-                best = (typical, flat);
-            }
-        }
-    }
-    best.1
 }
 
 /// How far two views may disagree, given all their disagreements.
@@ -329,7 +296,7 @@ fn disagreement_limit(disagreements: Vec<f64>) -> f64 {
 
 /// Keeps, for every light, the group of views which agree with each other and are most credible.
 /// They are compared by their positions in `flat`.
-fn drop_disagreeing(views: &mut [Vec<Normalized>; 4], flat: &[Vec<Normalized>; 4]) {
+fn drop_disagreeing(views: &mut Views, flat: &Views) {
     let (heights, horizontal) = disagreements(flat);
     let height_limit = disagreement_limit(heights);
     let horizontal_limit = disagreement_limit(horizontal);
@@ -491,34 +458,9 @@ mod tests {
         // Within the allowed step along the string, but too low for the other views.
         back[12].inner.1 += 60;
         let views = [&front[..], &right[..], &back[..], &left[..]];
-        let views = trusted_views(views).unwrap();
+        let (views, _) = trusted_views(views).unwrap();
         let trusted = views.each_ref().map(|view| view[12].confident());
         assert_eq!(trusted, [true, true, false, true]);
-    }
-
-    #[test]
-    fn perspective_is_taken_out() {
-        // A spiral seen from a distance of 4, in units of the result.
-        let views: [Vec<Normalized>; 4] = std::array::from_fn(|view| {
-            (0..100)
-                .map(|i| {
-                    let (sin, cos) = (f64::from(i) * 0.3).sin_cos();
-                    let (x, z) = (0.5 * cos, 0.5 * sin);
-                    let (across, near) = [(x, -z), (z, x), (-x, z), (-z, -x)][view];
-                    let y = f64::from(i) / 50.0 - 1.0;
-                    let scale = 4.0 / (4.0 - near);
-                    Normalized {
-                        inner: (across * scale, y * scale),
-                        confidence: 1.0,
-                    }
-                })
-                .collect()
-        });
-        let largest = |values: Vec<f64>| values.into_iter().fold(0.0, f64::max);
-        assert!(largest(disagreements(&views).0) > 0.2);
-        let (heights, horizontal) = disagreements(&without_perspective(&views));
-        assert!(largest(heights) < 0.01);
-        assert!(largest(horizontal) < 0.01);
     }
 
     #[test]

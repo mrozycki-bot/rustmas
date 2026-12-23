@@ -485,6 +485,12 @@ per light, in the format of the points file. The detected positions are scaled t
 extrapolated at the ends of the chain of lights, or seen from one side only, can lie outside of
 that.
 
+The views of a 3D session need not be exactly 90 degrees apart or taken from the same distance. If
+right, back and left were taken in another order than asked for (for example the other way around the
+tree), the computation puts them right, given enough lights, and the log says so. The front must be the front, as it decides
+which way the tree faces, and the pictures must not be mirrored: from those the tree comes out mirrored, and
+nothing can tell.
+
 422 if a view is missing, or if there are too few detections to compute positions (each view needs
 two found lights on different pixels, among other things); the message names the problem. When views
 are missing, the error object also includes a machine-readable `code` and the missing `views`:

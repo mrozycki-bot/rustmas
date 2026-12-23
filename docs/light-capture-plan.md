@@ -100,7 +100,14 @@ Math side: port `WithConfidence`, `mark_outliers_by_distance`, `normalize`, `mer
   `merge -> interpolate -> outliers(3D) -> interpolate -> extrapolate`. **Replaced on 2026-12-21**
   by `light-detection/src/tree.rs`, which finds wrong detections along the whole string and by
   comparing the views, and takes out perspective (described at its top), so parity with the old code, here and in WP6, no
-  longer applies to 3D positions.
+  longer applies to 3D positions. Since 2026-12-23 it finds the camera of every view
+  (`light-detection/src/cameras.rs`: rotation, shift, scale and distance), so the sides need not be
+  exactly 90 degrees apart, nor the camera straight or always as far away. It also puts views in
+  order which were taken in another one than asked for; only the front must be the front, and the
+  pictures must not be mirrored. With fewer than 20 lights seen from three sides there is no
+  camera to find, and the views are taken as given. Predicting where a light appears in a view from
+  the other three is typically off by 7 px instead of 19 on a capture of 400 lights whose right and left were
+  swapped, and by 4 px instead of 8 on the historical one.
 - 2D: `outliers -> normalize`; then `(x, -y, 0) -> interpolate -> extrapolate`.
 - Points CSV: `x,y,z`, no header, `-1,-1,-1` for unconfident points.
 - View CSV: `x,y,confidence` in pixels, no header, row i is light i.

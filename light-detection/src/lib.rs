@@ -13,6 +13,7 @@ use std::fmt;
 use nalgebra::Vector3;
 use serde::{Deserialize, Serialize};
 
+mod cameras;
 mod compute;
 mod csv_io;
 mod detect;
@@ -33,7 +34,7 @@ pub use picture::{
     MAX_PICTURE_SIDE, PictureError, PictureFormat, decode_picture, detect_format, encode_gray_jpeg,
     encode_jpeg, inspect_picture,
 };
-pub use tree::compute_3d;
+pub use tree::{compute_3d, compute_3d_and_order};
 
 /// A value together with how sure we are about it. A value is trusted when its confidence is
 /// above 0.3, see [`WithConfidence::confident`].

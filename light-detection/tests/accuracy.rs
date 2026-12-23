@@ -1,8 +1,8 @@
 //! How close `compute_3d` gets to the true positions of simulated trees, also when some of the
 //! detections are wrong. Distances are in the units of the simulated tree, which is 2 high.
 
-use nalgebra::Vector3;
-use rustmas_light_detection::{Detection, NOT_DETECTED, compute_3d};
+use nalgebra::{Matrix3, Rotation3, Vector3};
+use rustmas_light_detection::{Detection, NOT_DETECTED, View, compute_3d, compute_3d_and_order};
 
 const TREES: usize = 20;
 const LIGHTS: usize = 350;
@@ -13,7 +13,7 @@ fn wrong_detections_hardly_move_the_lights() {
         let mut random = Random(7);
         let mut distances = Vec::new();
         for _ in 0..TREES {
-            let Simulated { truth, views } = simulate(&mut random, LIGHTS, strays);
+            let Simulated { truth, views } = simulate(&mut random, LIGHTS, strays, 15.0);
             let positions = compute_3d(&views[0], &views[1], &views[2], &views[3]).unwrap();
             let points: Vec<_> = positions.iter().map(|position| position.inner).collect();
             distances.extend(errors(&points, &truth));
@@ -21,10 +21,9 @@ fn wrong_detections_hardly_move_the_lights() {
         let far = distances.iter().filter(|distance| **distance > 0.1).count();
         let far = far as f64 / distances.len() as f64;
         let median = quantile(&mut distances, 0.5);
-        // Measured: median 0.011 to 0.013 and up to 0.5% far; without taking out perspective
-        // 0.013 to 0.016 and 2%. The old computation had 0.09 and 47% with a tenth of the
-        // detections wrong.
-        assert!(median < 0.02, "{strays} wrong: median {median}");
+        // Measured: median 0.008 to 0.010 and up to 0.5% far. Taking all cameras for straight and
+        // equally far away gives 0.027 to 0.036 and up to 9%.
+        assert!(median < 0.015, "{strays} wrong: median {median}");
         assert!(
             far < 0.01,
             "{strays} wrong: {far} of the lights are far off"
@@ -33,9 +32,32 @@ fn wrong_detections_hardly_move_the_lights() {
 }
 
 #[test]
+fn the_order_of_the_views_does_not_matter() {
+    let mut random = Random(11);
+    for lights in [40, 70, 150] {
+        for strays in [0.0, 0.1] {
+            for _ in 0..5 {
+                let Simulated { views, .. } = simulate(&mut random, lights, strays, 15.0);
+                let [front, right, back, left] = views.each_ref().map(|view| &view[..]);
+                let (positions, order) = compute_3d_and_order(front, right, back, left).unwrap();
+                assert_eq!(order, [View::Front, View::Right, View::Back, View::Left]);
+                // The other way around the tree.
+                let (swapped, order) = compute_3d_and_order(front, left, back, right).unwrap();
+                assert_eq!(order, [View::Front, View::Left, View::Back, View::Right]);
+                assert_eq!(swapped, positions);
+                // At random, or by an app which asks for them in another order.
+                let (mixed, order) = compute_3d_and_order(front, back, left, right).unwrap();
+                assert_eq!(order, [View::Front, View::Left, View::Right, View::Back]);
+                assert_eq!(mixed, positions);
+            }
+        }
+    }
+}
+
+#[test]
 #[ignore = "prints how long the largest session takes"]
 fn times_the_most_lights() {
-    let Simulated { views, .. } = simulate(&mut Random(7), 21_845, 0.025);
+    let Simulated { views, .. } = simulate(&mut Random(7), 21_845, 0.025, 15.0);
     let started = std::time::Instant::now();
     compute_3d(&views[0], &views[1], &views[2], &views[3]).unwrap();
     println!("{:?}", started.elapsed());
@@ -49,8 +71,8 @@ fn quantile(values: &mut [f64], q: f64) -> f64 {
     values[((values.len() - 1) as f64 * q).round() as usize]
 }
 
-/// Distances after moving and scaling `points` onto `truth`, by medians: neither computation
-/// knows the true center or size.
+/// Distances after moving, scaling and turning `points` onto `truth`: the computation can't know
+/// the true center or size, nor which way is exactly up or to the front if the cameras were crooked.
 fn errors(points: &[Vector3<f64>], truth: &[Vector3<f64>]) -> Vec<f64> {
     let center = |points: &[Vector3<f64>]| {
         Vector3::from_fn(|axis, _| {
@@ -65,6 +87,20 @@ fn errors(points: &[Vector3<f64>], truth: &[Vector3<f64>]) -> Vec<f64> {
         .collect();
     let scale = quantile(&mut ratios, 0.5);
     let moved: Vec<_> = points.iter().map(|p| (p - from) * scale).collect();
+    // The best rotation (Kabsch), of the points which are about right.
+    let mut products = Matrix3::zeros();
+    for (p, t) in moved.iter().zip(truth) {
+        if (p - (t - to)).norm() < 0.2 {
+            products += (t - to) * p.transpose();
+        }
+    }
+    let svd = products.svd(true, true);
+    let mut rotation = svd.u.unwrap() * svd.v_t.unwrap();
+    if rotation.determinant() < 0.0 {
+        // A mirrored tree must not pass as a turned one.
+        rotation = Matrix3::identity();
+    }
+    let moved: Vec<_> = moved.iter().map(|p| rotation * p).collect();
     let mut offset = Vector3::zeros();
     for axis in 0..3 {
         let mut differences: Vec<f64> = moved
@@ -108,9 +144,9 @@ struct Simulated {
 }
 
 /// A string wound around a cone 2 high, photographed by a camera which is moved by hand
-/// around it: 3 to 6 from its axis, not quite at the same height, distance and angle. `strays` is
-/// the share of all detections which are somewhere else in the picture.
-fn simulate(random: &mut Random, lights: usize, strays: f64) -> Simulated {
+/// around it: 3 to 6 from its axis, at slightly different heights and distances, up to `crooked`
+/// degrees off in every angle. `strays` is the share of all detections which are somewhere else in the picture.
+fn simulate(random: &mut Random, lights: usize, strays: f64, crooked: f64) -> Simulated {
     let mut truth = Vec::new();
     let mut angle = 0.0;
     let mut wobble = (0.0, 0.0);
@@ -131,7 +167,9 @@ fn simulate(random: &mut Random, lights: usize, strays: f64) -> Simulated {
     let views = std::array::from_fn(|view| {
         let distance = distance * random.between(0.95, 1.05);
         let height = height + random.between(-0.05, 0.05);
-        let (sin, cos) = random.between(-5f64, 5.0).to_radians().sin_cos();
+        let (sin, cos) = random.between(-crooked, crooked).to_radians().sin_cos();
+        let mut angle = || random.between(-crooked, crooked).to_radians();
+        let pointed = Rotation3::from_euler_angles(angle() / 3.0, angle() / 3.0, angle() / 2.0);
         (0..lights)
             .map(|light| {
                 let p = truth[light];
@@ -161,12 +199,13 @@ fn simulate(random: &mut Random, lights: usize, strays: f64) -> Simulated {
                 if random.uniform() < hidden {
                     return NOT_DETECTED;
                 }
-                let scale = 425.0 * distance / (distance - near);
+                // The camera points at the middle of the tree, except for `pointed`.
+                let seen = pointed * Vector3::new(across, height - p.y, distance - near);
+                let scale = 425.0 * distance / seen.z;
                 Detection {
                     inner: (
-                        (960.0 + across * scale + 2.0 * random.normal()) as usize,
-                        (540.0 - height * 425.0 - (p.y - height) * scale + 2.0 * random.normal())
-                            as usize,
+                        (960.0 + seen.x * scale + 2.0 * random.normal()) as usize,
+                        (540.0 - height * 425.0 + seen.y * scale + 2.0 * random.normal()) as usize,
                     ),
                     confidence: random.between(0.5, 0.95),
                 }

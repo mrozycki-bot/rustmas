@@ -24,3 +24,8 @@ members = [
 resolver = "3"
 # The configurator app has a workspace of its own: see configurator-app/Cargo.toml.
 exclude = ["configurator-app"]
+
+# Finding the cameras is a lot of matrix arithmetic, a hundred times slower without optimization: a
+# test run would take more than 10 minutes, and a debug backend seconds for every result.
+[profile.dev.package.rustmas-light-detection]
+opt-level = 2

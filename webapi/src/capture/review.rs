@@ -1,8 +1,9 @@
 //! Looking at what has been captured: the state of sessions, the detections of completed views and
 //! the positions computed from them. Everything here blocks.
 
+use log::info;
 use rustmas_light_detection::{
-    Detection, compute_2d, compute_3d, read_coordinates, write_positions,
+    Detection, View, compute_2d, compute_3d_and_order, read_coordinates, write_positions,
 };
 use webapi_model::capture::{
     CaptureAttemptStatus, CaptureKind, CaptureLightDetection, CaptureLightsRequest,
@@ -250,12 +251,23 @@ pub fn compute(
     };
 
     let positions = match session.kind {
-        CaptureKind::ThreeD => compute_3d(
+        CaptureKind::ThreeD => compute_3d_and_order(
             &measurements(CaptureView::Front)?,
             &measurements(CaptureView::Right)?,
             &measurements(CaptureView::Back)?,
             &measurements(CaptureView::Left)?,
-        ),
+        )
+        .map(|(positions, order)| {
+            if order != [View::Front, View::Right, View::Back, View::Left] {
+                let [_, right, back, left] = order;
+                info!(
+                    "Capture session {id}: the views were taken in another order: the {right} view \
+                     is from the right, the {back} view from the back and the {left} view from the \
+                     left. The positions take this into account."
+                );
+            }
+            positions
+        }),
         CaptureKind::TwoD => compute_2d(&measurements(CaptureView::Front)?),
     }
     .map_err(|e| CaptureError::Unprocessable(e.to_string()))?;

@@ -39,12 +39,12 @@ use super::{
 };
 
 const DEBUG_IMAGES_VARIABLE: &str = "LIGHT_CAPTURES_DEBUG_IMAGES";
-/// How far a light may be from where the reference measurements, with the hand edits, put it. Those
-/// lack some lights which are found now, so some lights may be more than `NEAR` away: 15 were, by up
-/// to 0.14, when this was written.
-const MAX_DISTANCE: f64 = 0.2;
+/// How far a light may be from where the reference measurements, with the hand edits, put it. Not all
+/// detections are the same, so some lights are measured in one of them and only interpolated in the
+/// other: 9 lights were more than `NEAR` away, one of them by 0.21, when this was written.
+const MAX_DISTANCE: f64 = 0.25;
 const NEAR: f64 = 0.05;
-const MAX_NOT_NEAR: usize = 25;
+const MAX_NOT_NEAR: usize = 15;
 /// Rejecting by hand may move this many lights by more than 0.05.
 const MAX_MOVED: usize = 5;
 /// Pixel positions this close count as the same.

@@ -82,7 +82,9 @@ Capturing light positions
 
 The lights are captured from four directions, called "front", "right", "back" and "left". Which side
 of your setup is the "front" is up to you, but for each following direction you will need to move 90
-degrees counterclockwise around your tree (or rotate your tree by 90 degrees clockwise).
+degrees counterclockwise around your tree (or rotate your tree by 90 degrees clockwise). About 90
+degrees is enough, and if you go the other way around, the sides are put right when the positions
+are computed.
 
 ```
 cargo run --release --bin rustmas-configurator -- capture -n <count> -c <camera>
