@@ -88,6 +88,11 @@ the owner's private pictures: never commit or upload anything from it.
   websocket at `/state/`. Whatever changes one of these must publish it to `SharedState` before it
   unlocks the controller, in a `requests::detached` task. The WebUI (`live.rs`, `edits.rs`) shows
   this state, and uses the answers of its own requests only while the websocket is down.
+- **Continuing after a restart** (`webapi/src/resume`): a task follows `SharedState` and stores the
+  animation playing with its values (`playing_animation`, no row with the lights off) and changed event
+  generator parameters (`event_generator_parameters`), at most once a second and on a clean shutdown.
+  They are restored before the server listens. An animation which hangs the backend therefore comes back:
+  stop the backend and run `sqlite3 db.sqlite 'DELETE FROM playing_animation'`.
 - **Light capture**: a session reserves the lights (`Controller::reserve_lights`; the render task
   stays the only writer, nothing is rendered and events are dropped), accepts pictures from a
   client, detects with `light-detection` and computes positions on request. A mark on the trunk in

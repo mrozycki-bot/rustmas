@@ -7,4 +7,4 @@ mod shared;
 mod tests;
 
 pub use service::service;
-pub use shared::SharedState;
+pub use shared::{SharedState, State};

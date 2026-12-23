@@ -137,7 +137,8 @@ impl Clock {
     }
 }
 
-type EventGenerators = HashMap<String, Box<dyn EventGenerator>>;
+/// The event generators by ID.
+pub type EventGenerators = HashMap<String, Box<dyn EventGenerator>>;
 
 struct ControllerState {
     animation: Option<Box<dyn LoadedAnimation>>,
@@ -378,7 +379,16 @@ impl Controller {
     ///
     /// Must be called from within a tokio runtime.
     pub fn without_event_generators(lights: CombinedLightClient, points_count: usize) -> Self {
-        Self::start(lights, points_count, |_| HashMap::new(), Clock::System)
+        Self::with_event_generators(lights, points_count, HashMap::new())
+    }
+
+    /// As [`Self::without_event_generators`], with the given event generators.
+    pub fn with_event_generators(
+        lights: CombinedLightClient,
+        points_count: usize,
+        generators: EventGenerators,
+    ) -> Self {
+        Self::start(lights, points_count, |_| generators, Clock::System)
     }
 
     pub async fn current_animation_id(&self) -> Option<String> {

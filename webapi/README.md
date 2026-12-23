@@ -56,7 +56,8 @@ sudo apt install libopencv-dev
 
 ### Database
 
-Rustmas WebAPI uses an SQLite database to store animation parameter values.
+Rustmas WebAPI uses an SQLite database to store animation parameter values, and what plays, to
+continue with it after a restart.
 It runs appropriate migrations at startup, so for an initial run you only need
 to provide an empty SQLite database file. One has been provided in the repository
 as [`db.sqlite.example`](../db.sqlite.example) in the root of the project.

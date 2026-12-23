@@ -9,6 +9,7 @@ mod points;
 mod requests;
 #[cfg(test)]
 mod reservation_tests;
+mod resume;
 mod state;
 mod visualizer;
 
@@ -41,7 +42,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let shared_db = SharedDbConnection::from_config(&config).await?;
     let state = state::SharedState::default();
     let parameters = web::Data::new(parameters::Logic::from(shared_db.clone(), state.clone()));
-    let animations = web::Data::new(animations::Logic::from(shared_db, &config, state.clone())?);
+    let animations = web::Data::new(animations::Logic::from(
+        shared_db.clone(),
+        &config,
+        state.clone(),
+    )?);
+    let resume_storage = resume::Storage::new(shared_db);
 
     let (sender, receiver) = mpsc::channel::<lightfx::Frame>(1);
 
@@ -60,7 +66,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .inspect_err(|e| error!("Could not start animations controller: {e}"))?;
     let endpoint_count = controller.endpoint_count();
     animations.list_changed(&controller).await?;
+    resume::restore(&resume_storage, &controller, &animations, &parameters).await;
     state.event_generators_changed(&controller).await;
+    let saver = resume::Saver::start(resume_storage, &state);
     let controller = web::Data::new(Mutex::new(controller));
 
     let capture = web::Data::new(capture::Logic::new(
@@ -76,7 +84,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let listen_on = (config.server.address.clone(), config.server.port);
     info!("Listening on {}:{}", listen_on.0, listen_on.1);
 
-    HttpServer::new(move || {
+    let result = HttpServer::new(move || {
         App::new()
             .wrap(Cors::permissive())
             .service(events::service())
@@ -95,7 +103,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     })
     .bind(listen_on)?
     .run()
-    .await?;
+    .await;
+    saver.stop().await;
+    result?;
 
     Ok(())
 }

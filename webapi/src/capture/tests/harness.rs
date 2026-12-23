@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use image::{ImageFormat, Rgb, RgbImage};
 use lightfx::{Color, Frame};
 use rustmas_animator::{
-    Controller, ControllerConfig,
+    Controller, ControllerConfig, EventGenerators,
     light_client::{LightClient, LightClientError, LightsConfig, combined::CombinedLightClient},
     points_from_path,
 };
@@ -29,7 +29,7 @@ use crate::{
     db::SharedDbConnection,
     events, parameters,
     points::{self, PointsStore},
-    state, visualizer,
+    resume, state, visualizer,
 };
 
 /// A fresh directory which is removed when dropped.
@@ -228,6 +228,7 @@ pub struct Options {
     pub idle_timeout: Option<Duration>,
     /// Renaming over the points file fails.
     pub failing_rename: bool,
+    pub event_generators: EventGenerators,
 }
 
 impl Options {
@@ -249,6 +250,9 @@ pub struct Backend {
     pub address: SocketAddr,
     client: reqwest::Client,
     server: ServerHandle,
+    saver: resume::Saver,
+    pub state: state::SharedState,
+    pub config: RustmasConfig,
 }
 
 impl Backend {
@@ -275,7 +279,7 @@ impl Backend {
         let state = state::SharedState::default();
         let parameters = web::Data::new(parameters::Logic::from(db.clone(), state.clone()));
         let animations =
-            web::Data::new(animations::Logic::from(db, &config, state.clone()).unwrap());
+            web::Data::new(animations::Logic::from(db.clone(), &config, state.clone()).unwrap());
         let mut store = PointsStore::new(
             config.controller.points_path.clone(),
             config.capture.path.join("backups"),
@@ -292,13 +296,21 @@ impl Backend {
             .with_config(&config.controller.lights)
             .unwrap()
             .build_combined();
-        let mut controller = Controller::without_event_generators(lights, points.current().len());
+        let mut controller = Controller::with_event_generators(
+            lights,
+            points.current().len(),
+            options.event_generators,
+        );
         controller.set_confirmation_timeout(
             options
                 .confirmation_timeout
                 .unwrap_or(Duration::from_millis(1500)),
         );
         let endpoint_count = controller.endpoint_count();
+        let resume_storage = resume::Storage::new(db);
+        resume::restore(&resume_storage, &controller, &animations, &parameters).await;
+        state.event_generators_changed(&controller).await;
+        let saver = resume::Saver::start(resume_storage, &state);
         let controller = web::Data::new(Mutex::new(controller));
 
         let mut capture = capture::Logic::new(
@@ -315,6 +327,7 @@ impl Backend {
 
         let (_unused, receiver) = mpsc::channel(1);
         let visualizer = visualizer::service_factory(receiver);
+        let shared_state = state.clone();
         let app_data = (controller.clone(), points.clone(), web::Data::new(state));
         let server = HttpServer::new(move || {
             App::new()
@@ -349,11 +362,15 @@ impl Backend {
             address,
             client: reqwest::Client::new(),
             server: handle,
+            saver,
+            state: shared_state,
+            config,
         }
     }
 
     pub async fn stop(self) {
         self.server.stop(false).await;
+        self.saver.stop().await;
     }
 
     pub async fn lights_reserved(&self) -> bool {

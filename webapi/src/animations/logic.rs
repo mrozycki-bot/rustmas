@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use log::warn;
-use rustmas_animator::{AnimationFactory, AnimationFactoryError, ControllerError};
+use rustmas_animator::{AnimationFactory, AnimationFactoryError, AnimationPlugin, ControllerError};
 use webapi_model::{
     Animation, AnimationTranslation, AnimationTranslationsResponse, Configuration,
     ListAnimationsResponse, ParameterValue, capture::AnimationReload,
@@ -11,7 +11,7 @@ use webapi_model::{
 use crate::animations;
 use crate::config::RustmasConfig;
 use crate::db::SharedDbConnection;
-use crate::parameters;
+use crate::parameters::{self, reconcile_parameters};
 use crate::state::SharedState;
 
 /// The animation as the API lists it.
@@ -103,18 +103,7 @@ impl Logic {
         parameters: &parameters::Logic,
     ) -> Result<Configuration, LogicError> {
         ensure_lights_free(controller)?;
-        let db_plugin = self
-            .storage
-            .fetch_by_id(animation_id)
-            .await
-            .map_err(|e| LogicError::InternalError(e.to_string()))?
-            .ok_or_else(|| LogicError::NoSuchAnimation(animation_id.to_owned()))?;
-
-        let plugin = self
-            .animation_factory
-            .make_from_path(&db_plugin.path)
-            .await?;
-
+        let plugin = self.load(animation_id).await?;
         let configuration = controller.switch_animation(plugin).await?;
 
         // Published even if restoring the values fails, as the animation plays by now.
@@ -131,6 +120,53 @@ impl Logic {
             self.state.animation_started(controller, None).await;
             restored.map_err(|e| LogicError::InternalError(e.to_string()))
         }
+    }
+
+    async fn load(&self, animation_id: &str) -> Result<AnimationPlugin, LogicError> {
+        let db_plugin = self
+            .storage
+            .fetch_by_id(animation_id)
+            .await
+            .map_err(|e| LogicError::InternalError(e.to_string()))?
+            .ok_or_else(|| LogicError::NoSuchAnimation(animation_id.to_owned()))?;
+        Ok(self
+            .animation_factory
+            .make_from_path(&db_plugin.path)
+            .await?)
+    }
+
+    /// Starts the animation which played before a restart with the values it had, as far as they
+    /// fit its schema, which may have changed since. They may differ from the saved ones.
+    pub async fn resume(
+        &self,
+        animation_id: &str,
+        values: HashMap<String, ParameterValue>,
+        controller: &rustmas_animator::Controller,
+        parameters: &parameters::Logic,
+    ) -> Result<(), LogicError> {
+        let mut plugin = self.load(animation_id).await?;
+        let Configuration {
+            schema,
+            values: defaults,
+            ..
+        } = plugin
+            .configuration()
+            .await
+            .map_err(AnimationFactoryError::from)?;
+        let saved = parameters
+            .saved(animation_id)
+            .await
+            .filter(|saved| *saved != values)
+            .map(|saved| reconcile_parameters(defaults.clone(), saved, &schema));
+
+        // Before switching, so that it never renders with other values.
+        plugin
+            .set_parameters(&reconcile_parameters(defaults, values, &schema))
+            .await
+            .map_err(AnimationFactoryError::from)?;
+        controller.switch_animation(plugin).await?;
+        self.state.animation_started(controller, saved).await;
+        Ok(())
     }
 
     pub async fn turn_off(

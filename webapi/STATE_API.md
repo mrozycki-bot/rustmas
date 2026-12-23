@@ -30,6 +30,15 @@ parts which changed:
   nothing for much longer should connect again.
 - Capture sessions and new light positions are not announced.
 
+After a restart
+---------------
+
+The backend keeps `playing` and the parameters of the event generators in its database
+(`webapi/src/resume`), at most a second after they change and when it is stopped, and continues with
+them after a restart, before it accepts requests. Values which weren't saved are still `unsaved`
+then. If the animation cannot be started, the lights are off, and the next start tries again, unless
+something else has been played or the lights have been turned off since.
+
 Changing parameters
 -------------------
 

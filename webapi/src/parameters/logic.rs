@@ -177,7 +177,8 @@ impl Logic {
     }
 }
 
-fn reconcile_parameters(
+/// The values which fit the schema; the defaults in place of the others.
+pub(crate) fn reconcile_parameters(
     defaults: HashMap<String, ParameterValue>,
     mut values: HashMap<String, ParameterValue>,
     schema: &ConfigurationSchema,
