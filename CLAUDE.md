@@ -90,7 +90,9 @@ the owner's private pictures: never commit or upload anything from it.
   this state, and uses the answers of its own requests only while the websocket is down.
 - **Light capture**: a session reserves the lights (`Controller::reserve_lights`; the render task
   stays the only writer, nothing is rendered and events are dropped), accepts pictures from a
-  client, detects with `light-detection` and computes positions on request. `apply` and centering
+  client, detects with `light-detection` and computes positions on request. A mark on the trunk in
+  a view (`Attempt::trunk`, `/views/{view}/trunk/`, set in the phone app) makes the trunk the origin of
+  x or z, instead of the middle of the outermost lights. `apply` and centering
   go through `PointsStore`, the only writer of the points file: backup in `captures/backups/`,
   rename a new file over it (overwrite in place if it is a mount point), then start the running
   animation again with the new points.

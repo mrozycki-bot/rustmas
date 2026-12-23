@@ -2,7 +2,9 @@
 //! detections are wrong. Distances are in the units of the simulated tree, which is 2 high.
 
 use nalgebra::{Matrix3, Rotation3, Vector3};
-use rustmas_light_detection::{Detection, NOT_DETECTED, View, compute_3d, compute_3d_and_order};
+use rustmas_light_detection::{
+    Detection, NOT_DETECTED, View, compute_3d, compute_3d_and_order, compute_3d_around_trunk,
+};
 
 const TREES: usize = 20;
 const LIGHTS: usize = 350;
@@ -52,6 +54,69 @@ fn the_order_of_the_views_does_not_matter() {
             }
         }
     }
+}
+
+/// Two lights at the trunk (at x = 0.2, z = -0.15) are left out of the views and used as marks.
+#[test]
+fn the_trunk_is_put_in_the_middle() {
+    let mut random = Random(5);
+    let mut distances = Vec::new();
+    for tree in 0..TREES {
+        let crooked = if tree < TREES / 2 { 0.0 } else { 15.0 };
+        let simulated = simulate_with(&mut random, LIGHTS, 0.025, crooked, |truth| {
+            // Heights at which one could tap the trunk in different pictures.
+            truth.push(Vector3::new(0.2, -0.95, -0.15));
+            truth.push(Vector3::new(0.2, 0.7, -0.15));
+        });
+        let marks: [[(usize, usize); 2]; 4] =
+            std::array::from_fn(|view| [0, 1].map(|i| simulated.views[view][LIGHTS + i].inner));
+        let views = simulated.views.each_ref().map(|view| &view[..LIGHTS]);
+        let plain = compute_3d_around_trunk(views, [None; 4]).unwrap();
+        assert!(!plain.trunk_x && !plain.trunk_z);
+
+        // The marks move the tree sideways, and change nothing else.
+        let trunk = [Some(marks[0][0]), Some(marks[1][1]), None, None];
+        let tree = compute_3d_around_trunk(views, trunk).unwrap();
+        assert!(tree.trunk_x && tree.trunk_z);
+        let offset = plain.positions[0].inner - tree.positions[0].inner;
+        assert!(offset.y.abs() < 1e-9);
+        for (before, after) in plain.positions.iter().zip(&tree.positions) {
+            assert!((before.inner - after.inner - offset).norm() < 1e-9);
+        }
+
+        // How far the result is from the simulated tree with its trunk moved to the middle. Crooked
+        // cameras also turn the whole tree a little, which would count here.
+        if crooked == 0.0 {
+            let off = [0, 2].map(|axis| {
+                let lights = tree.positions.iter().zip(&simulated.truth);
+                let mut differences: Vec<f64> = lights
+                    .map(|(p, t)| p.inner[axis] - (t[axis] - simulated.truth[LIGHTS][axis]))
+                    .collect();
+                quantile(&mut differences, 0.5)
+            });
+            distances.push(off[0].hypot(off[1]));
+        }
+
+        // The marks belong to their pictures, also if those were taken in another order.
+        let [front, right, back, left] = views;
+        let swapped =
+            compute_3d_around_trunk([front, left, back, right], [trunk[0], None, None, trunk[1]])
+                .unwrap();
+        assert_eq!(swapped.positions, tree.positions);
+
+        // One mark tells one axis.
+        let only_side =
+            compute_3d_around_trunk(views, [None, None, None, Some(marks[3][0])]).unwrap();
+        assert!(!only_side.trunk_x && only_side.trunk_z);
+        assert!((only_side.positions[0].inner.x - plain.positions[0].inner.x).abs() < 1e-9);
+        assert!((only_side.positions[0].inner.z - plain.positions[0].inner.z).abs() > 0.02);
+    }
+    let worst = quantile(&mut distances, 1.0);
+    let median = quantile(&mut distances, 0.5);
+    assert!(
+        median < 0.03 && worst < 0.08,
+        "median {median}, worst {worst}"
+    );
 }
 
 #[test]
@@ -147,6 +212,17 @@ struct Simulated {
 /// around it: 3 to 6 from its axis, at slightly different heights and distances, up to `crooked`
 /// degrees off in every angle. `strays` is the share of all detections which are somewhere else in the picture.
 fn simulate(random: &mut Random, lights: usize, strays: f64, crooked: f64) -> Simulated {
+    simulate_with(random, lights, strays, crooked, |_| ())
+}
+
+/// Like [`simulate`]. The points which `extra` adds are always seen, where they really are.
+fn simulate_with(
+    random: &mut Random,
+    lights: usize,
+    strays: f64,
+    crooked: f64,
+    extra: impl Fn(&mut Vec<Vector3<f64>>),
+) -> Simulated {
     let mut truth = Vec::new();
     let mut angle = 0.0;
     let mut wobble = (0.0, 0.0);
@@ -162,6 +238,7 @@ fn simulate(random: &mut Random, lights: usize, strays: f64, crooked: f64) -> Si
         let (sin, cos) = angle.sin_cos();
         truth.push(Vector3::new(radius * cos, height + wobble.1, radius * sin));
     }
+    extra(&mut truth);
 
     let (distance, height) = (random.between(3.0, 6.0), random.between(-0.5, 0.5));
     let views = std::array::from_fn(|view| {
@@ -170,7 +247,7 @@ fn simulate(random: &mut Random, lights: usize, strays: f64, crooked: f64) -> Si
         let (sin, cos) = random.between(-crooked, crooked).to_radians().sin_cos();
         let mut angle = || random.between(-crooked, crooked).to_radians();
         let pointed = Rotation3::from_euler_angles(angle() / 3.0, angle() / 3.0, angle() / 2.0);
-        (0..lights)
+        (0..truth.len())
             .map(|light| {
                 let p = truth[light];
                 let p = Vector3::new(p.x * cos - p.z * sin, p.y, p.x * sin + p.z * cos);
@@ -181,7 +258,7 @@ fn simulate(random: &mut Random, lights: usize, strays: f64, crooked: f64) -> Si
                     2 => (-p.x, p.z),
                     _ => (-p.z, -p.x),
                 };
-                if random.uniform() < strays {
+                if light < lights && random.uniform() < strays {
                     let confidence = if random.uniform() < 0.1 {
                         random.between(0.5, 0.85)
                     } else {
@@ -196,7 +273,7 @@ fn simulate(random: &mut Random, lights: usize, strays: f64, crooked: f64) -> Si
                     };
                 }
                 let hidden = if near < -0.1 { 0.25 } else { 0.05 };
-                if random.uniform() < hidden {
+                if light < lights && random.uniform() < hidden {
                     return NOT_DETECTED;
                 }
                 // The camera points at the middle of the tree, except for `pointed`.

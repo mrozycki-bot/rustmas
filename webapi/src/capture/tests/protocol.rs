@@ -209,7 +209,8 @@ async fn a_full_3d_session() {
     assert_eq!(result, expected);
     let points = backend.read(&format!("{base}/result/")).await;
     let parsed = rustmas_light_detection::read_coordinates(result.as_slice()).unwrap();
-    assert_eq!(points, json!({ "points": parsed }));
+    let trunk = json!({ "x": false, "z": false });
+    assert_eq!(points, json!({ "points": parsed, "trunk": trunk }));
     assert_eq!(parsed.len(), TREE_LIGHTS);
 
     let list = backend.read("/capture/sessions/").await;

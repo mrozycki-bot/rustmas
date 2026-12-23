@@ -35,6 +35,7 @@ pub fn run() {
             commands::view_light_picture,
             commands::view_reject,
             commands::view_restore,
+            commands::view_trunk,
             commands::capture_start,
             commands::capture_reply,
             commands::capture_picture,

@@ -109,6 +109,8 @@ button:disabled { opacity: 0.45; }
 .ring.found { stroke: #3ddc84; }
 .ring.missing { stroke: #ff5252; }
 .ring.rejected { stroke: #ffb300; stroke-dasharray: 4 3; }
+.trunk-line { stroke: #4fc3f7; stroke-width: 2; stroke-dasharray: 8 5; }
+.ring.trunk { stroke: #4fc3f7; }
 .cross { stroke: #ffb300; stroke-width: 2.5; }
 
 /* The native camera is behind the web view. */

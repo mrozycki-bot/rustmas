@@ -96,6 +96,9 @@ one can be tried again with the other without a new build:
    stays awake and keeps its orientation during a view. Stop releases the lights. If the camera
    stops (the app went to the background), the capture asks you to confirm the position again.
 4. **Result:** what was found per view, and *Apply*, which makes the positions the active ones.
+   *Mark the trunk* (3D, also for captures made earlier) puts the trunk in the middle instead of the
+   point halfway between the outermost lights: tap it in one picture from the front or back and in
+   one from the right or left, then apply.
 5. **Review:** every light is a ring on the reference picture (green found, red not found,
    crossed rejected); pinch and drag to zoom and pan, tap a green ring to reject that detection
    (a reflection, something which moved) or a crossed one to take it back.
@@ -107,5 +110,5 @@ one can be tried again with the other without a new build:
 * iOS: not run on a real iPhone by an agent. Locking the orientation there is not effective (see
   the notes); the driver notices a change of picture size and asks you to fix it.
 * The capture needs the screen on and the app in the front; the camera is lost in the background.
-* Centring the points, saving the CSV on the phone, finding the backend on the network, several
+* Moving the active points by numbers (`rustmas-configurator center`), saving the CSV on the phone, finding the backend on the network, several
   light configurations and authentication are not part of the app.

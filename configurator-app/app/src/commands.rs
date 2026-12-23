@@ -10,8 +10,9 @@ use rustmas_webapi_client::capture::{CaptureClient, CaptureClientError};
 use tauri::{Manager, State, ipc::Channel};
 use tauri_plugin_rustmas_device::{DeviceExt, NativeInfo};
 use webapi_model::capture::{
-    CaptureErrorDetail, CaptureLightsRequest, CapturePicture, CaptureSessionList,
-    CaptureSessionStatus, CaptureView, CaptureViewDetections, ReplacePointsResponse,
+    CaptureErrorDetail, CaptureLightsRequest, CapturePicture, CapturePoint, CaptureSessionList,
+    CaptureSessionStatus, CaptureTrunkRequest, CaptureView, CaptureViewDetections,
+    ReplacePointsResponse,
 };
 
 use crate::{
@@ -188,7 +189,10 @@ pub async fn session_release(state: State<'_, AppState>, id: String) -> Result<(
 pub async fn session_result(state: State<'_, AppState>, id: String) -> Result<ResultOutcome> {
     let t = state.translator();
     match client(&state)?.result(&id).await {
-        Ok(result) => Ok(ResultOutcome::Positions(result.points)),
+        Ok(result) => Ok(ResultOutcome::Positions {
+            points: result.points,
+            trunk: result.trunk,
+        }),
         Err(CaptureClientError::Api {
             status: 422,
             detail: Some(CaptureErrorDetail::MissingViews { views }),
@@ -298,6 +302,22 @@ pub async fn view_restore(
         .restore_lights(&id, view, &CaptureLightsRequest { lights, attempt })
         .await
         .map_err(|e| failed(&t, "error-cmd-restore-detections", &e))
+}
+
+/// Marks the trunk in a view, or removes the mark if `trunk` is `None`.
+#[tauri::command]
+pub async fn view_trunk(
+    state: State<'_, AppState>,
+    id: String,
+    view: CaptureView,
+    trunk: Option<CapturePoint>,
+    attempt: Option<u32>,
+) -> Result<CaptureViewDetections> {
+    let t = state.translator();
+    client(&state)?
+        .mark_trunk(&id, view, &CaptureTrunkRequest { trunk, attempt })
+        .await
+        .map_err(|e| failed(&t, "error-cmd-mark-trunk", &e))
 }
 
 /// Frees the place for a capture when dropped.

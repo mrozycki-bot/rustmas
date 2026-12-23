@@ -86,6 +86,11 @@ result-positions-summary = { $found } lights have a position, { $missing } have 
 result-view-not-captured = not captured
 result-view-completed = { $detected } of { $total } detected, { $skipped } skipped, { $rejected } rejected
 result-review = Review
+result-trunk-both = The middle is the trunk, as you marked it.
+result-trunk-front-only = From the front, the middle is the trunk, as you marked it. From the sides it is halfway between the outermost lights: mark the trunk in the right or left view too.
+result-trunk-side-only = From the sides, the middle is the trunk, as you marked it. From the front it is halfway between the outermost lights: mark the trunk in the front or back view too.
+result-trunk-none = The middle is halfway between the outermost lights. If the trunk is somewhere else, mark it.
+result-mark-trunk = Mark the trunk
 result-apply = Apply: make these the active points
 result-back = Back to the sessions
 
@@ -102,6 +107,16 @@ review-outdated = The view has been captured again meanwhile; the new detections
 review-counts = { $found } found, { $missing } not found, { $rejected } rejected
 review-hint = Green: found. Red: not found. Crossed: rejected. Tap a green ring to reject that detection (a reflection, something which moved), tap a crossed one to take it back.
 review-one-by-one = Light by light
+
+# Marking the trunk
+trunk-heading = Trunk, { $view }
+trunk-done = Done
+trunk-remove = Remove
+trunk-saving = Saving...
+trunk-marked = marked
+trunk-not-marked = not marked
+trunk-outdated = The view has been captured again meanwhile; the new picture is shown
+trunk-hint = Tap the trunk, at any height. If it is hidden and the tree stands straight, tap its tip. Mark it in one picture from the front or back and in one from the right or left. Tap again to move the mark, then tap Done and apply.
 
 # Screen 6: single lights
 lights-heading = Light { $index } (0 to { $last })
@@ -265,3 +280,4 @@ error-cmd-read-reference = cannot read the reference picture: { $detail }
 error-cmd-read-light-picture = cannot read the picture of the light: { $detail }
 error-cmd-reject-detections = cannot reject the detections: { $detail }
 error-cmd-restore-detections = cannot restore the detections: { $detail }
+error-cmd-mark-trunk = cannot save where the trunk is: { $detail }

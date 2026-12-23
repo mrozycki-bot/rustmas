@@ -16,8 +16,9 @@ use rustmas_light_detection::PictureFormat;
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use webapi_model::capture::{
     CaptureDetection, CaptureLightsRequest, CapturePicture, CaptureSessionList,
-    CaptureSessionStatus, CaptureStep, CaptureStepResponse, CaptureView, CaptureViewDetections,
-    CreateCaptureSessionRequest, MAX_CAPTURE_LIGHT_COUNT, ReplacePointsResponse,
+    CaptureSessionStatus, CaptureStep, CaptureStepResponse, CaptureTrunkRequest, CaptureView,
+    CaptureViewDetections, CreateCaptureSessionRequest, MAX_CAPTURE_LIGHT_COUNT,
+    ReplacePointsResponse,
 };
 
 use super::{
@@ -654,6 +655,20 @@ impl Logic {
             )
         })
         .await
+    }
+
+    /// Marks the trunk, or removes the mark. Like rejecting, this only changes data.
+    pub async fn set_trunk(
+        &self,
+        id: &SessionId,
+        view: CaptureView,
+        change: CaptureTrunkRequest,
+    ) -> Result<CaptureViewDetections, CaptureError> {
+        let request = self.begin(id).await?;
+        check_view(&request.session, view)?;
+        let storage = self.storage.clone();
+        let session_id = id.clone();
+        run(move || review::set_trunk(&storage, &session_id, request.session, view, &change)).await
     }
 
     /// Computes the positions of the lights.

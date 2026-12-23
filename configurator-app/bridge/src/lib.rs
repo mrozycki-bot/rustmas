@@ -10,7 +10,7 @@
 
 use rustmas_capture_driver::{Aim, Answer, CameraInfo, Event, Question};
 use serde::{Deserialize, Serialize};
-use webapi_model::capture::CaptureView;
+use webapi_model::capture::{CaptureTrunkAxes, CaptureView};
 
 pub mod i18n;
 
@@ -104,7 +104,11 @@ pub enum CaptureMessage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ResultOutcome {
     /// The positions, `(-1, -1, -1)` for a light without one.
-    Positions(Vec<(f64, f64, f64)>),
+    Positions {
+        points: Vec<(f64, f64, f64)>,
+        /// Which axes are centered on the trunk.
+        trunk: CaptureTrunkAxes,
+    },
     /// One or more views of the session have no completed attempt yet.
     MissingViews(Vec<CaptureView>),
     /// The backend cannot compute them for another reason, and says why.

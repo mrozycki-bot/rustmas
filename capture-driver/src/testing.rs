@@ -838,6 +838,7 @@ impl Backend for FakeBackend {
                         rejected: false,
                     })
                     .collect(),
+                trunk: None,
             })
         })
         .await

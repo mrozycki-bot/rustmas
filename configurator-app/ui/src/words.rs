@@ -6,7 +6,7 @@ use rustmas_configurator_app_bridge::{
 };
 use webapi_model::capture::{
     AnimationReload, CaptureKind, CaptureLightDetection, CapturePicture, CaptureSessionState,
-    CaptureStep, CaptureView, ReplacePointsResponse,
+    CaptureStep, CaptureTrunkAxes, CaptureView, ReplacePointsResponse,
 };
 
 pub fn app_title(t: &Translator) -> String {
@@ -584,6 +584,20 @@ pub fn review_view_heading(t: &Translator, view: CaptureView) -> String {
     )
 }
 
+pub fn trunk_heading(t: &Translator, view: CaptureView) -> String {
+    t.t_args("trunk-heading", &[("view", view_name(t, view).into())])
+}
+
+/// What the positions are centered on, for a 3D session.
+pub fn centered_on(t: &Translator, trunk: CaptureTrunkAxes) -> String {
+    t.t(match (trunk.x, trunk.z) {
+        (true, true) => "result-trunk-both",
+        (true, false) => "result-trunk-front-only",
+        (false, true) => "result-trunk-side-only",
+        (false, false) => "result-trunk-none",
+    })
+}
+
 /// The heading of a light on the screen of single lights.
 pub fn light_heading(t: &Translator, index: usize, count: usize) -> String {
     t.t_args(
@@ -866,6 +880,20 @@ mod tests {
             ),
             "Sesja 3D, 500 lampek. Nagrano 2 z 4 widoków. 3.5 MiB "
         );
+    }
+
+    #[test]
+    fn what_the_tree_is_centered_on_is_told_in_every_case() {
+        for t in [en(), pl()] {
+            let mut texts: Vec<String> =
+                [(true, true), (true, false), (false, true), (false, false)]
+                    .map(|(x, z)| centered_on(&t, CaptureTrunkAxes { x, z }))
+                    .into();
+            assert!(texts.iter().all(|text| !text.starts_with("result-")));
+            texts.sort();
+            texts.dedup();
+            assert_eq!(texts.len(), 4);
+        }
     }
 
     #[test]

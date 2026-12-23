@@ -7,8 +7,8 @@ use log::error;
 use rustmas_light_detection::{DEBUG_STAGE_NAMES, PictureFormat};
 use serde::{Deserialize, Serialize};
 use webapi_model::capture::{
-    CaptureLightsRequest, CapturePicture, CaptureResult, CaptureView, CreateCaptureSessionRequest,
-    MAX_CAPTURE_PICTURE_BYTES,
+    CaptureLightsRequest, CapturePicture, CaptureResult, CaptureTrunkRequest, CaptureView,
+    CreateCaptureSessionRequest, MAX_CAPTURE_PICTURE_BYTES,
 };
 
 use super::{
@@ -515,6 +515,20 @@ async fn restore_detections(
     set_rejected(path, request, false, capture).await
 }
 
+#[post("/sessions/{id}/views/{view}/trunk/")]
+async fn mark_trunk(
+    path: web::Path<(String, String)>,
+    request: web::Json<CaptureTrunkRequest>,
+    capture: Capture,
+) -> HttpResponse {
+    let request = request.into_inner();
+    change(async move {
+        let (id, view) = view_path(&path.0, &path.1)?;
+        capture.set_trunk(&id, view, request).await
+    })
+    .await
+}
+
 #[get("/sessions/{id}/result/")]
 async fn get_result(path: web::Path<String>, capture: Capture) -> HttpResponse {
     json(
@@ -522,6 +536,7 @@ async fn get_result(path: web::Path<String>, capture: Capture) -> HttpResponse {
             let computed = capture.result(&session_id(&path)?).await?;
             Ok(CaptureResult {
                 points: computed.points,
+                trunk: computed.trunk,
             })
         }
         .await,
@@ -570,6 +585,7 @@ pub fn service() -> Scope {
         .service(detections)
         .service(reject_detections)
         .service(restore_detections)
+        .service(mark_trunk)
         .service(get_result)
         .service(get_result_csv)
         .service(apply)

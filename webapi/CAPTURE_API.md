@@ -172,6 +172,7 @@ Endpoints
 | `GET /capture/sessions/{id}/views/{view}/detections/` | [Detections](#reviewing-detections) |
 | `POST /capture/sessions/{id}/views/{view}/reject/` | [Reject detections](#reviewing-detections) |
 | `POST /capture/sessions/{id}/views/{view}/restore/` | [Restore detections](#reviewing-detections) |
+| `POST /capture/sessions/{id}/views/{view}/trunk/` | [Mark the trunk](#marking-the-trunk) |
 | `GET /capture/sessions/{id}/views/{view}/csv/` | [Measurements as CSV](#reviewing-detections) |
 | `GET /capture/sessions/{id}/result/` | [Positions as JSON](#results) |
 | `GET /capture/sessions/{id}/result/csv/` | [Positions as CSV](#results) |
@@ -466,6 +467,30 @@ rejections applied:
 curl -o front.csv $SERVER/capture/sessions/$ID/views/front/csv/
 ```
 
+Marking the trunk
+-----------------
+
+The middle of the result is halfway between the outermost lights, which is rarely where the trunk
+is. Mark the trunk in a view, as a pixel of its pictures, and the trunk is the middle instead:
+
+```sh
+curl -X POST $SERVER/capture/sessions/$ID/views/front/trunk/ \
+  -H 'Content-Type: application/json' -d '{"trunk": {"x": 940, "y": 1010}, "attempt": 1}'
+```
+
+* Any height will do. If the trunk is hidden and the tree stands straight, take its tip.
+* A mark in the front or back view gives `x`, one in the right or left view gives `z`, so two marks
+  are enough. With both of a pair marked, the mean counts. An axis without a mark stays centered on
+  the outermost lights. Heights and the size of the tree don't change.
+* Perspective and crooked pictures are taken out of the marks like out of the detections.
+
+The answer has the detections of the view, where `trunk` is the mark (left out if there is none).
+`{"trunk": null}` removes it; `trunk` has to be given. Both can safely be repeated. As with
+rejecting, only the latest completed attempt is changed, `attempt` is optional and gives 409 if it
+is another one, no active session is needed, points which have been applied stay as they are until
+`apply` is called again, and redoing a view starts without a mark. 400 for a pixel outside of the
+pictures, 422 for a view without a completed attempt or a 2D session.
+
 Results
 -------
 
@@ -475,15 +500,17 @@ curl -o lights.csv $SERVER/capture/sessions/$ID/result/csv/
 ```
 
 ```json
-{"points": [[0.12, -0.98, 0.43], [0.1, -0.87, 0.51]]}
+{"points": [[0.12, -0.98, 0.43], [0.1, -0.87, 0.51]], "trunk": {"x": true, "z": false}}
 ```
+
+`trunk` tells which axes are centered on the [marked trunk](#marking-the-trunk).
 
 The position of every light, computed from the latest completed attempt of every view, with
 rejected detections left out. Detections which don't fit the other lights or the other views are
 left out too, without being rejected: `detections/` doesn't show which. The CSV has one `x,y,z` row
 per light, in the format of the points file. The detected positions are scaled to about [-1, 1], with y pointing up; positions which are
 extrapolated at the ends of the chain of lights, or seen from one side only, can lie outside of
-that.
+that, as can all of them once the trunk is marked.
 
 The views of a 3D session need not be exactly 90 degrees apart or taken from the same distance. If
 right, back and left were taken in another order than asked for (for example the other way around the
@@ -542,6 +569,9 @@ curl -X POST $SERVER/points/center/ \
 Subtracts `(x, y, z)` from every **active** point, with a backup and a reload like `apply`, and the
 same response. All three numbers are required. 409 while a session is active. A 500 is as for
 `apply`.
+
+To center a capture on the trunk, [mark it](#marking-the-trunk) instead: `apply` replaces points
+which were centered here.
 
 **It isn't safe to repeat blindly**: every call moves the points again. After a lost response, read
 `GET /visualizer/points/` to see whether it has happened.

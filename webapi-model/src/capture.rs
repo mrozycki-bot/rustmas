@@ -252,6 +252,16 @@ pub struct CaptureViewDetections {
     pub height: u32,
     /// One entry for every light, in order.
     pub detections: Vec<CaptureLightDetection>,
+    /// Where the user has marked the trunk of the tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trunk: Option<CapturePoint>,
+}
+
+/// A pixel of the pictures of a view, with their EXIF orientation applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapturePoint {
+    pub x: u32,
+    pub y: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -276,10 +286,33 @@ pub struct CaptureLightsRequest {
     pub attempt: Option<u32>,
 }
 
+/// Where the trunk of the tree is in a view.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureTrunkRequest {
+    /// Any point on the trunk. `null` removes the mark, and has to be given.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub trunk: Option<CapturePoint>,
+    /// As in [`CaptureLightsRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaptureResult {
     /// The position of every light. A light without a position is at `(-1, -1, -1)`.
     pub points: Vec<(f64, f64, f64)>,
+    /// Which axes have the trunk at 0, because it is marked in a view.
+    #[serde(default)]
+    pub trunk: CaptureTrunkAxes,
+}
+
+/// The axes which are centered on the trunk. The others are centered on the outermost lights.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureTrunkAxes {
+    /// Marked in the picture from the front or the back.
+    pub x: bool,
+    /// Marked in the picture from the right or the left.
+    pub z: bool,
 }
 
 /// Subtracted from every active point.

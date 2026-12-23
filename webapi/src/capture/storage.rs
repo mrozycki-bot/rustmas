@@ -23,7 +23,9 @@ use rustmas_light_detection::{
     Detection, MAX_PIXEL_COORDINATE, PictureFormat, WithConfidence, read_view, write_view,
 };
 use serde::{Deserialize, Serialize};
-use webapi_model::capture::{CaptureKind, CaptureStep, CaptureView, MAX_CAPTURE_LIGHT_COUNT};
+use webapi_model::capture::{
+    CaptureKind, CapturePoint, CaptureStep, CaptureView, MAX_CAPTURE_LIGHT_COUNT,
+};
 
 use crate::files::{self, Durability};
 
@@ -116,6 +118,9 @@ pub struct Attempt {
     pub skipped: BTreeSet<usize>,
     /// Lights whose detection is not to be used.
     pub rejected: BTreeSet<usize>,
+    /// Where the user has marked the trunk, as a pixel of the pictures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trunk: Option<CapturePoint>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -156,6 +161,7 @@ impl Attempt {
             measurements: Vec::new(),
             skipped: BTreeSet::new(),
             rejected: BTreeSet::new(),
+            trunk: None,
         }
     }
 
@@ -242,6 +248,13 @@ impl Session {
             .any(|&light| light >= self.light_count)
         {
             return Err("it refers to a light beyond the light count".into());
+        }
+        if let Some(trunk) = attempt.trunk
+            && !attempt
+                .size
+                .is_some_and(|(width, height)| trunk.x < width && trunk.y < height)
+        {
+            return Err("the trunk is marked outside of the pictures".into());
         }
         if attempt.measurements.iter().any(|m| {
             m.x > MAX_PIXEL_COORDINATE || m.y > MAX_PIXEL_COORDINATE || !m.confidence.is_finite()

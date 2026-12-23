@@ -20,13 +20,14 @@ const TAP_RADIUS: f64 = 28.0;
 /// Radius of a ring, in screen pixels.
 const RING: f64 = 11.0;
 
+/// The reference picture of a view, and what is known about it.
 #[derive(Clone, PartialEq)]
-struct Loaded {
-    detections: CaptureViewDetections,
-    image_url: String,
+pub struct Loaded {
+    pub detections: CaptureViewDetections,
+    pub image_url: String,
 }
 
-async fn load(id: String, view: CaptureView) -> Result<Loaded, String> {
+pub async fn load(id: String, view: CaptureView) -> Result<Loaded, String> {
     let detections: CaptureViewDetections =
         tauri::call("view_detections", json!({ "id": id, "view": view })).await?;
     let bytes = tauri::call_bytes("view_reference_raw", json!({ "id": id, "view": view })).await?;

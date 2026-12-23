@@ -11,8 +11,8 @@ use url::Url;
 use webapi_model::GetPointsResponse;
 use webapi_model::capture::{
     CaptureErrorDetail, CaptureLightsRequest, CapturePicture, CaptureResult, CaptureSessionList,
-    CaptureSessionStatus, CaptureStepResponse, CaptureView, CaptureViewDetections,
-    CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
+    CaptureSessionStatus, CaptureStepResponse, CaptureTrunkRequest, CaptureView,
+    CaptureViewDetections, CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
 };
 
 /// How much of an unexpected answer is quoted in an error.
@@ -332,6 +332,19 @@ impl CaptureClient {
         request: &CaptureLightsRequest,
     ) -> Result<CaptureViewDetections> {
         let path = format!("views/{view}/restore/");
+        let http = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
+        json(with_json(http, request)).await
+    }
+
+    /// Marks the trunk of the tree in the pictures of the latest completed attempt of a view, or
+    /// removes the mark. Safe to repeat.
+    pub async fn mark_trunk(
+        &self,
+        id: &str,
+        view: CaptureView,
+        request: &CaptureTrunkRequest,
+    ) -> Result<CaptureViewDetections> {
+        let path = format!("views/{view}/trunk/");
         let http = self.session_path(Method::POST, id, &path, self.timeouts.upload)?;
         json(with_json(http, request)).await
     }

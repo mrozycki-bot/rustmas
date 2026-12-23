@@ -19,6 +19,8 @@ mod review;
 mod sessions;
 #[cfg(target_arch = "wasm32")]
 mod tauri;
+#[cfg(target_arch = "wasm32")]
+mod trunk;
 
 /// Starts the app in the page.
 #[cfg(target_arch = "wasm32")]

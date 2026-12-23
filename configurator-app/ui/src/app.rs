@@ -9,7 +9,7 @@ use serde_json::json;
 use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::VisibilityState;
-use webapi_model::capture::{CaptureSessionList, CaptureView};
+use webapi_model::capture::{CaptureKind, CaptureSessionList, CaptureView};
 use yew::prelude::*;
 
 use crate::{
@@ -18,7 +18,9 @@ use crate::{
     lights::Lights,
     review::Review,
     sessions::Sessions,
-    tauri, words,
+    tauri,
+    trunk::Trunk,
+    words,
 };
 
 #[derive(Clone, PartialEq)]
@@ -29,6 +31,7 @@ pub enum Screen {
     Result { id: String },
     Review { id: String, view: CaptureView },
     Lights { id: String, view: CaptureView },
+    Trunk { id: String, view: CaptureView },
 }
 
 fn browser_languages() -> Vec<String> {
@@ -219,6 +222,9 @@ pub fn app() -> Html {
                         },
                         Screen::Lights { id, view } => html! {
                             <Lights id={id} view={view} on_go={go.clone()} />
+                        },
+                        Screen::Trunk { id, view } => html! {
+                            <Trunk id={id} view={view} on_go={go.clone()} />
                         },
                     }
                 }
@@ -752,14 +758,31 @@ fn result_screen(props: &ResultProps) -> Html {
         Some(Ok(ResultOutcome::NotAvailable(why))) => html! {
             <p class="error">{ t.t_args("result-not-available", &[("reason", why.into())]) }</p>
         },
-        Some(Ok(ResultOutcome::Positions(points))) => {
+        Some(Ok(ResultOutcome::Positions { points, trunk })) => {
             let missing = points.iter().filter(|p| **p == (-1.0, -1.0, -1.0)).count();
+            let is_tree =
+                matches!(&*status, Some(Ok(status)) if status.kind == CaptureKind::ThreeD);
+            let mark = {
+                let (on_go, id) = (props.on_go.clone(), props.id.clone());
+                Callback::from(move |_| {
+                    on_go.emit(Screen::Trunk {
+                        id: id.clone(),
+                        view: CaptureView::Front,
+                    })
+                })
+            };
             html! {
-                <p>{ words::positions_summary(&t, points.len() - missing, missing) }</p>
+                <>
+                    <p>{ words::positions_summary(&t, points.len() - missing, missing) }</p>
+                    if is_tree {
+                        <p>{ words::centered_on(&t, *trunk) }</p>
+                        <button class="secondary" onclick={mark}>{ t.t("result-mark-trunk") }</button>
+                    }
+                </>
             }
         }
     };
-    let can_apply = matches!(&*result, Some(Ok(ResultOutcome::Positions(_)))) && !*busy;
+    let can_apply = matches!(&*result, Some(Ok(ResultOutcome::Positions { .. }))) && !*busy;
 
     html! {
         <div class="screen">

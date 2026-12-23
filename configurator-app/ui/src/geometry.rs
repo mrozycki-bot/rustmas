@@ -1,7 +1,7 @@
 //! Pure arithmetic of the screens: the size of uploaded pictures, panning and zooming the
 //! reference picture, and which light a tap hits.
 
-use webapi_model::capture::CaptureLightDetection;
+use webapi_model::capture::{CaptureLightDetection, CapturePoint};
 
 /// The size a picture of `width` x `height` is scaled to so that its long side is at most `max`.
 /// Smaller pictures are not enlarged.
@@ -150,6 +150,15 @@ pub fn light_at(
         .map(|(_, light)| light)
 }
 
+/// The pixel of a picture of `width` x `height` at a point in it, or `None` next to the picture.
+pub fn pixel_at((x, y): (f64, f64), width: u32, height: u32) -> Option<CapturePoint> {
+    let inside = (0.0..f64::from(width)).contains(&x) && (0.0..f64::from(height)).contains(&y);
+    inside.then_some(CapturePoint {
+        x: x as u32,
+        y: y as u32,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,6 +183,17 @@ mod tests {
         assert_eq!(fit_within(640, 480, 1920), (640, 480));
         assert_eq!(fit_within(10_000, 1, 1920), (1920, 1));
         assert_eq!(fit_within(0, 0, 1920), (0, 0));
+    }
+
+    #[test]
+    fn only_points_in_the_picture_are_pixels() {
+        assert_eq!(
+            pixel_at((99.9, 0.0), 100, 50),
+            Some(CapturePoint { x: 99, y: 0 })
+        );
+        for outside in [(100.0, 10.0), (-0.1, 10.0), (10.0, 50.0), (10.0, f64::NAN)] {
+            assert_eq!(pixel_at(outside, 100, 50), None);
+        }
     }
 
     #[test]

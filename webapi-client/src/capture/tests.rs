@@ -3,7 +3,7 @@ use tokio::{
     net::TcpListener,
     sync::mpsc,
 };
-use webapi_model::capture::{CaptureKind, CaptureStep};
+use webapi_model::capture::{CaptureKind, CapturePoint, CaptureStep};
 
 use super::*;
 
@@ -353,6 +353,37 @@ async fn rejecting_and_restoring_send_the_lights_and_the_attempt() {
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&received.body).unwrap(),
             serde_json::json!({"lights": [0, 5], "attempt": 2})
+        );
+    }
+}
+
+#[tokio::test]
+async fn marking_the_trunk_sends_the_point_or_null() {
+    let (url, mut requests) = server("200 OK", "application/json", DETECTIONS).await;
+    let client = CaptureClient::new(url).unwrap();
+    let marked = (
+        Some(CapturePoint { x: 3, y: 1 }),
+        serde_json::json!({"trunk": {"x": 3, "y": 1}, "attempt": 2}),
+    );
+    let removed = (None, serde_json::json!({"trunk": null, "attempt": 2}));
+
+    for (trunk, body) in [marked, removed] {
+        let request = CaptureTrunkRequest {
+            trunk,
+            attempt: Some(2),
+        };
+        client
+            .mark_trunk("1", CaptureView::Left, &request)
+            .await
+            .unwrap();
+        let received = requests.recv().await.unwrap();
+        assert_eq!(
+            received.request_line,
+            "POST /capture/sessions/1/views/left/trunk/ HTTP/1.1"
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&received.body).unwrap(),
+            body
         );
     }
 }

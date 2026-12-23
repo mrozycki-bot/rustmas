@@ -73,7 +73,31 @@ pub fn compute_3d_and_order(
     back: &[Detection],
     left: &[Detection],
 ) -> Result<(Vec<Position>, [View; 4]), ComputeError> {
-    let (f, r, b, l) = (front.len(), right.len(), back.len(), left.len());
+    compute_3d_around_trunk([front, right, back, left], [None; 4])
+        .map(|tree| (tree.positions, tree.order))
+}
+
+/// What [`compute_3d_around_trunk`] finds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tree {
+    pub positions: Vec<Position>,
+    /// Which of the given views were really taken from the front, right, back and left.
+    pub order: [View; 4],
+    /// Whether x is 0 at the trunk: it was marked in the picture from the front or the back.
+    pub trunk_x: bool,
+    /// Whether z is 0 at the trunk: it was marked in the picture from the right or the left.
+    pub trunk_z: bool,
+}
+
+/// Like [`compute_3d_and_order`], with the trunk in the middle. `views` are from the front, right,
+/// back and left. `trunk` is a pixel on the trunk for each of them, at any height, or `None`. The
+/// size and the heights stay as they are without it, and an axis which no mark tells is centered on
+/// the outermost lights as usual.
+pub fn compute_3d_around_trunk(
+    views: [&[Detection]; 4],
+    trunk: [Option<(usize, usize)>; 4],
+) -> Result<Tree, ComputeError> {
+    let [f, r, b, l] = views.map(|view| view.len());
     if f != r || f != b || f != l {
         return Err(ComputeError::LengthMismatch {
             front: f,
@@ -83,7 +107,7 @@ pub fn compute_3d_and_order(
         });
     }
 
-    let (views, order) = trusted_views([front, right, back, left])?;
+    let (views, order, trunk) = trusted_views(views, trunk)?;
     let used = views.each_ref().map(|view| confident(view));
 
     let [front, right, back, left] = views;
@@ -97,16 +121,34 @@ pub fn compute_3d_and_order(
     }
 
     let mut positions = extrapolate_ends(interpolate_gaps(merged))?;
-    fit_to_unit_box(&mut positions, &located, &used);
-    Ok((positions, order.map(|view| VIEWS[view])))
+    fit_to_unit_box(&mut positions, &located, &used, trunk);
+    Ok(Tree {
+        positions,
+        order: order.map(|view| VIEWS[view]),
+        trunk_x: trunk.0.is_some(),
+        trunk_z: trunk.1.is_some(),
+    })
 }
 
+/// The x and z of the trunk, as far as they are known.
+type Trunk = (Option<f64>, Option<f64>);
+
 /// The views in common units, straightened and in the order in which they were really taken, with
-/// the detections which seem wrong marked as unconfident. Also returns that order.
-fn trusted_views(views: [&[Detection]; 4]) -> Result<(Views, [usize; 4]), ComputeError> {
+/// the detections which seem wrong marked as unconfident. Also returns that order, and where the
+/// trunk is in the same units.
+fn trusted_views(
+    views: [&[Detection]; 4],
+    trunk: [Option<(usize, usize)>; 4],
+) -> Result<(Views, [usize; 4], Trunk), ComputeError> {
     let mut normalized = Vec::with_capacity(4);
-    for (view, detections) in VIEWS.into_iter().zip(views) {
-        let detections = keep_best_chain(detections.to_vec(), distance_2d);
+    for ((view, detections), mark) in VIEWS.into_iter().zip(views).zip(trunk) {
+        let mut detections = keep_best_chain(detections.to_vec(), distance_2d);
+        // The mark goes along as one more light. An unconfident one is moved with the others, but
+        // has no influence on them.
+        detections.push(Detection {
+            inner: mark.unwrap_or_default(),
+            confidence: 0.0,
+        });
         normalized.push(normalize(view, &detections)?);
     }
     let arrange = |order: [usize; 4]| {
@@ -118,8 +160,29 @@ fn trusted_views(views: [&[Detection]; 4]) -> Result<(Views, [usize; 4]), Comput
     let mut views = arrange(order);
     let straight = straightened(&views);
     drop_disagreeing(&mut views, &straight);
+
     // Again, as a wrong detection from the side gives a light the wrong distance to the camera.
-    Ok((straightened(&views), order))
+    let cameras = cameras::fit(&views).map(|(cameras, _)| cameras);
+    // The cameras are known, so the marks can count now: one from the side tells how far the trunk
+    // is from the camera in the front.
+    for (view, original) in views.iter_mut().zip(order) {
+        if let (Some(mark), Some(_)) = (view.last_mut(), trunk[original]) {
+            mark.confidence = 1.0;
+        }
+    }
+    if let Some(cameras) = cameras {
+        views = cameras.straighten(&views);
+    }
+    let marks = views
+        .each_mut()
+        .map(|view| view.pop().filter(|mark| mark.confident()));
+    let across = |view: usize| marks[view].as_ref().map(|mark| mark.inner.0);
+    let axis = |(a, b): (usize, usize)| match (across(a), across(b)) {
+        (Some(a), Some(b)) => Some((a - b) / 2.0),
+        (a, b) => a.or(b.map(|b| -b)),
+    };
+    let trunk = (axis(OPPOSITE[0]), axis(OPPOSITE[1]));
+    Ok((views, order, trunk))
 }
 
 fn confident<T: Default>(points: &[WithConfidence<T>]) -> Vec<bool> {
@@ -355,12 +418,17 @@ fn credibility(view: &[Normalized]) -> Vec<f64> {
         .collect()
 }
 
-/// Centers the tree on its bounding box and scales the longest side of the box to 2.
+/// Centers the tree on its bounding box, or on the trunk where it is known, and scales the longest side of the box to 2.
 ///
 /// The box is that of the positions which two views confirm: heights always are, but a horizontal
 /// position only if both opposite views see the light. A stray seen by one of them alone would
 /// otherwise shrink the whole tree. Lights outside of the box stay outside.
-fn fit_to_unit_box(positions: &mut [Position], located: &[bool], used: &[Vec<bool>; 4]) {
+fn fit_to_unit_box(
+    positions: &mut [Position],
+    located: &[bool],
+    used: &[Vec<bool>; 4],
+    trunk: Trunk,
+) {
     let range = |axis: usize| {
         let values = |confirmed: bool| {
             let opposite = if axis == 0 { OPPOSITE[0] } else { OPPOSITE[1] };
@@ -390,7 +458,12 @@ fn fit_to_unit_box(positions: &mut [Position], located: &[bool], used: &[Vec<boo
     if size <= 0.0 || !size.is_finite() {
         return;
     }
-    let center = Vector3::from_iterator(ranges.iter().map(|(low, high)| (low + high) / 2.0));
+    let middle = ranges.map(|(low, high)| (low + high) / 2.0);
+    let center = Vector3::new(
+        trunk.0.unwrap_or(middle[0]),
+        middle[1],
+        trunk.1.unwrap_or(middle[2]),
+    );
     for position in positions {
         position.inner = (position.inner - center) * (2.0 / size);
     }
@@ -458,7 +531,7 @@ mod tests {
         // Within the allowed step along the string, but too low for the other views.
         back[12].inner.1 += 60;
         let views = [&front[..], &right[..], &back[..], &left[..]];
-        let (views, _) = trusted_views(views).unwrap();
+        let (views, ..) = trusted_views(views, [None; 4]).unwrap();
         let trusted = views.each_ref().map(|view| view[12].confident());
         assert_eq!(trusted, [true, true, false, true]);
     }
@@ -475,7 +548,7 @@ mod tests {
         positions[5].inner.x = 40.0;
         let mut used = std::array::from_fn(|_| vec![true; 20]);
         used[2][5] = false;
-        fit_to_unit_box(&mut positions, &[true; 20], &used);
+        fit_to_unit_box(&mut positions, &[true; 20], &used, (None, None));
         assert!((positions[0].inner.y + 1.0).abs() < 1e-9);
         assert!((positions[19].inner.y - 1.0).abs() < 1e-9);
     }

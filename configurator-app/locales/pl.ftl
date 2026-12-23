@@ -106,6 +106,11 @@ result-positions-summary =
 result-view-not-captured = nie nagrano
 result-view-completed = wykryto { $detected } z { $total }, pominięto { $skipped }, odrzucono { $rejected }
 result-review = Przejrzyj
+result-trunk-both = Środek jest w zaznaczonym pniu.
+result-trunk-front-only = Patrząc z przodu, środek jest w zaznaczonym pniu. Patrząc z boku, jest w połowie odległości między skrajnymi lampkami: zaznacz pień także w widoku z prawej lub z lewej.
+result-trunk-side-only = Patrząc z boku, środek jest w zaznaczonym pniu. Patrząc z przodu, jest w połowie odległości między skrajnymi lampkami: zaznacz pień także w widoku z przodu lub z tyłu.
+result-trunk-none = Środek jest w połowie odległości między skrajnymi lampkami. Jeśli pień jest gdzie indziej, zaznacz go.
+result-mark-trunk = Zaznacz pień
 result-apply = Zastosuj: ustaw jako aktywne punkty
 result-back = Powrót do sesji
 
@@ -122,6 +127,16 @@ review-outdated = W międzyczasie ten widok został nagrany ponownie; wyświetlo
 review-counts = wykryto { $found }, nie wykryto { $missing }, odrzucono { $rejected }
 review-hint = Zielone: wykryte. Czerwone: niewykryte. Przekreślone: odrzucone. Stuknij zielony okrąg, aby odrzucić wykrycie (np. odbicie lub ruch), lub przekreślony, aby je przywrócić.
 review-one-by-one = Lampka po lampce
+
+# Marking the trunk
+trunk-heading = Pień, { $view }
+trunk-done = Gotowe
+trunk-remove = Usuń
+trunk-saving = Zapisywanie...
+trunk-marked = zaznaczony
+trunk-not-marked = niezaznaczony
+trunk-outdated = W międzyczasie ten widok został nagrany ponownie; wyświetlono nowe zdjęcie
+trunk-hint = Stuknij pień na dowolnej wysokości. Jeśli go nie widać, a choinka stoi prosto, stuknij jej czubek. Zaznacz go na jednym zdjęciu z przodu lub z tyłu i na jednym z prawej lub z lewej. Stuknij ponownie, aby przesunąć zaznaczenie, a potem stuknij Gotowe i zastosuj.
 
 # Screen 6: single lights
 lights-heading = Lampka { $index } (od 0 do { $last })
@@ -297,3 +312,4 @@ error-cmd-read-reference = nie można odczytać zdjęcia referencyjnego: { $deta
 error-cmd-read-light-picture = nie można odczytać zdjęcia lampki: { $detail }
 error-cmd-reject-detections = nie można odrzucić wykryć: { $detail }
 error-cmd-restore-detections = nie można przywrócić wykryć: { $detail }
+error-cmd-mark-trunk = nie można zapisać położenia pnia: { $detail }

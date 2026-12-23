@@ -397,6 +397,9 @@ async fn damaged_sessions_do_not_affect_others() {
             json["views"]["front"][0]["rejected"] = json!([3])
         })),
         Some(with(|json| {
+            json["views"]["front"][0]["trunk"] = json!({ "x": 100_000, "y": 0 })
+        })),
+        Some(with(|json| {
             json["views"]["front"][0]["step"] =
                 json!({ "type": "light", "index": 1, "picture": "on" })
         })),

@@ -215,6 +215,9 @@ of the coordinate system in the center of all the lights. However, since the lig
 not be located perfectly symmetrically on the tree, their center does not necessarily have to align
 with the center of the tree.
 
+For a 3D capture the phone app does this best: *Mark the trunk* on the result screen, then apply (see
+`webapi/CAPTURE_API.md`). The rest of this section does it by hand.
+
 In order to align the center of the lights with the center of the tree, apply the captured positions,
 use the `Testing: Manual Sweep` animation to find the alignment, and then run the `center` command:
 

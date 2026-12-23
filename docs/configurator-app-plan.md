@@ -12,7 +12,8 @@ takes and uploads the pictures, shows the result, applies it, and lets the user 
 wrong detections. It does what `rustmas-configurator capture`/`capture2d`, `apply` and `sessions`
 do, plus reviewing, which the configurator will never get.
 
-Out of scope for now: centring the points (`POST /points/center/`, the configurator keeps it),
+Out of scope for now: centring the points (`POST /points/center/`, the configurator keeps it; since
+2026-12-23 the trunk can be marked in the pictures instead),
 saving the result CSV on the phone, discovering the backend on the network (the user types its
 address), several light configurations, authentication. None of these may be made harder.
 
