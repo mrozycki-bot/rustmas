@@ -297,6 +297,9 @@ pub struct Aim {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Options {
     pub kind: CaptureKind,
+    /// Of a new session. Ignored when resuming: the session has its name already, or none.
+    #[serde(default)]
+    pub name: Option<String>,
     /// `None` for [`DEFAULT_LIGHT_COUNT`], or the count of the resumed session.
     pub light_count: Option<usize>,
     /// The session to resume.

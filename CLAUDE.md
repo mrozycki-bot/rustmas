@@ -27,12 +27,13 @@ at least 1.88.
 | `i18n` | `rustmas-i18n` | Fluent messages: choosing a language, `Translator` with fallback to English, the message names of animation translations (`plugin`), and checks of `.ftl` files (feature `check`; its tests check every `.ftl` of the WebUI and the animations). The phone app has its own copy in `configurator-app/bridge`. |
 | `light-client` | `rustmas-light-client` | HTTP/TCP/UDP/USB-serial output, byte order, gamma correction, reconnect backoff. |
 | `light-detection` | `rustmas-light-detection` | Picture detection, position math and their CSV files, as pure functions: a native port of the former OpenCV configurator code, except finding the light in the pictures (`detect.rs`) and 3D positions (`tree.rs`), which find wrong detections by themselves, and the camera of every view (`cameras.rs`), which also puts views taken in the wrong order right. Used by `webapi`. |
-| `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (replaces the active points). |
+| `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (the active points, kept in the database). |
 | `webapi-model` | `webapi-model` | Request/response types shared by backend and clients (capture API in `capture`). |
 | `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer; feature `capture` is the capture API client of the configurator. |
-| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`: the design of `docs/webui-redesign-plan.md` with the "BeOS pixel" look of its section 9, one page (`home.rs`) with the scene behind grey windows with yellow title tabs (`window.rs`), a bottom sheet at 900 px wide or less. Styles in `style.css`; pixel fonts bundled in `webui/fonts/`. Every text is a message of `webui/locales/<language>.ftl` (English and Polish; `build.rs` bundles them all), the language follows the browser or Settings → Language (`i18n.rs`). |
+| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`: the design of `docs/webui-redesign-plan.md` with the "BeOS pixel" look of its section 9, one page (`home.rs`) with the scene behind grey windows with yellow title tabs (`window.rs`), a bottom sheet at 900 px wide or less. Styles in `style.css`; pixel fonts bundled in `webui/fonts/`. Every text is a message of `webui/locales/<language>.ftl` (English and Polish; `build.rs` bundles them all), the language follows the browser or Settings → Language (`i18n.rs`). Settings → Captures is `src/capture_settings/` (not `captures`: that name is ignored by git and Docker). |
 | `visualizer` | `rustmas-visualizer` | WebGL2 view of the lights, embedded in WebUI (feature `visualizer`), drawn as pixel art at half the CSS size: a spruce grown around the lights (`tree.rs`), orbit camera (`camera.rs`), sky, snow. A library only, no binary. |
 | `capture-driver` | `rustmas-capture-driver` | The capture protocol driven from a client (retries, outages, resuming, questions to the user), without terminal or camera library: a frontend implements `Rig` and receives `Event`s. Its `types` need only serde (feature `runtime` off), for WASM UIs. |
+| `capture-review` | `rustmas-capture-review` | Yew: a picture to pan and zoom with marks over it, and which light a tap hits. Shared by the WebUI and the phone app, which bring their own texts and styles. |
 | `configurator` | `rustmas-configurator` | Terminal frontend of `capture-driver`: takes pictures with a camera (OpenCV, with a preview), uploads them, saves or applies the result. Words of the driver's events in `wording.rs`. |
 
 Also: `configurator-app/` (the phone app: **its own Cargo workspace**, outside the table above, with its own lock file and Rust toolchain; see its README and `docs/configurator-app-plan.md`), `migrations/` (sqlx, run at startup), `.sqlx/` (offline query cache), `docker/`,
@@ -84,7 +85,8 @@ the owner's private pictures: never commit or upload anything from it.
   light client sends the frame to each configured output plus a feedback channel that
   `webapi/src/visualizer` broadcasts on a websocket (client replies `[1]` to get the next frame).
 - **Shared state** (`webapi/STATE_API.md`): `webapi/src/state` keeps what plays, its values, whether
-  they are saved, the registered animations and the event generators, and sends changes to every
+  they are saved, the registered animations, the event generators, which points are in use and when the
+  captures changed, and sends changes to every
   websocket at `/state/`. Whatever changes one of these must publish it to `SharedState` before it
   unlocks the controller, in a `requests::detached` task. The WebUI (`live.rs`, `edits.rs`) shows
   this state, and uses the answers of its own requests only while the websocket is down.
@@ -96,19 +98,30 @@ the owner's private pictures: never commit or upload anything from it.
 - **Light capture**: a session reserves the lights (`Controller::reserve_lights`; the render task
   stays the only writer, nothing is rendered and events are dropped), accepts pictures from a
   client, detects with `light-detection` and computes positions on request. A mark on the trunk in
-  a view (`Attempt::trunk`, `/views/{view}/trunk/`, set in the phone app) makes the trunk the origin of
-  x or z, instead of the middle of the outermost lights. `apply` and centering
-  go through `PointsStore`, the only writer of the points file: backup in `captures/backups/`,
-  rename a new file over it (overwrite in place if it is a mount point), then start the running
-  animation again with the new points.
+  a view (`Attempt::trunk`, `/views/{view}/trunk/`, set in the phone app or the WebUI) makes the trunk the origin of
+  x or z, instead of the middle of the outermost lights. `apply`
+  copies the positions through `PointsStore` into the table `applied_points` (the newest row is in use, the
+  example layout without one), then starts the running animation again with them. A points file of
+  earlier versions (`controller.points_path`) is imported once, as a session with `source: imported`
+  which has positions but no views (`webapi/src/capture/import.rs`), and never written.
+  `light-detection` has version numbers (`DETECTION_VERSION`, `POSITIONS_VERSION`): bump them when its
+  results change, which `light-detection/tests/versions.rs` checks; sessions made with older ones are
+  shown as outdated, and can be recalculated (`webapi/src/capture/recalculation.rs`) from their
+  detections or, in the background, from their pictures. Such measurements go to new files
+  (`front-2.csv`), and `session.json` switches to them at once. A rejection stays if the light is found
+  nearly in the same place (`SAME_PLACE`), otherwise the light is "to check". Changing a capture never
+  changes the points in use: only `apply` does.
+  A client must watch a capture which holds the lights through the **list** only: every request to its own
+  address restarts its idle timeout. The progress of a recalculation isn't sent over `/state/`: poll the
+  list.
 - **Plugin registry**: the list comes from the `animation_plugins` table, not from the directory.
   It is managed explicitly by design: nothing is discovered at startup, so on a fresh database
   use Settings → Animations → Refresh list (`POST /animations/discover/`).
 - **HTTP API** (trailing slashes matter): `/animations/{list,switch,reload,turn_off,discover,install,remove,translations}/`,
   `/params/`, `/params/{save,reset}/`, `/events/{schema,values,send,restart}/`,
-  `/state/`, `/visualizer/{frames,points}/`, `/capture/sessions/...` and `/points/center/` (both described in
+  `/state/`, `/visualizer/{frames,points}/`, `/capture/sessions/...` (described in
   `webapi/CAPTURE_API.md`). While a capture session holds the lights,
-  `/animations/{switch,reload,turn_off}/`, `POST /params/`, `/params/reset/` and `/points/center/`
+  `/animations/{switch,reload,turn_off}/`, `POST /params/` and `/params/reset/`
   answer 409. No authentication; CORS is permissive.
 
 ## Running locally
@@ -116,7 +129,6 @@ the owner's private pictures: never commit or upload anything from it.
 ```
 cp db.sqlite.example db.sqlite          # must exist; it is not created automatically
 cp Rustmas.example.yaml Rustmas.yaml    # no physical lights are configured by default
-cp lights.csv.example lights.csv        # 500 points; needed at startup
 rustup target add wasm32-wasip2 wasm32-unknown-unknown
 cargo install --path animation-wrapper  # provides crabwrap
 (cd animations && ./build_all.sh)       # output in target/animations/
@@ -158,7 +170,7 @@ just skip_configurator=true ci       # without OpenCV
   ```
 
   Both write into `target/private-capture-run` (mode 0700; `LIGHT_CAPTURES_WORK_DIR`, an existing
-  absolute path, puts it elsewhere), not into `TMPDIR`: the replay about 1.9 GB (3.6 GB with
+  absolute path, puts it elsewhere), not into `TMPDIR`: the replay about 1.2 GB (3 GB with
   `LIGHT_CAPTURES_DEBUG_IMAGES=1`), the benchmark about 1 GB, and a fresh release build of the
   tests 1.5 GB more (on the Mac). It is removed at the end. An interrupted run leaves it, with
   copies of the private pictures in the case of the replay and of the benchmark with real ones:
@@ -224,18 +236,19 @@ As of 2026-12-04.
   Removing the animation deletes only the registered file, so a later refresh brings back an
   older one. Rows whose file has disappeared are never pruned.
 - The web API has no authentication, listens on all interfaces, accepts plugin uploads and lets
-  anyone replace the points file.
+  anyone replace the active points.
 - The Moon animation's default `noise_amplitude` (1.0) is outside its schema range (0 to 0.5),
   so selecting it a second time restores a clamped 0.5 and it looks different. Whether the
   default or the range is wrong is the owner's call.
 - A plugin that rejects parameters does so silently; the WIT interface cannot report it.
-- Capture sessions and backups of the points file are never removed automatically.
-- Rejecting detections: the phone app has the client (review screen); the configurator never will. The WebUI knows nothing about capture sessions beyond a banner when
-  a change is refused with 409, and its visualizer needs a reload after new points.
+- Capture sessions and earlier rows of `applied_points` are never removed automatically.
+- Rejecting detections: the phone app and the WebUI have it; the configurator never will. Captures are
+  managed in the WebUI only (names, archive, offset, deleting pictures, recalculating), and made with the
+  phone app only.
 - UDP lights cannot confirm a capture frame, TCP lights only weakly, and two UDP endpoints cannot
   work, as both bind source port 1234.
-- Docker mounts the points file by itself: it is overwritten in place, and replacing it on the host
-  needs a restart of the backend.
+- Docker still mounts `lights.csv`, for the import only (`docker/compose.yaml`). Without the file it
+  creates an empty directory there, which the backend ignores.
 - Status on 2026-12-16, phone app: built and run on the Android emulator (API 37) against a backend on
   the Mac with `lights: []` (2D and 3D captures, apply, review, stop, kill and resume, backend
   restart, background and back), and its UI run on the iOS simulator. See

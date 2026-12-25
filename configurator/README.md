@@ -111,16 +111,9 @@ Saving the file doesn't make the positions the active ones of a running backend:
 * add `--apply` to make the result the active one right away, or
 * run `rustmas-configurator apply --session <ID>` later.
 
-Applying backs up the previous points file on the backend, writes the new one and restarts the running
-animation, so no restart of the backend is needed. A visualizer open in a browser needs a page reload.
-
-Note that `lights.csv` is also the name of the points file in the
-[example configuration](../Rustmas.example.yaml). If the configurator saves to the very file the
-backend reads, for example when both are run from the root of the repository, the backend uses the
-new positions from its next restart on, whether or not they have been applied. Choose another file
-with `-o` if that is not what you want. With the [Docker setup](../docker/README.md#capturing-light-positions),
-if the configurator has saved to the mounted file, restart the backend before applying or centering
-again.
+Applying stores a copy of the positions in the backend's database and restarts the running animation, so
+no restart of the backend is needed. Open browsers show the new positions by themselves. The backend
+doesn't read the saved file.
 
 ### Options of `capture` and `capture2d`
 
@@ -215,19 +208,5 @@ of the coordinate system in the center of all the lights. However, since the lig
 not be located perfectly symmetrically on the tree, their center does not necessarily have to align
 with the center of the tree.
 
-For a 3D capture the phone app does this best: *Mark the trunk* on the result screen, then apply (see
-`webapi/CAPTURE_API.md`). The rest of this section does it by hand.
-
-In order to align the center of the lights with the center of the tree, apply the captured positions,
-use the `Testing: Manual Sweep` animation to find the alignment, and then run the `center` command:
-
-```
-cargo run --release --bin rustmas-configurator -- center -x 0.08 -z -0.12
-```
-
-The coordinates passed as arguments are where the center of the tree is currently located in the
-lights coordinate system. This means you can just provide the values found using Manual Sweep.
-You can omit an axis, if the alignment in that direction already matches.
-
-`center` changes the **active** points of the backend (after backing them up). Every run moves the
-points again.
+For a 3D capture, *Mark the trunk* on the result screen of the phone app, then apply (see
+`webapi/CAPTURE_API.md`).

@@ -21,7 +21,7 @@ not end up in the lock file which the Docker and Nix builds depend on. The share
 | Path | Role |
 |---|---|
 | `app/` | `rustmas-configurator-app`: the native core. The HTTP client, the capture driver (on a thread of its own), settings, the commands of the web view. `tauri.conf.json`, `Info.ios.plist`, and the generated, committed projects `gen/android` and `gen/apple`. |
-| `ui/` | `rustmas-configurator-app-ui`: the screens (Yew, built by `trunk`). The camera (`getUserMedia`, locks, frame grabs) is Rust in `src/camera.rs`. Code which touches the browser is only built for `wasm32`; the rest (wording, geometry, state of the capture screen) is tested on the host. |
+| `ui/` | `rustmas-configurator-app-ui`: the screens (Yew, built by `trunk`). The camera (`getUserMedia`, locks, frame grabs) is Rust in `src/camera.rs`. Code which touches the browser is only built for `wasm32`; the rest (wording, picture size, state of the capture screen) is tested on the host. The picture with marks and which light a tap hits are in the crate `capture-review`, shared with the web UI. |
 | `bridge/` | The messages between the two: settings, the requests of a capture, the outcome. |
 | `plugin/` | `tauri-plugin-rustmas-device`: asking for the Android 17 local network permission, keeping the screen on, locking the orientation. Kotlin (`android/`) and Swift (`ios/`) behind a Rust facade. |
 
@@ -90,8 +90,9 @@ one can be tried again with the other without a new build:
 1. **Server:** the address of the backend, and how long to wait after setting the lights before a
    picture is taken (raise it if the pictures lag behind). The phone asks for the local network
    permission.
-2. **Sessions:** start a 3D or a 2D capture, or resume one; choose views to redo; open the result;
-   release the lights of a session; delete one (no undo).
+2. **Captures:** start a 3D or a 2D capture, with a name if you like, or resume one; choose views
+   to redo; open the result; release the lights of a capture; delete one (no undo). Archived and imported captures are only in
+   the web UI, as is renaming.
 3. **Capture:** point the phone at the lights as asked and tap Start; keep it still. The phone
    stays awake and keeps its orientation during a view. Stop releases the lights. If the camera
    stops (the app went to the background), the capture asks you to confirm the position again.

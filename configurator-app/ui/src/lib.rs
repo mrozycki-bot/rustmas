@@ -10,7 +10,7 @@ mod app;
 #[cfg(target_arch = "wasm32")]
 mod camera;
 #[cfg(target_arch = "wasm32")]
-mod canvas;
+mod dates;
 #[cfg(target_arch = "wasm32")]
 mod lights;
 #[cfg(target_arch = "wasm32")]

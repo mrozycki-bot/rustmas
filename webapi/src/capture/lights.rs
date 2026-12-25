@@ -18,6 +18,7 @@ use rustmas_animator::{LightsReservation, ShowError};
 use tokio::time::{Instant, sleep_until};
 
 use super::storage::SessionId;
+use crate::state::SharedState;
 
 /// Keeps adding the idle timeout to the current time from overflowing.
 const MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(365 * 24 * 60 * 60);
@@ -98,6 +99,8 @@ impl PendingShow {
 pub struct ActiveSession {
     state: Arc<Mutex<State>>,
     idle_timeout: Duration,
+    /// Told when a session loses the lights by itself.
+    shared: SharedState,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -109,10 +112,11 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 
 impl ActiveSession {
     /// `idle_timeout` is how long after its last request the active session loses the lights.
-    pub fn new(idle_timeout: Duration) -> Self {
+    pub fn new(idle_timeout: Duration, shared: SharedState) -> Self {
         Self {
             state: Arc::default(),
             idle_timeout: idle_timeout.min(MAX_IDLE_TIMEOUT),
+            shared,
         }
     }
 
@@ -246,6 +250,7 @@ impl ActiveSession {
     fn watch_for_idleness(&self, activation: u64) {
         let state = self.state.clone();
         let timeout = self.idle_timeout;
+        let shared = self.shared.clone();
         tokio::spawn(async move {
             loop {
                 let next = {
@@ -279,6 +284,7 @@ impl ActiveSession {
                                 idle.session
                             );
                             idle.reservation.release().await;
+                            shared.captures_changed();
                         }
                         return;
                     }

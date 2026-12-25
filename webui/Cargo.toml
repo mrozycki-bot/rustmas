@@ -7,7 +7,9 @@ edition = "2024"
 lightfx = { path = "../lightfx" }
 animation-api = { path = "../animation-api" }
 rustmas-visualizer = { path = "../visualizer", optional = true }
-rustmas-webapi-client = { path = "../webapi-client", features = ["js"] }
+rustmas-webapi-client = { path = "../webapi-client", features = ["js", "capture"] }
+rustmas-capture-review = { path = "../capture-review" }
+webapi-model = { path = "../webapi-model" }
 rustmas-i18n = { path = "../i18n" }
 
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -22,24 +24,32 @@ wasm-bindgen-futures = "0.4"
 wasm-logger = "0.2.0"
 web-sys = { version = "0.3.60", features = [
     "AddEventListenerOptions",
+    "Blob",
+    "BlobPropertyBag",
     "DataTransfer",
     "Document",
+    "DomRect",
     "DragEvent",
     "Element",
     "EventTarget",
     "File",
     "FileList",
     "FormData",
+    "HtmlAnchorElement",
+    "HtmlCollection",
     "HtmlElement",
     "HtmlCanvasElement",
     "HtmlFormElement",
     "HtmlInputElement",
     "HtmlSelectElement",
+    "HtmlTextAreaElement",
+    "InputEvent",
     "KeyboardEvent",
     "MediaQueryList",
     "Navigator",
     "PointerEvent",
     "Storage",
+    "Url",
     "WheelEvent",
     "Window",
 ] }

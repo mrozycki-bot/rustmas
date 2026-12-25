@@ -89,7 +89,6 @@ All options are under `services.rustmas`.
 | `lights` | `[ ]` | Light endpoints (`controller.lights` in `Rustmas.example.yaml`): `remote` with `http://`, or `tcp://` or `udp://` with a port, and optionally `byte_order`. With none, the animations show only in the visualizer. |
 | `address` | `"127.0.0.1"` | Address the web API listens on. Only nginx reaches it by default; another address, such as `"0.0.0.0"`, also lets other computers in, once you open the port in the firewall. |
 | `port` | `54034` | Port the web API listens on. It is not opened in the firewall. |
-| `initialPoints` | `lights.csv.example` | Light positions used on the first start. Later ones come from capturing positions. |
 | `captureIdleTimeout` | `600` | Seconds after which an idle capture session gives the lights back. |
 | `settings` | | The whole `Rustmas.yaml` as Nix values. The options above fill it in; values set here win. |
 | `nginx.enable` | `true` | Serve the web UI and `/api/` with nginx. |
@@ -117,10 +116,9 @@ Where things are
 Everything the service changes is in `/var/lib/rustmas`:
 
 * `Rustmas.yaml`, a link to the generated configuration,
-* `db.sqlite`, the animation list and saved parameters, created from `db.sqlite.example`,
-* `lights.csv`, the light positions, copied from `initialPoints` if it does not exist,
+* `db.sqlite`, the light positions in use, the animation list and saved parameters, created from `db.sqlite.example`,
 * `animations/`, links to the bundled animations, next to the ones installed through the web UI,
-* `captures/`, capture sessions with their pictures, and backups of `lights.csv`. They are never
+* `captures/`, capture sessions with their pictures. They are never
   removed automatically, and a session can take a few gigabytes.
 
 The bundled animations are linked again at every start of the service. An animation of a newer
@@ -139,8 +137,21 @@ the web API through nginx:
 cargo run --release --bin rustmas-configurator -- capture --server http://<machine>/api/
 ```
 
-Applying a capture replaces `/var/lib/rustmas/lights.csv` and starts the running animation again
-with the new positions; no restart is needed.
+Until you apply a capture, an example layout is used. Applying one stores its positions in the database
+and starts the running animation again with them; no restart is needed.
+
+Upgrading from a version with `lights.csv`
+------------------------------------------
+
+Earlier versions of the module kept the light positions in `/var/lib/rustmas/lights.csv`. The first start
+of the new version imports that file as a capture and uses its points. The file is not changed, and not
+used afterwards: you can delete it. The module still sets `controller.points_path` for this import, so at
+every start the log says that there is no file to import, or that the setting is ignored. Neither needs
+anything done.
+
+The option `initialPoints` is gone, and setting it is an error which says so. If you used it for your own
+positions, they are in `lights.csv` since the first start, and are imported from there. Before the
+upgrade, copy `db.sqlite`: an earlier version doesn't start with a database which a newer one has changed.
 
 Audio and MIDI
 --------------

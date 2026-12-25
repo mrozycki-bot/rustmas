@@ -32,11 +32,12 @@ server-connecting = Łączenie...
 server-invalid-settle = czas oczekiwania musi być liczbą milisekund
 server-local-network-denied = { $error }. Aplikacja nie ma uprawnień do sieci lokalnej: włącz je w ustawieniach telefonu
 
-# Screen 2: Sessions
-sessions-title = Sesje
+# Screen 2: Captures
+sessions-title = Nagrania
 sessions-refresh = Odśwież
 sessions-server = Serwer
 sessions-new-title = Nowe nagrywanie
+sessions-name-label = Nazwa (opcjonalna)
 sessions-kind-3d = 3D: cztery strony choinki
 sessions-kind-2d = 2D: lampki rozłożone płasko, jedna strona
 sessions-light-count-label = Liczba lampek
@@ -46,11 +47,11 @@ sessions-space-both = Szacowane miejsce: { $required } (dostępne { $available }
 sessions-space-required = Szacowane miejsce: { $required }
 sessions-space-available = Dostępne miejsce: { $available }
 sessions-start = Rozpocznij
-sessions-empty = Nie ma jeszcze żadnych sesji.
+sessions-empty = Nie ma jeszcze żadnych nagrań.
 sessions-state-active = zajmuje lampki
-sessions-state-damaged = uszkodzona
+sessions-state-damaged = uszkodzone
 sessions-summary-prefix =
-    Sesja { $kind }, { $count } { $count ->
+    { $kind }, { $count } { $count ->
         [one] lampka
         [few] lampki
        *[other] lampek
@@ -85,8 +86,7 @@ capture-ok = OK
 capture-no-video = brak elementu wideo
 
 # Screen 4: Result
-result-title = Sesja { $id }
-result-reading = Wczytywanie sesji...
+result-reading = Wczytywanie nagrania...
 result-computing = Obliczanie pozycji...
 result-not-available = Nie można jeszcze obliczyć pozycji: { $reason }
 result-missing-views =
@@ -112,12 +112,11 @@ result-trunk-side-only = Patrząc z boku, środek jest w zaznaczonym pniu. Patrz
 result-trunk-none = Środek jest w połowie odległości między skrajnymi lampkami. Jeśli pień jest gdzie indziej, zaznacz go.
 result-mark-trunk = Zaznacz pień
 result-apply = Zastosuj: ustaw jako aktywne punkty
-result-back = Powrót do sesji
+result-back = Powrót do nagrań
 
-applied-replaced = Zastąpiono aktywne punkty, jest ich teraz { $count }. Poprzedni plik punktów został skopiowany do { $backup } na serwerze
+applied-replaced = Zastąpiono aktywne punkty, jest ich teraz { $count }
 applied-reloaded = Uruchomiono ponownie animację { $animation }
 applied-turned-off = Nie udało się uruchomić animacji { $animation } z nowymi punktami, więc została wyłączona: { $reason }
-applied-visualizer-hint = Wizualizator otwarty w przeglądarce wymaga odświeżenia strony, aby pokazać nowe pozycje
 
 # Screen 5: Review
 review-back = Wstecz
@@ -170,9 +169,9 @@ spoiled-user-asked = coś mogło się zmienić podczas oczekiwania na odpowiedź
 spoiled-too-old = minęła ponad minuta od zdjęcia z wyłączonymi lampkami
 
 # Driver events
-event-session-recovered = Sesja została utworzona, mimo że odpowiedź zaginęła: { $session }
-event-session-already-active = Sesja jest już aktywna. Upewnij się, że nic innego jej nie nagrywa
-event-debug-images-unavailable = Sesja została utworzona bez obrazów diagnostycznych i nie można już tego zmienić
+event-session-recovered = Nagranie zostało utworzone, mimo że odpowiedź zaginęła: { $session }
+event-session-already-active = To nagranie już trwa. Upewnij się, że nic innego nie robi do niego zdjęć
+event-debug-images-unavailable = Nagranie zostało utworzone bez obrazów diagnostycznych i nie można już tego zmienić
 event-view-already-complete =
     Widok „{ $view }” jest już ukończony (wykryto { $detected } z { $total } { $total ->
         [one] lampki
@@ -191,12 +190,12 @@ event-retaking = Ponowne wykonywanie obu zdjęć lampki { $index }, ponieważ { 
 event-lights-not-set = Nie udało się ustawić lampek dla kroku „{ $step }”: { $reason }
 event-cannot-set-lights = Nie można ustawić lampek dla kroku „{ $step }”: { $error }. Ponowna próba...
 event-taking-lights-again = Ponowne przejmowanie sterowania lampkami
-event-looking-again = Ponowne sprawdzanie sesji: { $error }
+event-looking-again = Ponowne sprawdzanie nagrania: { $error }
 event-step-refused = Krok „{ $step }” w widoku „{ $view }”: { $error }
 event-start-refused = Rozpoczynanie widoku „{ $view }”: { $error }
 event-trying-again = { $error }. Ponowna próba...
-event-listing-failed = Pobieranie listy sesji: { $error }
-event-create-failed = Tworzenie sesji: { $error }
+event-listing-failed = Pobieranie listy nagrań: { $error }
+event-create-failed = Tworzenie nagrania: { $error }
 event-outage-begun = { $error }. Ponowne próby do skutku
 event-outage-continues = Wciąż brak odpowiedzi po { $seconds } s: { $error }
 event-outage-over = Serwer znów odpowiada
@@ -211,13 +210,13 @@ event-could-not-release = Nie udało się zwolnić lampek: { $error }. Serwer zw
 problem-camera-cannot-open = Nie można otworzyć aparatu: { $reason }. Sprawdź go, ale nie poruszaj telefonu, ponieważ wszystkie zdjęcia jednego widoku muszą być zrobione z tego samego miejsca
 problem-view-lost = { $reason }. Widok „{ $view }” musi zostać nagrany od nowa, od pierwszej lampki
 problem-camera-changed = { $reason }. To może być inny aparat, a jego zdjęć nie można mieszać z wcześniejszymi: widok „{ $view }” musi zostać nagrany od nowa, od pierwszej lampki
-problem-lights-busy = Nie można przejąć lampek: { $error }. Zwolnij drugą sesję albo poczekaj, aż odda lampki
+problem-lights-busy = Nie można przejąć lampek: { $error }. Zwolnij je w drugim nagraniu albo poczekaj, aż je odda
 problem-lights-cannot-turn-on = Nie można włączyć lampek: { $error }. Sprawdź je
 problem-lights-cannot-turn-on-conflicts = Nie można włączyć lampek: { $error }
 problem-backend-keeps-failing = Serwer wciąż zgłasza błąd: { $error }
 problem-lights-cannot-be-set = Nie można ustawić lampek: { $error }. Sprawdź je
 problem-view-cannot-start = Nie można rozpocząć widoku „{ $view }”: { $error }
-problem-view-keeps-being-replaced = Rozpoczęty widok jest wciąż zastępowany. Czy coś innego nagrywa tę sesję?
+problem-view-keeps-being-replaced = Rozpoczęty widok jest wciąż zastępowany. Czy coś innego robi to nagranie?
 problem-lights-cannot-be-set-for = Nie można ustawić lampek dla kroku „{ $step }” w widoku „{ $view }”: { $error }. Sprawdź je
 problem-requests-keep-failing = Żądania dla kroku „{ $step }” w widoku „{ $view }” wciąż kończą się błędem: { $error }
 problem-backend-keeps-refusing = Serwer wciąż odrzuca krok „{ $step }” w widoku „{ $view }”: { $error }. Czy coś innego z niego korzysta albo limit bezczynności jest bardzo krótki?
@@ -298,12 +297,12 @@ error-api-missing-views =
 error-unexpected = nieoczekiwana odpowiedź (HTTP { $status }): { $detail }
 error-unexpected-too-large = nieoczekiwana odpowiedź (HTTP 413): { $detail }. Odwrotne proxy przed serwerem może wymagać większego limitu rozmiaru żądania (dla nginx: client_max_body_size 15m)
 error-unexpected-client = nieoczekiwana odpowiedź (HTTP { $status }): { $detail }. Sprawdź, czy adres serwera wskazuje na serwer Rustmas
-error-invalid-session-id = "{ $id }" nie jest identyfikatorem sesji
+error-invalid-session-id = "{ $id }" nie jest identyfikatorem nagrania
 
 error-cmd-create-client = nie można utworzyć klienta: { $detail }
-error-cmd-list-sessions = nie można pobrać listy sesji: { $detail }
-error-cmd-read-session = nie można odczytać sesji: { $detail }
-error-cmd-delete-session = nie można usunąć sesji: { $detail }
+error-cmd-list-sessions = nie można pobrać listy nagrań: { $detail }
+error-cmd-read-session = nie można odczytać nagrania: { $detail }
+error-cmd-delete-session = nie można usunąć nagrania: { $detail }
 error-cmd-release-lights = nie można zwolnić lampek: { $detail }
 error-cmd-compute-positions = nie można obliczyć pozycji: { $detail }
 error-cmd-apply-positions = nie można zastosować pozycji: { $detail }

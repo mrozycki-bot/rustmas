@@ -31,14 +31,6 @@ pub fn compute_2d(front: &[Detection]) -> Result<Vec<Position>, ComputeError> {
     extrapolate_ends(positions)
 }
 
-/// Subtracts `offset` from every point, which moves the tree's center to the origin.
-pub fn center(points: &[(f64, f64, f64)], offset: (f64, f64, f64)) -> Vec<(f64, f64, f64)> {
-    points
-        .iter()
-        .map(|&(x, y, z)| (x - offset.0, y - offset.1, z - offset.2))
-        .collect()
-}
-
 pub(crate) fn distance_2d((x1, y1): &(usize, usize), (x2, y2): &(usize, usize)) -> f64 {
     ((*x1 as f64 - *x2 as f64).powi(2) + (*y1 as f64 - *y2 as f64).powi(2)).sqrt()
 }
@@ -654,12 +646,6 @@ mod tests {
                 found: 1
             })
         );
-    }
-
-    #[test]
-    fn center_subtracts_the_offset() {
-        let out = center(&[(1.0, 2.0, 3.0), (-1.0, 0.5, 0.0)], (1.0, 1.0, 1.0));
-        assert_eq!(out, vec![(0.0, 1.0, 2.0), (-2.0, -0.5, -1.0)]);
     }
 
     #[test]

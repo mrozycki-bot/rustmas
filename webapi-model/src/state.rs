@@ -25,6 +25,22 @@ pub struct StateUpdate {
     pub animations: Option<Vec<Animation>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub event_generators: Option<Vec<Configuration>>,
+    /// Other points are in use now: `/visualizer/points/` has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<PointsInUse>,
+    /// The revision in which the list of captures, or what it says about one, last changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub captures: Option<u64>,
+}
+
+/// Which positions of the lights are in use.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PointsInUse {
+    /// Another one whenever points are applied. Unlike the revision of the state, it stays the same
+    /// when the backend restarts. 0 if the points aren't stored, as for the example layout.
+    pub revision: u64,
+    /// The capture session they were copied from, which may be gone. `None` for the example layout.
+    pub session: Option<String>,
 }
 
 /// What the lights show.

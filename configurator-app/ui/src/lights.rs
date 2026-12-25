@@ -8,6 +8,7 @@ use std::{
     rc::Rc,
 };
 
+use rustmas_capture_review::{Canvas, Change, Viewport, change_for, picture_url, step_light};
 use rustmas_configurator_app_bridge::Translator;
 use serde_json::json;
 use wasm_bindgen_futures::spawn_local;
@@ -17,8 +18,6 @@ use yew::prelude::*;
 
 use crate::{
     app::Screen,
-    canvas::{Canvas, picture_url},
-    geometry::{Viewport, change_for, step_light},
     review::{change_light, counts},
     tauri, words,
 };
@@ -319,14 +318,14 @@ pub fn lights(props: &LightsProps) -> Html {
                 html! {
                     <Canvas key={light.index} image_url={url.clone()}
                         width={loaded.width} height={loaded.height} marks={marks}
-                        focus={(*close_up).then_some(point)} />
+                        focus={(*close_up).then_some(point)} button_class="secondary" />
                 }
             }
         }
     };
     let action = change_for(&light).map(|change| match change {
-        crate::geometry::Change::Reject(_) => t.t("lights-reject"),
-        crate::geometry::Change::Restore(_) => t.t("lights-restore"),
+        Change::Reject(_) => t.t("lights-reject"),
+        Change::Restore(_) => t.t("lights-restore"),
     });
     let state_class = if light.skipped {
         "state"

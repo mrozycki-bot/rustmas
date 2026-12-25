@@ -4,18 +4,19 @@ use std::future::Future;
 
 use actix_web::{HttpRequest, HttpResponse, Scope, get, http::StatusCode, http::header, post, web};
 use log::error;
-use rustmas_light_detection::{DEBUG_STAGE_NAMES, PictureFormat};
+use rustmas_light_detection::{DEBUG_STAGE_NAMES, PictureFormat, write_coordinates};
 use serde::{Deserialize, Serialize};
 use webapi_model::capture::{
-    CaptureLightsRequest, CapturePicture, CaptureResult, CaptureTrunkRequest, CaptureView,
-    CreateCaptureSessionRequest, MAX_CAPTURE_PICTURE_BYTES,
+    CaptureDetailsRequest, CaptureLightsRequest, CaptureOffset, CapturePicture,
+    CaptureRecalculateRequest, CaptureTrunkRequest, CaptureView, CreateCaptureSessionRequest,
+    MAX_CAPTURE_PICTURE_BYTES,
 };
 
 use super::{
-    CaptureError, Logic,
+    CaptureError, Logic, RequestedPicture,
     storage::{Picture, SessionId},
 };
-use crate::{points::replace_error_response, requests};
+use crate::requests;
 
 type Capture = web::Data<Logic>;
 
@@ -95,9 +96,6 @@ fn picture_body(request: &HttpRequest, body: Body) -> Result<web::Bytes, Capture
 }
 
 fn error_response(error: &CaptureError) -> HttpResponse {
-    if let CaptureError::Replace(error) = error {
-        return replace_error_response(error);
-    }
     if error.status() == StatusCode::INTERNAL_SERVER_ERROR {
         error!("{error}");
     }
@@ -114,11 +112,17 @@ fn json<T: Serialize>(result: Result<T, CaptureError>) -> HttpResponse {
     }
 }
 
-fn picture(result: Result<(Vec<u8>, PictureFormat), CaptureError>) -> HttpResponse {
+/// `fixed` tells that this address will never give another picture.
+fn picture(result: Result<(Vec<u8>, PictureFormat), CaptureError>, fixed: bool) -> HttpResponse {
     match result {
-        Ok((bytes, format)) => HttpResponse::Ok()
-            .content_type(format.mime_type())
-            .body(bytes),
+        Ok((bytes, format)) => {
+            let mut response = HttpResponse::Ok();
+            response.content_type(format.mime_type());
+            if fixed {
+                response.insert_header((header::CACHE_CONTROL, "private, max-age=86400"));
+            }
+            response.body(bytes)
+        }
         Err(error) => error_response(&error),
     }
 }
@@ -173,6 +177,36 @@ async fn release(path: web::Path<String>, capture: Capture) -> HttpResponse {
 #[post("/sessions/{id}/delete/")]
 async fn delete(path: web::Path<String>, capture: Capture) -> HttpResponse {
     change(async move { capture.delete(&session_id(&path)?).await }).await
+}
+
+#[post("/sessions/{id}/details/")]
+async fn set_details(
+    path: web::Path<String>,
+    request: web::Json<CaptureDetailsRequest>,
+    capture: Capture,
+) -> HttpResponse {
+    let request = request.into_inner();
+    change(async move { capture.set_details(&session_id(&path)?, request).await }).await
+}
+
+#[post("/sessions/{id}/offset/")]
+async fn set_offset(
+    path: web::Path<String>,
+    request: web::Json<CaptureOffset>,
+    capture: Capture,
+) -> HttpResponse {
+    let request = request.into_inner();
+    change(async move { capture.set_offset(&session_id(&path)?, request).await }).await
+}
+
+#[post("/sessions/{id}/archive/")]
+async fn archive(path: web::Path<String>, capture: Capture) -> HttpResponse {
+    change(async move { capture.set_archived(&session_id(&path)?, true).await }).await
+}
+
+#[post("/sessions/{id}/unarchive/")]
+async fn unarchive(path: web::Path<String>, capture: Capture) -> HttpResponse {
+    change(async move { capture.set_archived(&session_id(&path)?, false).await }).await
 }
 
 #[post("/sessions/{id}/views/{view}/aim/")]
@@ -376,20 +410,35 @@ async fn upload_reference(
     .await
 }
 
+async fn view_picture(
+    path: Result<(SessionId, CaptureView), CaptureError>,
+    query: Query,
+    kind: RequestedPicture,
+    capture: Capture,
+) -> HttpResponse {
+    let attempt = named_attempt(query);
+    // Debug images are written again by a recalculation.
+    let fixed = matches!(
+        kind,
+        RequestedPicture::Saved(Picture::Off(_) | Picture::On(_) | Picture::ReferenceRaw)
+    ) && matches!(attempt, Ok(Some(_)));
+    let result = async {
+        let (id, view) = path?;
+        capture.picture(&id, view, kind, attempt?).await
+    };
+    picture(result.await, fixed)
+}
+
 async fn light_picture(
     path: &(String, String, String),
     query: Query,
-    kind: impl FnOnce(usize) -> Picture,
+    kind: impl FnOnce(usize) -> RequestedPicture,
     capture: Capture,
 ) -> HttpResponse {
-    picture(
-        async {
-            let (id, view, index) = light_path(&path.0, &path.1, &path.2)?;
-            let attempt = named_attempt(query)?;
-            capture.picture(&id, view, kind(index), attempt).await
-        }
-        .await,
-    )
+    match light_path(&path.0, &path.1, &path.2) {
+        Ok((id, view, index)) => view_picture(Ok((id, view)), query, kind(index), capture).await,
+        Err(error) => error_response(&error),
+    }
 }
 
 #[get("/sessions/{id}/views/{view}/lights/{index}/off/")]
@@ -398,7 +447,13 @@ async fn off_picture(
     query: Query,
     capture: Capture,
 ) -> HttpResponse {
-    light_picture(&path, query, Picture::Off, capture).await
+    light_picture(
+        &path,
+        query,
+        |i| RequestedPicture::Saved(Picture::Off(i)),
+        capture,
+    )
+    .await
 }
 
 #[get("/sessions/{id}/views/{view}/lights/{index}/on/")]
@@ -407,7 +462,13 @@ async fn on_picture(
     query: Query,
     capture: Capture,
 ) -> HttpResponse {
-    light_picture(&path, query, Picture::On, capture).await
+    light_picture(
+        &path,
+        query,
+        |i| RequestedPicture::Saved(Picture::On(i)),
+        capture,
+    )
+    .await
 }
 
 #[get("/sessions/{id}/views/{view}/lights/{index}/marked/")]
@@ -416,7 +477,7 @@ async fn marked_picture(
     query: Query,
     capture: Capture,
 ) -> HttpResponse {
-    light_picture(&path, query, Picture::Marked, capture).await
+    light_picture(&path, query, RequestedPicture::Marked, capture).await
 }
 
 #[get("/sessions/{id}/views/{view}/lights/{index}/debug/{stage}/")]
@@ -432,35 +493,36 @@ async fn debug_picture(
     light_picture(
         &(id, view, index),
         query,
-        |index| Picture::Stage(index, stage),
+        |index| RequestedPicture::Saved(Picture::Stage(index, stage)),
         capture,
     )
     .await
 }
 
 #[get("/sessions/{id}/views/{view}/reference/")]
-async fn reference_picture(path: web::Path<(String, String)>, capture: Capture) -> HttpResponse {
-    picture(
-        async {
-            let (id, view) = view_path(&path.0, &path.1)?;
-            capture.picture(&id, view, Picture::Reference, None).await
-        }
-        .await,
-    )
+async fn reference_picture(
+    path: web::Path<(String, String)>,
+    query: Query,
+    capture: Capture,
+) -> HttpResponse {
+    let path = view_path(&path.0, &path.1);
+    view_picture(path, query, RequestedPicture::Reference, capture).await
 }
 
 #[get("/sessions/{id}/views/{view}/reference/raw/")]
 async fn raw_reference_picture(
     path: web::Path<(String, String)>,
+    query: Query,
     capture: Capture,
 ) -> HttpResponse {
-    picture(
-        async {
-            let (id, view) = view_path(&path.0, &path.1)?;
-            capture.raw_reference(&id, view).await
-        }
-        .await,
-    )
+    let path = view_path(&path.0, &path.1);
+    let kind = RequestedPicture::Saved(Picture::ReferenceRaw);
+    view_picture(path, query, kind, capture).await
+}
+
+#[post("/sessions/{id}/pictures/delete/")]
+async fn delete_pictures(path: web::Path<String>, capture: Capture) -> HttpResponse {
+    change(async move { capture.delete_pictures(&session_id(&path)?).await }).await
 }
 
 #[get("/sessions/{id}/views/{view}/csv/")]
@@ -531,21 +593,37 @@ async fn mark_trunk(
 
 #[get("/sessions/{id}/result/")]
 async fn get_result(path: web::Path<String>, capture: Capture) -> HttpResponse {
-    json(
-        async {
-            let computed = capture.result(&session_id(&path)?).await?;
-            Ok(CaptureResult {
-                points: computed.points,
-                trunk: computed.trunk,
-            })
-        }
-        .await,
-    )
+    change(async move { capture.result(&session_id(&path)?).await }).await
 }
 
 #[get("/sessions/{id}/result/csv/")]
 async fn get_result_csv(path: web::Path<String>, capture: Capture) -> HttpResponse {
-    csv(async { Ok(capture.result(&session_id(&path)?).await?.csv) }.await)
+    let result = requests::detached(async move {
+        let result = capture.result(&session_id(&path)?).await?;
+        let mut csv = Vec::new();
+        write_coordinates(&mut csv, &result.points)
+            .map_err(|e| CaptureError::Internal(e.to_string()))?;
+        Ok(csv)
+    })
+    .await;
+    csv(result
+        .map_err(CaptureError::Internal)
+        .and_then(|result| result))
+}
+
+#[post("/sessions/{id}/recalculate/")]
+async fn recalculate(
+    path: web::Path<String>,
+    request: web::Json<CaptureRecalculateRequest>,
+    capture: Capture,
+) -> HttpResponse {
+    let request = request.into_inner();
+    change(async move { capture.recalculate(&session_id(&path)?, request).await }).await
+}
+
+#[post("/sessions/{id}/recalculate/cancel/")]
+async fn cancel_recalculation(path: web::Path<String>, capture: Capture) -> HttpResponse {
+    change(async move { capture.cancel_recalculation(&session_id(&path)?).await }).await
 }
 
 #[post("/sessions/{id}/apply/")]
@@ -567,6 +645,11 @@ pub fn service() -> Scope {
         .service(activate)
         .service(release)
         .service(delete)
+        .service(set_details)
+        .service(set_offset)
+        .service(archive)
+        .service(unarchive)
+        .service(delete_pictures)
         .service(aim)
         .service(start)
         .service(sync)
@@ -588,6 +671,8 @@ pub fn service() -> Scope {
         .service(mark_trunk)
         .service(get_result)
         .service(get_result_csv)
+        .service(recalculate)
+        .service(cancel_recalculation)
         .service(apply)
         .default_service(web::to(no_such_endpoint))
 }

@@ -213,6 +213,7 @@ async fn requests_with_json_say_so() {
             kind: CaptureKind::TwoD,
             light_count: 3,
             debug_images: true,
+            name: None,
         })
         .await
         .unwrap_err();
@@ -419,6 +420,25 @@ async fn a_light_picture_names_the_attempt() {
         requests.recv().await.unwrap().request_line,
         "GET /capture/sessions/1/views/left/lights/7/on/?attempt=2 HTTP/1.1"
     );
+}
+
+#[test]
+fn pictures_have_addresses_for_browsers() {
+    let url = "http://localhost:8081/api/".parse().unwrap();
+    let client = CaptureClient::new(url).unwrap();
+    let view = CaptureView::Left;
+
+    assert_eq!(
+        client.reference_raw_url("1", view, Some(3)).unwrap(),
+        "http://localhost:8081/api/capture/sessions/1/views/left/reference/raw/?attempt=3"
+    );
+    assert_eq!(
+        client
+            .light_picture_url("1", view, 7, CapturePicture::On, None)
+            .unwrap(),
+        "http://localhost:8081/api/capture/sessions/1/views/left/lights/7/on/"
+    );
+    assert!(client.reference_raw_url("..", view, None).is_err());
 }
 
 #[tokio::test]

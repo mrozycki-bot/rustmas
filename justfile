@@ -151,10 +151,10 @@ animations-bundle:
 
 # Local development server (`rustmas-webapi` + `trunk serve` for `rustmas-webui`).
 # Requires `trunk` (>= 0.17) and the `wasm32-unknown-unknown` target.
-# Copies `Rustmas.example.yaml`, `db.sqlite.example` and `lights.csv.example` on first run if
-# missing. Override `webui_features` (e.g. `just webui_features=local dev-server`) or
-# `webapi_args` (e.g. `just webapi_args=--no-default-features dev-server`), or pass extra flags
-# to `trunk serve` (e.g. `just dev-server --open`, `just dev-server --release`).
+# Copies `Rustmas.example.yaml` and `db.sqlite.example` on first run if missing. Override
+# `webui_features` (e.g. `just webui_features=local dev-server`) or `webapi_args`
+# (e.g. `just webapi_args=--no-default-features dev-server`), or pass extra flags to `trunk serve`
+# (e.g. `just dev-server --open`, `just dev-server --release`).
 
 webui_features := "local,visualizer"
 webapi_args := ""
@@ -177,10 +177,6 @@ dev-server *trunk_args:
     if [ ! -e db.sqlite ]; then
         cp db.sqlite.example db.sqlite
         echo "Created db.sqlite from db.sqlite.example"
-    fi
-    if [ ! -e lights.csv ]; then
-        cp lights.csv.example lights.csv
-        echo "Created lights.csv from lights.csv.example"
     fi
     mkdir -p target/animations
 

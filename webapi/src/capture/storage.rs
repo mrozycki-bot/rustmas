@@ -1,35 +1,47 @@
 //! Capture sessions on disk. Everything here blocks.
 //!
 //! ```text
-//! <capture path>/sessions/<id>/session.json
+//! <capture path>/sessions/<id>/session.json  positions.json
 //! <capture path>/sessions/<id>/<view>/attempt-<n>/
-//!     img/off/000.jpg  img/on/000.jpg  img/marked/000.jpg  debug/000/<stage>.jpg
-//!     reference_raw.jpg  reference.jpg  <view>.csv
+//!     img/off/000.jpg  img/on/000.jpg  debug/000/<stage>.jpg
+//!     reference_raw.jpg  <view>.csv
 //! ```
 //!
-//! Uploaded pictures are stored unchanged, as `.jpg` or `.png`.
+//! Finding the lights again in the pictures writes `<view>-2.csv` and `debug-2/` (or a higher number),
+//! which the attempt in `session.json` then names. The earlier CSV files stay.
 //!
-//! `session.json` and the view CSV files are written so that they are complete after a power loss.
-//! Both are checked when read, as damaged data must not give wrong results. Pictures are synced to
-//! disk together, before their attempt is recorded as complete.
+//! Uploaded pictures are stored unchanged, as `.jpg` or `.png`. Earlier versions also stored
+//! pictures with marks, `img/marked/000.jpg` and `reference.jpg`, which are not used anymore.
+//!
+//! `session.json`, `positions.json` and the view CSV files are written so that they are complete
+//! after a power loss. All are checked when read, as damaged data must not give wrong results.
+//! Pictures are synced to disk together, before their attempt is recorded as complete.
+//!
+//! `positions.json` tells which `inputs_revision` of the session it belongs to, so it needs not be
+//! written together with `session.json`: positions of another revision are not used.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt, fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
+use log::warn;
 use rustmas_light_detection::{
-    Detection, MAX_PIXEL_COORDINATE, PictureFormat, WithConfidence, read_view, write_view,
+    DETECTION_VERSION, Detection, MAX_PIXEL_COORDINATE, PictureFormat, WithConfidence, read_view,
+    write_view,
 };
 use serde::{Deserialize, Serialize};
 use webapi_model::capture::{
-    CaptureKind, CapturePoint, CaptureStep, CaptureView, MAX_CAPTURE_LIGHT_COUNT,
+    CaptureKind, CapturePoint, CaptureSource, CaptureStep, CaptureTrunkAxes, CaptureView,
+    MAX_CAPTURE_LIGHT_COUNT,
 };
 
 use crate::files::{self, Durability};
 
 const SESSION_FILE: &str = "session.json";
+const POSITIONS_FILE: &str = "positions.json";
 const FORMAT_VERSION: u32 = 1;
 /// Far more than anyone redoes a view, and small enough that counting on can't overflow.
 const MAX_ATTEMPT_NUMBER: u32 = 1_000_000;
@@ -102,6 +114,61 @@ pub struct Session {
     pub current_view: Option<CaptureView>,
     /// The attempts of every view which has been started, oldest first.
     pub views: BTreeMap<CaptureView, Vec<Attempt>>,
+    /// Grows whenever what the positions are computed from changes, see [`Session::inputs_changed`].
+    #[serde(default)]
+    pub inputs_revision: u64,
+    #[serde(default)]
+    pub source: CaptureSource,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    /// Such a session is not changed or applied.
+    #[serde(default)]
+    pub archived: bool,
+    /// Subtracted from the computed positions.
+    #[serde(default)]
+    pub offset: [f64; 3],
+}
+
+/// What a new session is created with.
+pub struct NewSession {
+    pub kind: CaptureKind,
+    pub light_count: usize,
+    pub debug_images: bool,
+    pub source: CaptureSource,
+    pub name: Option<String>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// The content of `positions.json`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Positions {
+    /// The [`Session::inputs_revision`] these were computed from.
+    pub inputs_revision: u64,
+    /// The [`POSITIONS_VERSION`](rustmas_light_detection::POSITIONS_VERSION) which computed them.
+    #[serde(default)]
+    pub positions_version: Option<u32>,
+    /// Which axes are centered on the trunk.
+    #[serde(default)]
+    pub trunk: CaptureTrunkAxes,
+    /// One for every light, `None` for a light without a position.
+    pub points: Vec<Option<(f64, f64, f64)>>,
+}
+
+impl Positions {
+    /// As animations get them: with the offset of the session, and a light without a position at
+    /// `(-1, -1, -1)`, whatever the offset.
+    pub fn for_animations(&self, offset: [f64; 3]) -> Vec<(f64, f64, f64)> {
+        let [dx, dy, dz] = offset;
+        self.points
+            .iter()
+            .map(|point| match point {
+                Some((x, y, z)) => (x - dx, y - dy, z - dz),
+                None => (-1.0, -1.0, -1.0),
+            })
+            .collect()
+    }
 }
 
 /// One go at capturing a view.
@@ -118,9 +185,21 @@ pub struct Attempt {
     pub skipped: BTreeSet<usize>,
     /// Lights whose detection is not to be used.
     pub rejected: BTreeSet<usize>,
+    /// Lights which had been rejected, and were found somewhere else then.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub to_check: BTreeSet<usize>,
+    /// The file with the measurements, if it is not `<view>.csv`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub csv: Option<String>,
     /// Where the user has marked the trunk, as a pixel of the pictures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trunk: Option<CapturePoint>,
+    /// The [`DETECTION_VERSION`] when the attempt was started. `None` if it is older than that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detection_version: Option<u32>,
+    /// The pictures have been deleted, or are to be. Nothing is ever added to such an attempt.
+    #[serde(default)]
+    pub pictures_deleted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -161,12 +240,22 @@ impl Attempt {
             measurements: Vec::new(),
             skipped: BTreeSet::new(),
             rejected: BTreeSet::new(),
+            to_check: BTreeSet::new(),
+            csv: None,
             trunk: None,
+            detection_version: Some(DETECTION_VERSION),
+            pictures_deleted: false,
         }
     }
 
     pub fn is_complete(&self) -> bool {
         self.step == CaptureStep::Complete
+    }
+
+    /// Whether the current algorithm could find other lights in the pictures.
+    pub fn detections_outdated(&self) -> bool {
+        self.detection_version
+            .is_none_or(|version| version < DETECTION_VERSION)
     }
 }
 
@@ -196,6 +285,19 @@ impl Session {
             .find(|attempt| attempt.is_complete())
     }
 
+    /// Whether there are pictures, or can be once a view has been started.
+    pub fn has_pictures(&self) -> bool {
+        let mut attempts = self.views.values().flatten().peekable();
+        self.source == CaptureSource::Captured
+            && (attempts.peek().is_none() || attempts.any(|attempt| !attempt.pictures_deleted))
+    }
+
+    /// To be called with every change of what the positions are computed from: a completed view, a
+    /// rejection, a trunk mark or new detections.
+    pub fn inputs_changed(&mut self) {
+        self.inputs_revision += 1;
+    }
+
     /// Checks that the content makes sense, so that the rest of the code can rely on it.
     fn validate(&self, id: &SessionId) -> Result<(), String> {
         if self.version != FORMAT_VERSION {
@@ -212,6 +314,12 @@ impl Session {
         {
             return Err(format!("the current view, {view}, has not been started"));
         }
+        if self.source == CaptureSource::Imported && !self.views.is_empty() {
+            return Err("an imported session has no views".into());
+        }
+        if !self.offset.iter().all(|v| v.is_finite()) {
+            return Err("invalid offset".into());
+        }
         for (view, attempts) in &self.views {
             if !self.kind.views().contains(view) {
                 return Err(format!("a session of this kind has no {view} view"));
@@ -225,19 +333,27 @@ impl Session {
                     ));
                 }
                 previous = attempt.number;
-                self.validate_attempt(attempt)
+                self.validate_attempt(*view, attempt)
                     .map_err(|e| format!("attempt {} of the {view} view: {e}", attempt.number))?;
             }
         }
         Ok(())
     }
 
-    fn validate_attempt(&self, attempt: &Attempt) -> Result<(), String> {
+    fn validate_attempt(&self, view: CaptureView, attempt: &Attempt) -> Result<(), String> {
         let (measured, step_is_valid) = match attempt.step {
             CaptureStep::Light { index, .. } => (index, index < self.light_count),
             CaptureStep::Reference => (self.light_count, true),
             CaptureStep::Complete => (0, attempt.size.is_some()),
         };
+        if let Some(csv) = &attempt.csv
+            && csv_number(view, csv).is_none()
+        {
+            return Err(format!("invalid name of the measurements: {csv:?}"));
+        }
+        if attempt.pictures_deleted && !attempt.is_complete() {
+            return Err("it is not complete, but its pictures are deleted".into());
+        }
         if !step_is_valid || attempt.measurements.len() != measured {
             return Err("the step doesn't fit the measurements".into());
         }
@@ -245,6 +361,7 @@ impl Session {
             .skipped
             .iter()
             .chain(&attempt.rejected)
+            .chain(&attempt.to_check)
             .any(|&light| light >= self.light_count)
         {
             return Err("it refers to a light beyond the light count".into());
@@ -265,6 +382,22 @@ impl Session {
     }
 }
 
+fn numbered_csv(view: CaptureView, number: u32) -> String {
+    format!("{view}-{number}.csv")
+}
+
+/// The number in the name of a view CSV written by a recalculation, if it is one.
+fn csv_number(view: CaptureView, csv: &str) -> Option<u32> {
+    let number = csv
+        .strip_prefix(view.name())?
+        .strip_prefix('-')?
+        .strip_suffix(".csv")?
+        .parse()
+        .ok()?;
+    // Nothing which merely means the same, such as `front-02.csv`.
+    (numbered_csv(view, number) == csv).then_some(number)
+}
+
 /// A picture saved for an attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Picture {
@@ -272,28 +405,10 @@ pub enum Picture {
     Off(usize),
     /// Uploaded: one light on.
     On(usize),
-    /// The on picture with the detection marked.
-    Marked(usize),
     /// An intermediate picture of a detection.
     Stage(usize, &'static str),
     /// Uploaded: all lights on.
     ReferenceRaw,
-    /// The reference picture with all detections marked.
-    Reference,
-}
-
-impl Picture {
-    /// The path within the directory of an attempt, without the extension.
-    fn stem(self) -> PathBuf {
-        match self {
-            Picture::Off(index) => format!("img/off/{index:03}").into(),
-            Picture::On(index) => format!("img/on/{index:03}").into(),
-            Picture::Marked(index) => format!("img/marked/{index:03}").into(),
-            Picture::Stage(index, stage) => format!("debug/{index:03}/{stage}").into(),
-            Picture::ReferenceRaw => "reference_raw".into(),
-            Picture::Reference => "reference".into(),
-        }
-    }
 }
 
 const PICTURE_FORMATS: [PictureFormat; 2] = [PictureFormat::Jpeg, PictureFormat::Png];
@@ -302,15 +417,62 @@ const PICTURE_FORMATS: [PictureFormat; 2] = [PictureFormat::Jpeg, PictureFormat:
 #[derive(Debug, Clone)]
 pub struct AttemptFiles {
     directory: PathBuf,
+    session: SessionId,
+    sizes: Sizes,
     view: CaptureView,
+    /// The number of the recalculation whose measurements and debug images these are.
+    recalculation: Option<u32>,
     sync_file: fn(&Path) -> io::Result<()>,
 }
 
 impl AttemptFiles {
     fn path(&self, picture: Picture, format: PictureFormat) -> PathBuf {
-        self.directory
-            .join(picture.stem())
-            .with_extension(format.extension())
+        let path = match picture {
+            Picture::Off(index) => format!("img/off/{index:03}"),
+            Picture::On(index) => format!("img/on/{index:03}"),
+            Picture::Stage(index, stage) => format!("{}/{index:03}/{stage}", self.stages()),
+            Picture::ReferenceRaw => "reference_raw".into(),
+        };
+        self.directory.join(path).with_extension(format.extension())
+    }
+
+    /// The name of the directory with the debug images.
+    fn stages(&self) -> String {
+        match self.recalculation {
+            Some(number) => format!("debug-{number}"),
+            None => "debug".into(),
+        }
+    }
+
+    /// Removes the debug images of other recalculations.
+    pub fn remove_other_stages(&self) -> Result<(), StorageError> {
+        let current = self.stages();
+        for path in self.stage_directories()? {
+            if path.file_name().is_none_or(|name| *name != *current) {
+                let _change = self.sizes.changing(&self.session);
+                fs::remove_dir_all(&path).map_err(io_error("remove", &path))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The directories with debug images of all recalculations.
+    fn stage_directories(&self) -> Result<Vec<PathBuf>, StorageError> {
+        let entries = match fs::read_dir(&self.directory) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(io_error("read", &self.directory)(e)),
+        };
+        let mut directories = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(io_error("read", &self.directory))?;
+            if let Some(name) = entry.file_name().to_str()
+                && (name == "debug" || name.starts_with("debug-"))
+            {
+                directories.push(entry.path());
+            }
+        }
+        Ok(directories)
     }
 
     pub fn save_picture(
@@ -319,6 +481,7 @@ impl AttemptFiles {
         format: PictureFormat,
         bytes: &[u8],
     ) -> Result<(), StorageError> {
+        let _change = self.sizes.changing(&self.session);
         let path = self.path(picture, format);
         create_parent(&path)?;
         // Without syncing, which would slow down every upload, see `Self::sync`.
@@ -356,6 +519,38 @@ impl AttemptFiles {
         Err(StorageError::NoSuchPicture)
     }
 
+    /// Removes all pictures of the attempt, also those which only earlier versions have stored.
+    fn remove_pictures(&self) -> Result<(), StorageError> {
+        let mut remaining = self.stage_directories()?;
+        remaining.push(self.directory.join("img"));
+        for name in ["reference_raw", "reference"] {
+            for format in PICTURE_FORMATS {
+                remaining.push(self.directory.join(name).with_extension(format.extension()));
+            }
+        }
+        // Usually there is nothing left.
+        remaining.retain(|path| fs::symlink_metadata(path).is_ok());
+        if remaining.is_empty() {
+            return Ok(());
+        }
+        let _change = self.sizes.changing(&self.session);
+        for path in remaining {
+            let result = if path.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            match result {
+                // Another request may be removing them too.
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    return Err(io_error("remove", &path)(e));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// Makes everything saved for the attempt survive a power loss.
     pub fn sync(&self) -> Result<(), StorageError> {
         sync_tree(&self.directory, self.sync_file)?;
@@ -367,10 +562,14 @@ impl AttemptFiles {
     }
 
     fn view_csv(&self) -> PathBuf {
-        self.directory.join(format!("{}.csv", self.view))
+        self.directory.join(match self.recalculation {
+            Some(number) => numbered_csv(self.view, number),
+            None => format!("{}.csv", self.view),
+        })
     }
 
     pub fn save_view_csv(&self, detections: &[Detection]) -> Result<(), StorageError> {
+        let _change = self.sizes.changing(&self.session);
         let path = self.view_csv();
         create_parent(&path)?;
         let mut content = Vec::new();
@@ -429,9 +628,71 @@ fn sync_tree(directory: &Path, sync_file: fn(&Path) -> io::Result<()>) -> Result
     Ok(())
 }
 
+/// The sizes of sessions, as finding one means looking at thousands of files. Clones share them.
+#[derive(Debug, Clone, Default)]
+struct Sizes(Arc<Mutex<HashMap<SessionId, KnownSize>>>);
+
+#[derive(Debug, Default)]
+struct KnownSize {
+    /// The number of changes so far, which tells whether one happened while adding up the files.
+    changes: u64,
+    size: Option<u64>,
+}
+
+impl Sizes {
+    fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, KnownSize>> {
+        // Only simple changes happen while locked.
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// To be held while changing the files of a session.
+    fn changing(&self, id: &SessionId) -> SizeChange {
+        SizeChange {
+            sizes: self.clone(),
+            id: id.clone(),
+        }
+    }
+
+    fn get(&self, id: &SessionId, measure: impl FnOnce() -> u64) -> u64 {
+        let before = {
+            let mut sizes = self.lock();
+            let known = sizes.entry(id.clone()).or_default();
+            if let Some(size) = known.size {
+                return size;
+            }
+            known.changes
+        };
+        let size = measure();
+        if let Some(known) = self.lock().get_mut(id)
+            && known.changes == before
+        {
+            known.size = Some(size);
+        }
+        size
+    }
+}
+
+/// Forgets the size of a session when dropped, also if changing its files has failed.
+struct SizeChange {
+    sizes: Sizes,
+    id: SessionId,
+}
+
+impl Drop for SizeChange {
+    fn drop(&mut self) {
+        if let Some(known) = self.sizes.lock().get_mut(&self.id) {
+            known.changes += 1;
+            known.size = None;
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Storage {
     sessions: PathBuf,
+    sizes: Sizes,
     /// Writes `session.json`. Tests make it fail.
     write_session: fn(&Path, &[u8]) -> io::Result<()>,
     /// Syncs one file. Tests watch it and make it fail.
@@ -442,6 +703,7 @@ impl Storage {
     pub fn new(capture_path: &Path) -> Self {
         Self {
             sessions: capture_path.join("sessions"),
+            sizes: Sizes::default(),
             write_session: |path, content| {
                 files::write_atomically(path, content, Durability::PowerLoss)
             },
@@ -476,13 +738,46 @@ impl Storage {
         }
     }
 
+    /// The files of an attempt, with the measurements it has now.
+    pub fn files(&self, id: &SessionId, view: CaptureView, attempt: &Attempt) -> AttemptFiles {
+        AttemptFiles {
+            // Loading the session has checked the name.
+            recalculation: attempt.csv.as_deref().and_then(|csv| csv_number(view, csv)),
+            ..self.attempt(id, view, attempt.number)
+        }
+    }
+
+    /// A name for new measurements of an attempt, which no earlier ones have.
+    pub fn new_view_csv(
+        &self,
+        id: &SessionId,
+        view: CaptureView,
+        attempt: &Attempt,
+    ) -> Result<String, StorageError> {
+        let directory = self.attempt(id, view, attempt.number).directory;
+        let current = attempt.csv.as_deref().and_then(|csv| csv_number(view, csv));
+        let mut number = current.unwrap_or(1).saturating_add(1);
+        loop {
+            let name = numbered_csv(view, number);
+            let path = directory.join(&name);
+            if !path.try_exists().map_err(io_error("access", &path))? {
+                return Ok(name);
+            }
+            number = number.saturating_add(1);
+        }
+    }
+
+    /// The files of a new attempt.
     pub fn attempt(&self, id: &SessionId, view: CaptureView, number: u32) -> AttemptFiles {
         AttemptFiles {
             directory: self
                 .session_directory(id)
                 .join(view.name())
                 .join(format!("attempt-{number}")),
+            session: id.clone(),
+            sizes: self.sizes.clone(),
             view,
+            recalculation: None,
             sync_file: self.sync_file,
         }
     }
@@ -510,12 +805,7 @@ impl Storage {
     }
 
     /// Creates a new session.
-    pub fn create(
-        &self,
-        kind: CaptureKind,
-        light_count: usize,
-        debug_images: bool,
-    ) -> Result<(SessionId, Session), StorageError> {
+    pub fn create(&self, new: NewSession) -> Result<(SessionId, Session), StorageError> {
         fs::create_dir_all(&self.sessions).map_err(io_error("create", &self.sessions))?;
         let timestamp = files::timestamp();
         let mut name = timestamp.clone();
@@ -535,12 +825,20 @@ impl Storage {
         let session = Session {
             version: FORMAT_VERSION,
             id: id.as_str().to_owned(),
-            kind,
-            light_count,
-            debug_images,
-            created_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            kind: new.kind,
+            light_count: new.light_count,
+            debug_images: new.debug_images,
+            created_at: new
+                .created_at
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             current_view: None,
             views: BTreeMap::new(),
+            inputs_revision: 0,
+            source: new.source,
+            name: new.name,
+            description: None,
+            archived: false,
+            offset: [0.0; 3],
         };
         if let Err(e) = self.save(&id, &session) {
             let _ = fs::remove_dir_all(&directory);
@@ -584,25 +882,112 @@ impl Storage {
         let session: Session =
             serde_json::from_slice(&content).map_err(|e| damaged(e.to_string()))?;
         session.validate(id).map_err(damaged)?;
+        self.remove_deleted_pictures(id, &session);
         Ok(session)
     }
 
     pub fn save(&self, id: &SessionId, session: &Session) -> Result<(), StorageError> {
+        let _change = self.sizes.changing(id);
         let path = self.session_directory(id).join(SESSION_FILE);
         let content = serde_json::to_vec(session)
             .map_err(|e| io_error("write", &path)(io::Error::other(e)))?;
         (self.write_session)(&path, &content).map_err(io_error("write", &path))
     }
 
+    /// Removes the pictures which `session.json` says are deleted. If that fails or is interrupted,
+    /// the next time the session is read tries again.
+    pub fn remove_deleted_pictures(&self, id: &SessionId, session: &Session) {
+        for (&view, attempts) in &session.views {
+            for attempt in attempts.iter().filter(|attempt| attempt.pictures_deleted) {
+                if let Err(e) = self.attempt(id, view, attempt.number).remove_pictures() {
+                    warn!("Capture session {id}: {e}");
+                }
+            }
+        }
+    }
+
+    /// Removes the directories of attempts which `session.json` doesn't have. Only while nothing is
+    /// being captured.
+    pub fn remove_unknown_attempts(
+        &self,
+        id: &SessionId,
+        session: &Session,
+    ) -> Result<(), StorageError> {
+        let _change = self.sizes.changing(id);
+        for (&view, attempts) in &session.views {
+            let directory = self.session_directory(id).join(view.name());
+            let entries = match fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(io_error("read", &directory)(e)),
+            };
+            for entry in entries {
+                let entry = entry.map_err(io_error("read", &directory))?;
+                let number = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.strip_prefix("attempt-")?.parse::<u32>().ok());
+                if let Some(number) = number
+                    && attempts.iter().all(|attempt| attempt.number != number)
+                {
+                    let path = entry.path();
+                    fs::remove_dir_all(&path).map_err(io_error("remove", &path))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The stored positions of a session, whichever revision they belong to.
+    pub fn load_positions(
+        &self,
+        id: &SessionId,
+        light_count: usize,
+    ) -> Result<Option<Positions>, StorageError> {
+        let path = self.session_directory(id).join(POSITIONS_FILE);
+        let content = match fs::read(&path) {
+            Ok(content) => content,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io_error("read", &path)(e)),
+        };
+        let damaged = |reason: String| StorageError::Damaged(format!("{POSITIONS_FILE}: {reason}"));
+        // JSON has no infinite or undefined numbers, so the coordinates need no check.
+        let positions: Positions =
+            serde_json::from_slice(&content).map_err(|e| damaged(e.to_string()))?;
+        if positions.points.len() != light_count {
+            return Err(damaged(format!(
+                "it has {} lights instead of {light_count}",
+                positions.points.len()
+            )));
+        }
+        Ok(Some(positions))
+    }
+
+    pub fn save_positions(
+        &self,
+        id: &SessionId,
+        positions: &Positions,
+    ) -> Result<(), StorageError> {
+        let _change = self.sizes.changing(id);
+        let path = self.session_directory(id).join(POSITIONS_FILE);
+        let content = serde_json::to_vec(positions)
+            .map_err(|e| io_error("write", &path)(io::Error::other(e)))?;
+        files::write_atomically(&path, &content, Durability::PowerLoss)
+            .map_err(io_error("write", &path))
+    }
+
     /// Removes a session with everything in it.
     pub fn delete(&self, id: &SessionId) -> Result<(), StorageError> {
+        let _change = self.sizes.changing(id);
         let directory = self.session_directory(id);
         fs::remove_dir_all(&directory).map_err(io_error("delete", &directory))
     }
 
-    /// The total size of the files of a session, as far as they can be read.
+    /// The total size of the files of a session, as far as they can be read. It is remembered until
+    /// the backend changes the session, so changes made by others may go unnoticed.
     pub fn size(&self, id: &SessionId) -> u64 {
-        directory_size(&self.session_directory(id))
+        self.sizes
+            .get(id, || directory_size(&self.session_directory(id)))
     }
 }
 
@@ -687,6 +1072,17 @@ mod tests {
         }
     }
 
+    fn flat(light_count: usize) -> NewSession {
+        NewSession {
+            kind: CaptureKind::TwoD,
+            light_count,
+            debug_images: false,
+            source: CaptureSource::Captured,
+            name: None,
+            created_at: chrono::Utc::now(),
+        }
+    }
+
     /// Checks that `write` replaces the file at `path` in one step: another name of the old file
     /// still has the old content afterwards, as the file hasn't been written to.
     fn assert_replaced(path: &Path, write: impl FnOnce()) {
@@ -703,7 +1099,7 @@ mod tests {
     fn the_session_file_is_replaced_in_one_step() {
         let dir = TestDir::new();
         let storage = Storage::new(&dir.0);
-        let (id, mut session) = storage.create(CaptureKind::TwoD, 2, false).unwrap();
+        let (id, mut session) = storage.create(flat(2)).unwrap();
 
         assert_replaced(&storage.session_directory(&id).join(SESSION_FILE), || {
             session.light_count = 3;
@@ -712,10 +1108,65 @@ mod tests {
     }
 
     #[test]
+    fn the_size_is_remembered_until_something_changes() {
+        let dir = TestDir::new();
+        let storage = Storage::new(&dir.0);
+        let (id, session) = storage.create(flat(2)).unwrap();
+        let directory = storage.session_directory(&id);
+        let files = storage.attempt(&id, CaptureView::Front, 1);
+        let mut before = storage.size(&id);
+        assert!(before > 0);
+        assert_eq!(before, directory_size(&directory));
+
+        // Behind its back.
+        fs::write(directory.join("other"), [0; 100]).unwrap();
+        assert_eq!(storage.size(&id), before);
+
+        let changes: [&dyn Fn(); 4] = [
+            &|| storage.save(&id, &session).unwrap(),
+            &|| {
+                files
+                    .save_picture(Picture::Off(0), PictureFormat::Png, &[0; 100])
+                    .unwrap()
+            },
+            &|| files.save_view_csv(&[NOT_DETECTED; 2]).unwrap(),
+            &|| {
+                let positions = Positions {
+                    inputs_revision: 0,
+                    positions_version: None,
+                    trunk: Default::default(),
+                    points: vec![None; 2],
+                };
+                storage.save_positions(&id, &positions).unwrap()
+            },
+        ];
+        for change in changes {
+            // Clones share what is remembered.
+            storage.clone().size(&id);
+            change();
+            let size = storage.size(&id);
+            assert!(size > before);
+            assert_eq!(size, directory_size(&directory));
+            before = size;
+        }
+
+        // One which changes while its files are added up is not remembered.
+        storage.save(&id, &session).unwrap();
+        let measured = storage.sizes.get(&id, || {
+            storage.save(&id, &session).unwrap();
+            1
+        });
+        assert_eq!(measured, 1);
+        assert_eq!(storage.size(&id), before);
+        storage.delete(&id).unwrap();
+        assert_eq!(storage.size(&id), 0);
+    }
+
+    #[test]
     fn a_view_csv_is_replaced_in_one_step() {
         let dir = TestDir::new();
         let storage = Storage::new(&dir.0);
-        let (id, _) = storage.create(CaptureKind::TwoD, 2, false).unwrap();
+        let (id, _) = storage.create(flat(2)).unwrap();
         let files = storage.attempt(&id, CaptureView::Front, 1);
         files.save_view_csv(&[NOT_DETECTED; 2]).unwrap();
 
@@ -730,7 +1181,7 @@ mod tests {
         let mut storage = Storage::new(&dir.0);
         storage.write_session = |_, _| Err(io::ErrorKind::StorageFull.into());
 
-        let result = storage.create(CaptureKind::TwoD, 2, false);
+        let result = storage.create(flat(2));
 
         assert!(matches!(result, Err(StorageError::Io { .. })));
         assert_eq!(fs::read_dir(&storage.sessions).unwrap().count(), 0);
@@ -744,7 +1195,7 @@ mod tests {
     fn the_pictures_are_synced_before_a_view_is_complete() {
         let dir = TestDir::new();
         let mut storage = Storage::new(&dir.0);
-        let (id, mut session) = storage.create(CaptureKind::TwoD, 1, false).unwrap();
+        let (id, mut session) = storage.create(flat(1)).unwrap();
         let view = CaptureView::Front;
         let mut attempt = Attempt::new(1);
         attempt.step = CaptureStep::Reference;
@@ -753,12 +1204,7 @@ mod tests {
         session.current_view = Some(view);
         storage.save(&id, &session).unwrap();
         let files = storage.attempt(&id, view, 1);
-        let pictures = [
-            Picture::Off(0),
-            Picture::On(0),
-            Picture::Marked(0),
-            Picture::Stage(0, "3_diff"),
-        ];
+        let pictures = [Picture::Off(0), Picture::On(0), Picture::Stage(0, "3_diff")];
         for picture in pictures {
             files
                 .save_picture(picture, PictureFormat::Jpeg, b"picture")
@@ -788,12 +1234,8 @@ mod tests {
                 let path = files.path(picture, PictureFormat::Jpeg);
                 assert!(synced.contains(&path), "{path:?}: {synced:?}");
             }
-            for path in [
-                files.path(Picture::ReferenceRaw, PictureFormat::Png),
-                files.path(Picture::Reference, PictureFormat::Jpeg),
-            ] {
-                assert!(synced.contains(&path), "{path:?}: {synced:?}");
-            }
+            let path = files.path(Picture::ReferenceRaw, PictureFormat::Png);
+            assert!(synced.contains(&path), "{path:?}: {synced:?}");
         });
     }
 

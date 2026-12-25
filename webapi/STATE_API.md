@@ -2,8 +2,8 @@ The shared state
 ================
 
 Several clients can control the lights at once. The websocket at `/state/` tells each of them what
-the others changed: the animation playing, its parameters, the registered animations and the
-parameters of the event generators. The WebUI follows it. Frames have a websocket of their own,
+the others changed: the animation playing, its parameters, the registered animations, the
+parameters of the event generators, and that the light positions or the captures have changed. The WebUI follows it. Frames have a websocket of their own,
 `/visualizer/frames/`, which carries nothing else, so a lights controller needs only that one.
 
 Messages
@@ -20,6 +20,8 @@ parts which changed:
 | `values` | New `values` (all of them) of the animation `animation_id`, with `unsaved`. Never together with `playing`. |
 | `animations` | The registered animations, as in `/animations/list/`. |
 | `event_generators` | The event generators with their schemas and values, as in `/events/schema/`. |
+| `points` | Other light positions are in use: get them from `/visualizer/points/`. `session` is the capture session they were copied from (it may have been deleted), `null` for the example layout. `revision` is another one whenever a capture is applied, also of the same session, and doesn't start again when the backend restarts. |
+| `captures` | The revision in which something in the [list of capture sessions](CAPTURE_API.md#endpoints), or in what it says about one, last changed: get what you show of it again. |
 
 ```json
 {"revision": 12, "values": {"animation_id": "io.rustmas.classic", "values": {"speed_factor": 1.5}, "unsaved": true}}
@@ -28,7 +30,12 @@ parts which changed:
 - A client which is slow to read skips states, but always gets the latest one.
 - After 30 seconds without changes comes a message with only `revision`. A client which hears
   nothing for much longer should connect again.
-- Capture sessions and new light positions are not announced.
+- `captures` comes when a session is created, deleted, named, archived or moved by an offset, takes or loses the lights, when a view is
+  started or completed, a detection rejected or restored, the trunk marked, positions computed again on
+  request, or a session applied (together with `points`). It doesn't come for single pictures: follow a
+  capture going on with its status.
+- After connecting again, get everything about captures again, as `captures` may be the same number
+  after a restart of the backend.
 
 After a restart
 ---------------

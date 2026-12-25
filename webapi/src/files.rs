@@ -53,19 +53,14 @@ impl Temporary {
         Ok(temporary)
     }
 
+    #[cfg(test)]
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Gives the file its final name, replacing whatever has it. `rename` is [`fs::rename`]
-    /// outside of tests.
-    pub fn persist(
-        mut self,
-        target: &Path,
-        durability: Durability,
-        rename: fn(&Path, &Path) -> io::Result<()>,
-    ) -> io::Result<()> {
-        rename(&self.path, target)?;
+    /// Gives the file its final name, replacing whatever has it.
+    pub fn persist(mut self, target: &Path, durability: Durability) -> io::Result<()> {
+        fs::rename(&self.path, target)?;
         self.persisted = true;
         if durability == Durability::PowerLoss {
             sync_directory(directory_of(target));
@@ -112,8 +107,7 @@ fn create_temporary(target: &Path, counter: &AtomicU64) -> io::Result<(PathBuf, 
 
 /// Replaces the content of a file in one step: readers see either the old or the new one.
 pub fn write_atomically(path: &Path, bytes: &[u8], durability: Durability) -> io::Result<()> {
-    Temporary::write(path, bytes, durability)?
-        .persist(path, durability, |from, to| fs::rename(from, to))
+    Temporary::write(path, bytes, durability)?.persist(path, durability)
 }
 
 /// The directory a file is in, also for a bare file name.
@@ -158,11 +152,7 @@ mod tests {
             Temporary::write_numbered(&target, b"new", Durability::Process, &AtomicU64::new(0))
                 .unwrap();
         assert_eq!(temporary.path(), leftover(3));
-        temporary
-            .persist(&target, Durability::Process, |from, to| {
-                fs::rename(from, to)
-            })
-            .unwrap();
+        temporary.persist(&target, Durability::Process).unwrap();
 
         assert_eq!(fs::read_to_string(&target).unwrap(), "new");
         for number in 0..3 {

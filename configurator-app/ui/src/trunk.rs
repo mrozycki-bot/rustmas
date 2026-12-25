@@ -1,6 +1,7 @@
 //! Marking the trunk on the reference pictures of a finished 3D capture, so that the positions are
 //! centered on it and not on the outermost lights.
 
+use rustmas_capture_review::{Canvas, Viewport, pixel_at};
 use rustmas_configurator_app_bridge::Translator;
 use serde_json::json;
 use wasm_bindgen_futures::spawn_local;
@@ -10,8 +11,6 @@ use yew::prelude::*;
 
 use crate::{
     app::Screen,
-    canvas::Canvas,
-    geometry::{Viewport, pixel_at},
     review::{Loaded, load},
     tauri, words,
 };
@@ -159,7 +158,7 @@ fn view_trunk(props: &TrunkProps) -> Html {
             };
             html! {
                 <Canvas image_url={loaded.image_url.clone()} width={width} height={height}
-                    marks={marks} on_tap={on_tap} />
+                    marks={marks} on_tap={on_tap} button_class="secondary" />
             }
         }
     };

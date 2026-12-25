@@ -6,7 +6,7 @@ use tokio::{
     net::TcpStream,
     time::{Duration, timeout},
 };
-use webapi_model::state::{PlayingValues, StateUpdate};
+use webapi_model::state::{PlayingValues, PointsInUse, StateUpdate};
 
 use crate::capture::tests::{
     apply::{PLUGIN_ID, install_plugin, switch_to_plugin},
@@ -57,6 +57,7 @@ impl Watcher {
             (update.playing, update.animations, update.event_generators),
             (None, None, None)
         );
+        assert_eq!((update.points, update.captures), (None, None));
         update.values.unwrap()
     }
 
@@ -88,6 +89,9 @@ async fn a_new_client_gets_the_whole_state() {
     assert_eq!(update.values, None);
     assert_eq!(update.animations, Some(vec![]));
     assert_eq!(update.event_generators, Some(vec![]));
+    let points = update.points.unwrap();
+    assert_eq!((points.revision, points.session.as_deref()), (1, Some("0")));
+    assert!(update.captures.is_some());
 
     install_plugin(&dir, &backend).await;
     switch_to_plugin(&backend).await;
@@ -220,5 +224,98 @@ async fn requests_for_an_animation_not_playing_anymore_are_refused() {
     }
 
     watcher.assert_silent().await;
+    backend.stop().await;
+}
+
+/// Reads updates until nothing comes, and returns the last points and whether the captures changed.
+async fn drain(watcher: &mut Watcher) -> (Option<PointsInUse>, bool) {
+    let (mut points, mut captures) = (None, false);
+    while let Ok(update) = timeout(Duration::from_millis(200), watcher.read()).await {
+        points = update.points.or(points);
+        captures |= update.captures.is_some();
+    }
+    (points, captures)
+}
+
+#[actix_web::test]
+async fn new_points_and_captures_are_announced_to_everyone() {
+    let dir = TestDir::new();
+    let backend = Backend::start(&dir).await;
+    let mut watchers = [
+        Watcher::connect(&backend).await,
+        Watcher::connect(&backend).await,
+    ];
+    for watcher in &mut watchers {
+        watcher.next().await;
+    }
+
+    let session = backend.capture_tree().await;
+    let base = format!("/capture/sessions/{session}");
+    for watcher in &mut watchers {
+        assert_eq!(drain(watcher).await, (None, true));
+    }
+    // Reading changes nothing for others, although the positions are computed.
+    backend.read(&format!("{base}/result/")).await;
+    assert_eq!(drain(&mut watchers[0]).await, (None, false));
+
+    let mut revisions = vec![];
+    for _ in 0..2 {
+        backend.act(&format!("{base}/apply/")).await;
+        for watcher in &mut watchers {
+            let (points, captures) = drain(watcher).await;
+            let points = points.unwrap();
+            assert_eq!(points.session.as_ref(), Some(&session));
+            assert_eq!(points, backend.points.in_use());
+            assert!(captures);
+            revisions.push(points.revision);
+        }
+    }
+    // Applied before by the harness.
+    assert_eq!(revisions, [2, 2, 3, 3]);
+
+    let rejected = backend
+        .post_json(
+            &format!("{base}/views/front/reject/"),
+            json!({ "attempt": 1, "lights": [0] }),
+        )
+        .await;
+    ok("reject", rejected);
+    assert_eq!(drain(&mut watchers[0]).await, (None, true));
+    for action in ["archive", "unarchive", "delete"] {
+        let other = backend.create("2d", 1).await;
+        let other = format!("/capture/sessions/{other}");
+        backend.act(&format!("{other}/release/")).await;
+        drain(&mut watchers[0]).await;
+        backend.act(&format!("{other}/{action}/")).await;
+        assert_eq!(drain(&mut watchers[0]).await, (None, true), "{action}");
+    }
+
+    // The points are the same ones after a restart.
+    backend.stop().await;
+    let backend = Backend::start(&dir).await;
+    let update = Watcher::connect(&backend).await.next().await;
+    let points = update.points.unwrap();
+    assert_eq!((points.revision, points.session), (3, Some(session)));
+    backend.stop().await;
+}
+
+#[actix_web::test]
+async fn pictures_are_not_announced() {
+    let dir = TestDir::new();
+    let backend = Backend::start(&dir).await;
+    let mut watcher = Watcher::connect(&backend).await;
+    watcher.next().await;
+    let session = backend.create("2d", 2).await;
+    let view = format!("/capture/sessions/{session}/views/front");
+    backend.act(&format!("{view}/start/")).await;
+    assert_eq!(drain(&mut watcher).await, (None, true));
+
+    backend.act(&format!("{view}/lights/0/skip/")).await;
+    watcher.assert_silent().await;
+
+    backend
+        .act(&format!("/capture/sessions/{session}/release/"))
+        .await;
+    assert_eq!(drain(&mut watcher).await, (None, true));
     backend.stop().await;
 }

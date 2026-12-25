@@ -34,16 +34,11 @@ struct Backend {
 }
 
 impl Backend {
-    async fn new(name: &str) -> Self {
-        let points_path = std::env::temp_dir().join(format!(
-            "rustmas-reservation-{name}-{}.csv",
-            std::process::id()
-        ));
-        std::fs::write(&points_path, "0,0,0\n").unwrap();
+    async fn new() -> Self {
         let config = RustmasConfig {
             database_path: "sqlite::memory:".into(),
             controller: ControllerConfig {
-                points_path: points_path.clone(),
+                points_path: None,
                 lights: Vec::new(),
                 plugin_path: PathBuf::new(),
             },
@@ -52,8 +47,8 @@ impl Backend {
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
         let state = SharedState::default();
-        let animations = animations::Logic::from(db.clone(), &config, state.clone()).unwrap();
-        std::fs::remove_file(points_path).unwrap();
+        let animations =
+            animations::Logic::from(db.clone(), &config, state.clone(), vec![(0.0, 0.0, 0.0)]);
 
         // The visualizer's place, so that the render task has somewhere to send frames to.
         let (sender, mut frames) = mpsc::channel(1);
@@ -118,7 +113,7 @@ fn post(path: &str, body: Option<Value>) -> TestRequest {
 
 #[actix_web::test]
 async fn changes_are_answered_with_conflict_while_reserved() {
-    let backend = Backend::new("conflict").await;
+    let backend = Backend::new().await;
     let service = service!(backend);
     let reservation = backend
         .controller
@@ -146,7 +141,7 @@ async fn changes_are_answered_with_conflict_while_reserved() {
 
 #[actix_web::test]
 async fn saving_and_events_keep_working_while_reserved() {
-    let backend = Backend::new("allowed").await;
+    let backend = Backend::new().await;
     let service = service!(backend);
     let _reservation = backend
         .controller

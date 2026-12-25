@@ -1,0 +1,23 @@
+[package]
+name = "rustmas-capture-review"
+version = "0.1.0"
+edition = "2024"
+description = "Looking at the pictures of a light capture and marking what is in them, for Yew applications"
+
+# Also used by configurator-app, which has a lock file of its own.
+[dependencies]
+webapi-model = { path = "../webapi-model" }
+
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+web-sys = { version = "0.3", features = [
+    "AddEventListenerOptions",
+    "Blob",
+    "BlobPropertyBag",
+    "DomRect",
+    "Element",
+    "PointerEvent",
+    "Url",
+    "WheelEvent",
+] }
+yew = "0.21"

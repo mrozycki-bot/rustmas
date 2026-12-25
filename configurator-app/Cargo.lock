@@ -3161,6 +3161,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustmas-capture-review"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+ "webapi-model",
+ "yew 0.21.0",
+]
+
+[[package]]
 name = "rustmas-configurator-app"
 version = "0.1.0"
 dependencies = [
@@ -3196,6 +3207,7 @@ name = "rustmas-configurator-app-ui"
 version = "0.1.0"
 dependencies = [
  "js-sys",
+ "rustmas-capture-review",
  "rustmas-configurator-app-bridge",
  "serde",
  "serde_json",

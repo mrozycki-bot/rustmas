@@ -136,6 +136,7 @@ settings-sections = Sekcje ustawień
 settings-back = Wróć
 settings-events = Zdarzenia
 settings-animations = Animacje
+settings-captures = Nagrania
 settings-language = Język
 
 events-title = Źródła zdarzeń
@@ -174,6 +175,158 @@ done-remove = Usunięto { $name }
 error-install = Nie udało się zainstalować { $name }
 error-refresh = Nie udało się odświeżyć listy
 error-remove = Nie udało się usunąć { $name }
+
+capture-review = Sprawdź
+capture-mark-trunk = Zaznacz pień
+
+review-back = Wróć do nagrania
+review-view-front = Widok z przodu
+review-view-right = Widok z prawej
+review-view-back = Widok z tyłu
+review-view-left = Widok z lewej
+review-what = Co obejrzeć
+review-detections = Lampki
+review-trunk = Pień
+review-no-pictures = Nie ma zdjęć tego widoku.
+review-recalculating = To nagranie jest przeliczane. Będzie można je zmienić, gdy to się skończy.
+review-outdated = Ten widok zmienił się w międzyczasie. Pokazano go w obecnej postaci, a Twoja zmiana nie została wprowadzona.
+review-filter = Pokazane lampki
+review-all = Wszystkie { $count }
+review-to-check = Do sprawdzenia { $count }
+review-not-found = Niewykryte { $count }
+review-rejected = Odrzucone { $count }
+review-choose = Kliknij okrąg, aby zobaczyć samą tę lampkę na jej własnym zdjęciu.
+review-light = Lampka { $index }
+review-light-found = Wykryta. Pewność { $confidence }%.
+review-light-to-check = Pewność { $confidence }%. Odrzucona przed przeliczeniem, teraz znaleziona w tym miejscu.
+review-light-rejected = Odrzucona. Pewność { $confidence }%.
+review-light-not-found = Niewykryta na swoim zdjęciu.
+review-light-skipped = Pominięta, nie ma zdjęcia.
+review-reject = Odrzuć
+review-accept = Zaakceptuj
+review-previous = Poprzednia
+review-next = Następna
+review-keys = Klawisze: ← i → poprzednia i następna lampka, R odrzuca, A akceptuje.
+
+trunk-marked = Zaznaczony.
+trunk-not-marked = Niezaznaczony.
+trunk-hint = Kliknij pień na dowolnej wysokości albo czubek prostej choinki. Zaznacz go raz z przodu lub z tyłu i raz z prawej lub z lewej.
+trunk-remove = Usuń zaznaczenie
+
+captures-title = Nagrania
+captures-intro = Gdzie na choince są lampki. Nowe nagrania powstają w aplikacji na telefon.
+captures-none = Nie ma jeszcze żadnych nagrań. Zrób pierwsze w aplikacji Rustmas na telefonie: robi zdjęcia choinki z czterech stron, gdy lampki zapalają się po kolei, i znajduje je na zdjęciach.
+captures-example = W użyciu jest przykładowy układ. Aby zobaczyć tu własną choinkę, użyj nagrania.
+captures-space = Nagrania zajmują { $used }, wolne jest { $free }.
+captures-space-used = Nagrania zajmują { $used }.
+captures-show-archived = Pokaż zarchiwizowane ({ $count })
+captures-hide-archived = Ukryj zarchiwizowane
+
+capture-imported = Zaimportowane pozycje
+capture-3d = 3D
+capture-2d = 2D
+capture-lights = { $count ->
+    [one] { $count } lampka
+    [few] { $count } lampki
+   *[other] { $count } lampek
+}
+capture-pictures = zdjęcia, { $size }
+capture-no-pictures = bez zdjęć
+capture-positions-only = tylko pozycje
+
+capture-in-use = W użyciu
+capture-changed = Zmienione od zastosowania
+capture-damaged = Uszkodzone
+capture-active = Trwa nagrywanie
+capture-incomplete = Niekompletne: widoki { $done } z { $total }
+capture-recalculating = Przeliczanie: { $percent }%
+capture-recalculation-failed = Przeliczanie nie powiodło się
+capture-to-check = Do sprawdzenia: { $count }
+capture-older = Starszy algorytm
+capture-archived = W archiwum
+
+capture-use = Użyj tego nagrania
+capture-apply-changes = Zastosuj zmiany
+capture-open = Otwórz
+capture-back = Wróć do nagrań
+capture-unknown = Nie ma takiego nagrania. Mogło zostać usunięte.
+capture-active-hint = To nagranie jeszcze trwa. Będzie można je obejrzeć i zmienić, gdy odda lampki.
+
+capture-edit = Zmień nazwę
+capture-name = Nazwa
+capture-description = Opis
+capture-save = Zapisz
+capture-cancel = Anuluj
+
+capture-positions = Pozycje
+capture-positions-incomplete = Pozycje można obliczyć, gdy nagrane są wszystkie widoki. Dokończ nagranie w aplikacji na telefonie.
+capture-from-front = Z przodu
+capture-from-right = Z prawej
+capture-legend-this = to nagranie
+capture-legend-in-use = teraz w użyciu
+capture-legend-middle = środek
+capture-positions-count = { $missing ->
+    [0] Lampki z pozycją: wszystkie { $count }
+   *[other] Lampki z pozycją: { $count }, bez pozycji: { $missing }
+}
+capture-download = Pobierz CSV
+
+capture-views = Widoki
+capture-view-counts = wykryto { $found }, odrzucono { $rejected }
+capture-view-missing = Nie nagrano
+
+capture-middle = Środek choinki
+capture-middle-x = Od lewej do prawej:
+capture-middle-z = Od przodu do tyłu:
+capture-middle-trunk = zaznaczony pień.
+capture-middle-lights = w połowie odległości między skrajnymi lampkami.
+capture-offset = Przesuń ręcznie
+capture-offset-hint = Punkt, który stanie się środkiem. Choinka sięga mniej więcej od −1 do 1.
+capture-offset-invalid = Podaj liczby od −1000 do 1000.
+
+capture-calculation = Obliczenia
+capture-calculation-pictures = Nowszy algorytm znajduje lampki na zdjęciach. Odrzucone lampki, które znajdzie gdzie indziej, pokażą się ponownie do sprawdzenia.
+capture-calculation-detections = Nowszy algorytm oblicza pozycje na podstawie wykrytych lampek.
+capture-calculation-no-pictures = To najnowsza wersja możliwa bez zdjęć.
+capture-calculation-latest = Wszystko jest już w najnowszej wersji.
+capture-calculation-progress = Szukanie lampek: { $done } z { $total } par zdjęć
+capture-calculation-cancel = Anuluj
+capture-calculation-failed = Ponowne szukanie lampek nie powiodło się i nic się nie zmieniło: { $reason }
+capture-recalculate-pictures = Przelicz ze zdjęć
+capture-recalculate-detections = Przelicz z wykrytych lampek
+capture-recalculate-positions = Tylko pozycje
+
+capture-storage = Miejsce na dysku
+capture-storage-pictures = Zdjęcia zajmują { $size }. Bez nich pozycje zostaną, ale nie będzie już można sprawdzać wykrytych lampek.
+capture-storage-no-pictures = To nagranie nie ma już zdjęć.
+capture-storage-in-use = Aby je zarchiwizować lub usunąć, najpierw użyj innego nagrania.
+capture-storage-archived = Aby go użyć lub je zmienić, przywróć je z archiwum.
+capture-archive = Archiwizuj
+capture-unarchive = Przywróć z archiwum
+capture-delete-pictures-ask = Usuń zdjęcia…
+capture-delete-pictures = Usuń zdjęcia
+capture-delete-pictures-question = Usunąć wszystkie zdjęcia tego nagrania, { $size }? Pozycje zostaną, ale nie będzie już można obejrzeć wykrytych lampek ani znaleźć ich ponownie lepszym algorytmem. Tego nie można cofnąć.
+capture-delete-ask = Usuń nagranie…
+capture-delete = Usuń nagranie
+capture-delete-question = Usunąć to nagranie razem z pozycjami i całą resztą, { $size }? Tego nie można cofnąć.
+capture-delete-imported-question = Usunąć te pozycje? Tego nie można cofnąć.
+capture-delete-active-question = To nagranie jeszcze trwa! Przerwać je i usunąć wszystko, { $size }? Tego nie można cofnąć.
+capture-delete-damaged-question = Usunąć to uszkodzone nagranie z całą zawartością? Tego nie można cofnąć.
+
+done-capture-apply = Lampki używają teraz tego nagrania
+done-capture-recalculate = Obliczono pozycje
+done-capture-delete = Usunięto nagranie
+done-capture-delete-pictures = Usunięto zdjęcia
+error-captures-load = Nie udało się wczytać nagrań
+error-capture-load = Nie udało się wczytać nagrania
+error-capture-apply = Nie udało się użyć nagrania
+error-capture-save = Nie udało się zapisać zmiany
+error-capture-download = Nie udało się wczytać pozycji
+error-capture-recalculate = Nie udało się przeliczyć nagrania
+error-capture-cancel = Nie udało się anulować
+error-capture-archive = Nie udało się zmienić archiwum
+error-capture-delete = Nie udało się usunąć nagrania
+error-capture-delete-pictures = Nie udało się usunąć zdjęć
 
 language-title = Język
 language-intro = Język tej strony. Animacje są w nim pokazywane tam, gdzie zostały przetłumaczone.

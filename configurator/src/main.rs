@@ -16,7 +16,7 @@ use clap::{Args, Parser, Subcommand};
 use rustmas_capture_driver::{Capture, Stop};
 use rustmas_webapi_client::capture::CaptureClient;
 use url::Url;
-use webapi_model::capture::{CaptureKind, CaptureView, CenterPointsRequest};
+use webapi_model::capture::{CaptureKind, CaptureView};
 
 use crate::{
     camera::Source,
@@ -42,18 +42,6 @@ enum Command {
     /// Capture 2D positions of lights which are laid out flat, from 1 side
     #[command(name = "capture2d")]
     Capture2d(CaptureArgs),
-    /// Move the center of the tree to the origin of the active points
-    Center {
-        /// Where the center of the tree is now, along x
-        #[arg(short, default_value_t = 0.0, allow_negative_numbers = true, value_parser = coordinate)]
-        x: f64,
-        /// Where the center of the tree is now, along y
-        #[arg(short, default_value_t = 0.0, allow_negative_numbers = true, value_parser = coordinate)]
-        y: f64,
-        /// Where the center of the tree is now, along z
-        #[arg(short, default_value_t = 0.0, allow_negative_numbers = true, value_parser = coordinate)]
-        z: f64,
-    },
     /// Make the result of a capture session the active points
     Apply {
         /// The session whose result to apply
@@ -121,14 +109,6 @@ fn view(value: &str) -> Result<CaptureView, String> {
     CaptureView::from_name(value).ok_or_else(|| "expected front, right, back or left".to_owned())
 }
 
-fn coordinate(value: &str) -> Result<f64, String> {
-    value
-        .parse()
-        .ok()
-        .filter(|value: &f64| value.is_finite())
-        .ok_or_else(|| "expected a number".to_owned())
-}
-
 impl CaptureArgs {
     fn options(&self, kind: CaptureKind, server: Url) -> Options {
         let default_output = match kind {
@@ -144,6 +124,7 @@ impl CaptureArgs {
         Options {
             capture: rustmas_capture_driver::Options {
                 kind,
+                name: None,
                 light_count: self.number_of_lights,
                 session: self.session.clone(),
                 redo,
@@ -178,9 +159,6 @@ async fn run(cli: Cli) -> Result<(), Stop> {
     let outcome = match cli.command {
         Command::Capture(args) => return capture(client, args, CaptureKind::ThreeD).await,
         Command::Capture2d(args) => return capture(client, args, CaptureKind::TwoD).await,
-        Command::Center { x, y, z } => {
-            commands::center(&client, &mut ui, CenterPointsRequest { x, y, z }).await
-        }
         Command::Apply { session } => commands::apply(&client, &mut ui, &session).await,
         Command::Sessions {
             command: SessionsCommand::List,
@@ -296,18 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn center_takes_negative_numbers() {
-        let cli = parse(&["center", "-x", "0.08", "-z", "-0.12"]).unwrap();
-
-        assert!(matches!(
-            cli.command,
-            Command::Center { x, y, z } if x == 0.08 && y == 0.0 && z == -0.12
-        ));
-        assert!(parse(&["center", "-x", "nan"]).is_err());
-        assert!(parse(&["center", "-y", "inf"]).is_err());
-    }
-
-    #[test]
     fn removed_commands_and_options_are_gone() {
         for arguments in [
             &["merge"][..],
@@ -316,7 +282,7 @@ mod tests {
             &["capture", "-s"],
             &["capture", "--front", "front.csv"],
             &["capture2d", "--override", "front.csv"],
-            &["center", "--input", "lights.csv"],
+            &["center", "-x", "0.1"],
         ] {
             assert!(parse(arguments).is_err(), "{arguments:?}");
         }

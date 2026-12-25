@@ -80,11 +80,12 @@ fn is_valid_plugin_id(id: &str) -> bool {
 }
 
 impl AnimationFactory {
-    pub fn from_config(config: &ControllerConfig) -> Result<Self, AnimationFactoryError> {
-        Ok(Self {
+    /// `points` are the positions of the lights, which animations are created with.
+    pub fn new(config: &ControllerConfig, points: Vec<(f64, f64, f64)>) -> Self {
+        Self {
             plugin_dir: config.plugin_path.clone(),
-            points: RwLock::new(points_from_path(&config.points_path)?.into()),
-        })
+            points: RwLock::new(points.into()),
+        }
     }
 
     /// Finds the plugins in the plugin directory. If several files contain a
@@ -261,14 +262,12 @@ mod tests {
     #[test]
     fn points_are_replaced_through_a_shared_reference() {
         let dir = TestDir::new("points");
-        let points_path = dir.0.join("lights.csv");
-        std::fs::write(&points_path, "1,2,3\n4,5,6\n").unwrap();
-        let factory = AnimationFactory::from_config(&ControllerConfig {
-            points_path,
+        let config = ControllerConfig {
+            points_path: None,
             lights: Vec::new(),
             plugin_path: dir.0.clone(),
-        })
-        .unwrap();
+        };
+        let factory = AnimationFactory::new(&config, vec![(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)]);
         let shared = &factory;
         let before = shared.points();
         assert_eq!(*before, [(1.0, 2.0, 3.0), (4.0, 5.0, 6.0)]);

@@ -3,9 +3,11 @@
 //! the API are described in `webapi/CAPTURE_API.md`.
 
 mod error;
+mod import;
 mod lights;
 mod logic;
 mod protocol;
+mod recalculation;
 mod review;
 mod service;
 mod storage;
@@ -13,5 +15,6 @@ mod storage;
 pub mod tests;
 
 pub use error::CaptureError;
-pub use logic::Logic;
+pub use import::import_points;
+pub use logic::{Logic, RequestedPicture};
 pub use service::service;

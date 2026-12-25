@@ -19,7 +19,7 @@ use webapi_model::capture::{
     AnimationReload, CaptureAttemptStatus, CaptureDetection, CaptureKind, CaptureLightDetection,
     CapturePicture, CaptureSessionList, CaptureSessionState, CaptureSessionStatus,
     CaptureSessionSummary, CaptureStep, CaptureStepResponse, CaptureView, CaptureViewDetections,
-    CaptureViewStatus, CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
+    CaptureViewStatus, CreateCaptureSessionRequest, ReplacePointsResponse,
 };
 
 use crate::{
@@ -91,6 +91,7 @@ pub struct Attempt {
 
 #[derive(Debug, Clone)]
 pub struct Session {
+    pub name: Option<String>,
     pub kind: CaptureKind,
     pub light_count: usize,
     pub views: BTreeMap<CaptureView, Vec<Attempt>>,
@@ -180,8 +181,6 @@ pub struct World {
     pub output: PathBuf,
     /// What was in the output file when the result was applied.
     pub output_at_apply: Option<Vec<u8>>,
-    /// The active points.
-    pub points: Vec<(f32, f32, f32)>,
 }
 
 impl World {
@@ -307,10 +306,19 @@ impl World {
             }),
             skipped: attempt.skipped.len(),
             rejected: 0,
+            to_check: 0,
+            outdated: false,
+            pictures: true,
             problem: None,
         };
         Ok(CaptureSessionStatus {
             id: id.to_owned(),
+            name: None,
+            description: None,
+            archived: false,
+            usage: Default::default(),
+            offset: Default::default(),
+            source: Default::default(),
             kind: session.kind,
             light_count: session.light_count,
             debug_images: false,
@@ -335,6 +343,9 @@ impl World {
                     }
                 })
                 .collect(),
+            outdated: Default::default(),
+            pictures: true,
+            recalculation: None,
         })
     }
 
@@ -566,6 +577,11 @@ impl Backend for FakeBackend {
                         } else {
                             CaptureSessionState::Inactive
                         },
+                        name: session.name.clone(),
+                        description: None,
+                        archived: false,
+                        usage: Default::default(),
+                        source: Default::default(),
                         kind: Some(session.kind),
                         light_count: Some(session.light_count),
                         created_at: None,
@@ -579,6 +595,10 @@ impl Backend for FakeBackend {
                             .collect(),
                         complete: false,
                         size_bytes: 0,
+                        outdated: Default::default(),
+                        pictures: true,
+                        to_check: 0,
+                        recalculation: None,
                         problem: None,
                     })
                     .collect(),
@@ -599,6 +619,7 @@ impl Backend for FakeBackend {
             world.sessions.insert(
                 id.clone(),
                 Session {
+                    name: request.name.clone(),
                     kind: request.kind,
                     light_count: request.light_count,
                     views: BTreeMap::new(),
@@ -836,6 +857,7 @@ impl Backend for FakeBackend {
                         detected: false,
                         skipped: attempt.skipped.contains(&index),
                         rejected: false,
+                        to_check: false,
                     })
                     .collect(),
                 trunk: None,
@@ -871,26 +893,6 @@ impl Backend for FakeBackend {
         })
         .await
     }
-
-    async fn center_points(
-        &self,
-        offset: &CenterPointsRequest,
-    ) -> ApiResult<ReplacePointsResponse> {
-        self.call("center", "", |world| {
-            for point in &mut world.points {
-                point.0 -= offset.x as f32;
-                point.1 -= offset.y as f32;
-                point.2 -= offset.z as f32;
-            }
-            Ok(replaced(world.points.len()))
-        })
-        .await
-    }
-
-    async fn active_points(&self) -> ApiResult<Vec<(f32, f32, f32)>> {
-        self.call("points", "", |world| Ok(world.points.clone()))
-            .await
-    }
 }
 
 impl Attempt {
@@ -906,7 +908,6 @@ impl Attempt {
 pub fn replaced(point_count: usize) -> ReplacePointsResponse {
     ReplacePointsResponse {
         point_count,
-        backup: "backup.csv".to_owned(),
         animation: AnimationReload::NoAnimation,
     }
 }
@@ -1036,6 +1037,7 @@ pub fn foreign_session(world: &mut World, id: &str, step: Option<CaptureStep>) {
     world.sessions.insert(
         id.to_owned(),
         Session {
+            name: None,
             kind: CaptureKind::TwoD,
             light_count: 2,
             current: step.map(|_| CaptureView::Front),
@@ -1108,13 +1110,13 @@ impl Test {
             applied: 0,
             output: PathBuf::new(),
             output_at_apply: None,
-            points: vec![(0.5, 1.0, 0.0), (-1.0, -1.0, -1.0)],
         };
         Self {
             world: Rc::new(RefCell::new(world)),
             interrupt,
             options: Options {
                 kind,
+                name: None,
                 light_count: Some(light_count),
                 session: None,
                 redo: Vec::new(),

@@ -64,6 +64,7 @@ impl<B: Backend, R: Rig> Capture<B, R> {
             kind: self.options.kind,
             light_count,
             debug_images: self.options.debug_images,
+            name: self.options.name.clone(),
         };
         let before: Vec<String> = self
             .at_startup("reach the backend", async |api: &B| {
@@ -172,6 +173,8 @@ impl<B: Backend, R: Rig> Capture<B, R> {
                 && session.kind == Some(request.kind)
                 && session.light_count == Some(request.light_count)
                 && session.completed_views.is_empty()
+                // A backend without names doesn't tell it.
+                && (session.name.is_none() || session.name == request.name)
         });
         let (Some(found), None) = (new.next(), new.next()) else {
             return Ok(None);

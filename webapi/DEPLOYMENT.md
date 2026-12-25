@@ -86,13 +86,9 @@ cp Rustmas.example.yaml Rustmas.yaml
 The example does not configure any physical lights, so make sure to add yours to the
 `lights` list.
 
-WebAPI needs the CSV file with the light positions (`points_path` in the configuration) in order to
-start. If you haven't captured yours yet, start with the example, and
-[capture them](#capturing-light-positions) once everything runs:
-
-```
-cp lights.csv.example lights.csv
-```
+Until you [capture your light positions](#capturing-light-positions), WebAPI uses an example layout. If
+you are upgrading and have a `lights.csv`, see
+[Upgrading from a version with a points file](#upgrading-from-a-version-with-a-points-file).
 
 > [!NOTE]
 > In previous versions of Rustmas we suggested providing the configuration in a TOML file,
@@ -235,8 +231,8 @@ cargo run --release --bin rustmas-configurator -- --server http://rustmaspi.loca
 ```
 
 where `500` is the number of your lights. WebAPI drives the lights, stores the pictures and computes
-the positions, and with `--apply` starts using them without a restart, after backing up the previous
-points file. The [capture API](CAPTURE_API.md) which the configurator uses is open to other clients.
+the positions, and with `--apply` starts using them without a restart. To go back, apply an earlier
+capture again. The [capture API](CAPTURE_API.md) which the configurator uses is open to other clients.
 
 ### Disk space
 
@@ -247,18 +243,17 @@ example service file, `/home/pi/rustmas/captures`). To use another place, such a
 ```
 captures/
   sessions/<id>/    pictures and measurements of one capture
-  backups/          previous points files, one for every apply or centering
 ```
 
-For every light and view a session keeps three pictures: the uploaded off and on pictures, unchanged,
-and the on picture with the detection marked, which WebAPI writes as a JPEG. Each view adds the two
-reference pictures. A 3D session of 500 lights therefore has about 6000 pictures.
+For every light and view a session keeps two pictures, as they were uploaded, and one reference picture
+for each view. A 3D session of 500 lights therefore has about 4000 pictures.
 
-Measured with a real 3D capture of 350 lights in 1920x1080 pictures, saved as JPEG with the settings
-which the configurator uses, and uploaded again: the off and on pictures were 0.44 MB each on average,
-the marked ones 0.49 MB, and the session took 1.9 GB (5.5 MB per light). Scaled to 500 lights, **allow
-about 3 GB per 3D session** (2.7 GB), and a quarter of that for a 2D one. `--debug-images` (five more
-pictures for every light and view) nearly doubles it: 3.6 GB measured, 5.2 GB for 500 lights.
+In a real 3D capture of 350 lights in 1920x1080 pictures, saved as JPEG with the settings which the
+configurator uses, they were 0.44 MB each on average. That makes 1.2 GB (3.5 MB per light), and scaled
+to 500 lights 1.8 GB, so **allow about 2 GB per 3D session**, and a quarter of that for a 2D one. (Up to
+December 2026 a third picture was kept for each, with the detection marked, which added half as much.
+Those are not used anymore, and only go with the other pictures.) `--debug-images` (five more pictures
+for every light and view) added another 1.7 GB for the 350 lights.
 
 The size grows with the number of lights, and depends on what the client uploads: the configurator
 encodes the pictures itself, as JPEG of quality 95 and at most 1920 pixels on the long edge, and how
@@ -266,15 +261,33 @@ large they get depends on the camera and on how much detail and noise they have.
 PNG pictures need several times as much (not measured). Redoing a view keeps the earlier attempt.
 
 Nothing is removed automatically. Check the free space with `df -h` before capturing, and delete
-sessions you no longer need. The list shows the size of each:
+sessions you no longer need. A session can also lose
+[only its pictures](CAPTURE_API.md#deleting-the-pictures), and keep the positions. The list shows the
+size of each:
 
 ```
 cargo run --release --bin rustmas-configurator -- --server http://rustmaspi.local/api/ sessions list
 cargo run --release --bin rustmas-configurator -- --server http://rustmaspi.local/api/ sessions delete <ID>
 ```
 
-Backups of the points file are small and are never removed. If the disk fills up during a capture,
-requests fail with a message saying what couldn't be written.
+The points in use are a copy in the database, so the lights keep working when their capture is deleted
+or its disk is missing. If the disk fills up during a capture, requests fail with a message saying what
+couldn't be written.
+
+### Upgrading from a version with a points file
+
+Stop the service and copy the database first (`cp db.sqlite db.sqlite.old`): an earlier version doesn't
+start with a database which a newer one has changed.
+
+If you used Rustmas before the light positions were kept in the database, your configuration has a
+`points_path` under `controller`, which leads to a `lights.csv`. Keep both for the first start of the
+new version: it imports the file as a capture and uses its points, and the log says so. The file is not
+changed. From then on it isn't used, changing it has no effect, and you can remove `points_path` from
+the configuration (the log reminds you) and then the file. If you remove `points_path` before that
+first start, the backend uses the example layout instead: put it back and restart, which works until
+you apply a capture.
+
+Backups which earlier versions made in `captures/backups` are not used anymore, and are left alone.
 
 ### Processing speed
 

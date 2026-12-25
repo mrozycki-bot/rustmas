@@ -8,11 +8,11 @@ use std::time::Duration;
 use reqwest::{Method, RequestBuilder, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use url::Url;
-use webapi_model::GetPointsResponse;
 use webapi_model::capture::{
-    CaptureErrorDetail, CaptureLightsRequest, CapturePicture, CaptureResult, CaptureSessionList,
+    CaptureDetailsRequest, CaptureErrorDetail, CaptureLightsRequest, CaptureOffset, CapturePicture,
+    CaptureRecalculateRequest, CaptureRecalculationSource, CaptureResult, CaptureSessionList,
     CaptureSessionStatus, CaptureStepResponse, CaptureTrunkRequest, CaptureView,
-    CaptureViewDetections, CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
+    CaptureViewDetections, CreateCaptureSessionRequest, ReplacePointsResponse,
 };
 
 /// How much of an unexpected answer is quoted in an error.
@@ -192,6 +192,39 @@ impl CaptureClient {
 
     pub async fn delete_session(&self, id: &str) -> Result<()> {
         self.session_request(Method::POST, id, "delete/", self.timeouts.slow)
+            .await
+    }
+
+    /// Changes the name or the description. Safe to repeat, like the following ones.
+    pub async fn set_details(
+        &self,
+        id: &str,
+        request: &CaptureDetailsRequest,
+    ) -> Result<CaptureSessionStatus> {
+        let http = self.session_path(Method::POST, id, "details/", self.timeouts.request)?;
+        json(with_json(http, request)).await
+    }
+
+    /// Sets what is subtracted from the positions.
+    pub async fn set_offset(
+        &self,
+        id: &str,
+        offset: CaptureOffset,
+    ) -> Result<CaptureSessionStatus> {
+        let http = self.session_path(Method::POST, id, "offset/", self.timeouts.request)?;
+        json(with_json(http, &offset)).await
+    }
+
+    /// Deletes the pictures of a session, which keeps its positions. There is no undo.
+    pub async fn delete_pictures(&self, id: &str) -> Result<CaptureSessionStatus> {
+        self.session_request(Method::POST, id, "pictures/delete/", self.timeouts.slow)
+            .await
+    }
+
+    /// Archives a session, which can't be changed or applied then, or takes it back.
+    pub async fn set_archived(&self, id: &str, archived: bool) -> Result<CaptureSessionStatus> {
+        let path = if archived { "archive/" } else { "unarchive/" };
+        self.session_request(Method::POST, id, path, self.timeouts.request)
             .await
     }
 
@@ -384,10 +417,67 @@ impl CaptureClient {
         }
     }
 
+    /// The address of [`CaptureClient::reference_raw`], for a browser to show it. With `attempt`,
+    /// browsers may keep the picture.
+    pub fn reference_raw_url(
+        &self,
+        id: &str,
+        view: CaptureView,
+        attempt: Option<u32>,
+    ) -> Result<String> {
+        self.picture_url(id, &format!("views/{view}/reference/raw/"), attempt)
+    }
+
+    /// The address of [`CaptureClient::light_picture`], for a browser to show it.
+    pub fn light_picture_url(
+        &self,
+        id: &str,
+        view: CaptureView,
+        index: usize,
+        picture: CapturePicture,
+        attempt: Option<u32>,
+    ) -> Result<String> {
+        let picture = picture_name(picture);
+        let path = format!("views/{view}/lights/{index}/{picture}/");
+        self.picture_url(id, &path, attempt)
+    }
+
+    fn picture_url(&self, id: &str, path: &str, attempt: Option<u32>) -> Result<String> {
+        let request = self.session_path(Method::GET, id, path, self.timeouts.slow)?;
+        let request = naming(request, attempt)
+            .build()
+            .map_err(|e| CaptureClientError::NoAnswer(e.to_string()))?;
+        Ok(request.url().to_string())
+    }
+
     /// The computed positions, as JSON. A light without a position is at `(-1, -1, -1)`.
     pub async fn result(&self, id: &str) -> Result<CaptureResult> {
         self.session_request(Method::GET, id, "result/", self.timeouts.upload)
             .await
+    }
+
+    /// Computes the positions again with the current algorithms. From the detections, the answer comes
+    /// when that is done, from the pictures when it has started: the status and the list tell more.
+    pub async fn recalculate(
+        &self,
+        id: &str,
+        from: CaptureRecalculationSource,
+    ) -> Result<CaptureSessionStatus> {
+        let request = self
+            .session_path(Method::POST, id, "recalculate/", self.timeouts.upload)?
+            .json(&CaptureRecalculateRequest { from });
+        json(request).await
+    }
+
+    /// Stops finding the lights again in the pictures, which has changed nothing then.
+    pub async fn cancel_recalculation(&self, id: &str) -> Result<CaptureSessionStatus> {
+        self.session_request(
+            Method::POST,
+            id,
+            "recalculate/cancel/",
+            self.timeouts.upload,
+        )
+        .await
     }
 
     /// The computed positions, as a points file.
@@ -405,22 +495,6 @@ impl CaptureClient {
     pub async fn apply_session(&self, id: &str) -> Result<ReplacePointsResponse> {
         self.session_request(Method::POST, id, "apply/", self.timeouts.slow)
             .await
-    }
-
-    /// Subtracts `offset` from every active point. Not safe to repeat: every call moves the points
-    /// again.
-    pub async fn center_points(
-        &self,
-        offset: &CenterPointsRequest,
-    ) -> Result<ReplacePointsResponse> {
-        let request = self.request(Method::POST, "points/center/", self.timeouts.slow)?;
-        json(with_json(request, offset)).await
-    }
-
-    /// The active points.
-    pub async fn active_points(&self) -> Result<Vec<(f32, f32, f32)>> {
-        let request = self.request(Method::GET, "visualizer/points/", self.timeouts.request)?;
-        Ok(json::<GetPointsResponse>(request).await?.points)
     }
 
     fn request(&self, method: Method, path: &str, timeout: Duration) -> Result<RequestBuilder> {

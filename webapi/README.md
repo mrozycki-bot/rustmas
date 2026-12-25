@@ -77,12 +77,18 @@ file. Simply make a copy of it and adjust it however you need.
 cp Rustmas.example.yaml Rustmas.yaml
 ```
 
-WebAPI also needs the CSV file with the light positions, which the configuration points to, in order
-to start. Unless you have captured your own, copy the example:
+The light positions are in the database. Until you apply a [capture](CAPTURE_API.md), WebAPI uses the
+layout of [`lights.csv.example`](../lights.csv.example), which is compiled into it.
 
-```
-cp lights.csv.example lights.csv
-```
+### Upgrading from a version with a points file
+
+If you used Rustmas before the light positions were kept in the database, your configuration has a
+`points_path` under `controller`, which leads to a `lights.csv`. Keep both for the first start of the
+new version: it imports the file as a capture and uses its points, and the log says so. The file is not
+changed. From then on it isn't used, changing it has no effect, and you can remove `points_path` from
+the configuration (the log reminds you) and then the file. If you remove `points_path` before that
+first start, the backend uses the example layout instead: put it back and restart, which works until
+you apply a capture.
 
 ### Building animations
 

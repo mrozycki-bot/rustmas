@@ -72,12 +72,13 @@ impl Logic {
         conn: SharedDbConnection,
         config: &RustmasConfig,
         state: SharedState,
-    ) -> anyhow::Result<Self> {
-        Ok(Self {
+        points: Vec<(f64, f64, f64)>,
+    ) -> Self {
+        Self {
             storage: animations::Storage::new(conn),
-            animation_factory: AnimationFactory::from_config(&config.controller)?,
+            animation_factory: AnimationFactory::new(&config.controller, points),
             state,
-        })
+        }
     }
 
     pub async fn reload(

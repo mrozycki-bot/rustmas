@@ -27,8 +27,8 @@ every use case of today's WebUI:
 It must work on desktop and on phones. On a phone the default view is the tree alone, and the
 controls open in a bottom sheet.
 
-Out of scope: authentication, capture sessions in the WebUI (beyond showing that the lights are
-reserved, 5.1), several light configurations, the phone configurator app (`configurator-app/`).
+Out of scope then: authentication, capture sessions in the WebUI beyond showing that the lights are
+reserved, 5.1 (they came later, in Settings → Captures), several light configurations, the phone configurator app (`configurator-app/`).
 
 ## 2. Decisions
 

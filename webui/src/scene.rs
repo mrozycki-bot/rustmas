@@ -2,6 +2,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use rustmas_webapi_client::state::PointsInUse;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{EventTarget, HtmlElement, HtmlInputElement, KeyboardEvent};
 use yew::Properties;
@@ -107,7 +108,7 @@ pub fn prefers_reduced_motion() -> bool {
         .is_some_and(|m| m.matches())
 }
 
-fn is_text_input(target: Option<EventTarget>) -> bool {
+pub fn is_text_input(target: Option<EventTarget>) -> bool {
     let Some(element) = target.and_then(|t| t.dyn_into::<HtmlElement>().ok()) else {
         return false;
     };
@@ -141,7 +142,8 @@ pub fn shortcut_view(event: &KeyboardEvent) -> Option<View> {
     if event.ctrl_key() || event.alt_key() || event.meta_key() || event.repeat() {
         return None;
     }
-    if is_text_input(event.target()) {
+    // Something on the page has taken the key.
+    if event.default_prevented() || is_text_input(event.target()) {
         return None;
     }
     match event.key().as_str() {
@@ -185,6 +187,8 @@ pub fn use_view_shortcuts(handle: SceneHandle, on_view: yew::Callback<()>) {
 #[derive(Properties, PartialEq)]
 pub struct SceneProps {
     pub handle: SceneHandle,
+    /// Which positions of the lights are in use, if known. They are fetched again when it changes.
+    pub points: Option<PointsInUse>,
     pub focus: Focus,
     /// Dragging paints (sends pointer events to the animation) instead of orbiting.
     pub paint: bool,
@@ -269,41 +273,66 @@ mod visualizer_scene {
         let t = use_t();
         let pointers = yew::use_mut_ref(Pointers::default);
 
-        // Start the visualizer once the points are known; stop it when unmounted.
-        yew::use_effect_with(props.handle.clone(), {
+        // Stop the visualizer when unmounted.
+        yew::use_effect_with(props.handle.clone(), |handle| {
+            let handle = handle.clone();
+            move || drop(handle.0.borrow_mut().take())
+        });
+
+        // Start the visualizer once the points are known, and give it new ones.
+        let shown = yew::use_mut_ref(Vec::new);
+        yew::use_effect_with((props.handle.clone(), props.points.clone()), {
             let canvas_ref = canvas_ref.clone();
             let message = message.clone();
             let api = api.clone();
             let phone = props.phone;
-            move |handle| {
+            move |(handle, _)| {
                 let handle = handle.clone();
-                let alive = std::rc::Rc::new(std::cell::Cell::new(true));
+                // Points in use before the latest change are not wanted anymore.
+                let wanted = std::rc::Rc::new(std::cell::Cell::new(true));
                 wasm_bindgen_futures::spawn_local({
-                    let handle = handle.clone();
-                    let alive = alive.clone();
+                    let wanted = wanted.clone();
                     async move {
-                        let points = match api.get_points().await {
+                        let points = api.get_points().await;
+                        if !wanted.get() {
+                            return;
+                        }
+                        let running = handle.0.borrow().is_some();
+                        let points = match points {
                             Ok(points) => points,
                             Err(e) => {
                                 log::error!("Failed to load the points: {e}");
-                                message.set(Some(Problem::NoPoints));
+                                if !running {
+                                    message.set(Some(Problem::NoPoints));
+                                }
                                 return;
                             }
                         };
+                        if running {
+                            // The first message of the shared state usually brings nothing new.
+                            if *shown.borrow() != points {
+                                *shown.borrow_mut() = points.clone();
+                                if let Some(visualizer) = handle.0.borrow().as_ref() {
+                                    visualizer.set_points(points);
+                                }
+                            }
+                            return;
+                        }
                         let Some(canvas) = canvas_ref.cast::<HtmlCanvasElement>() else {
                             return;
                         };
-                        if !alive.get() {
-                            return;
-                        }
                         let options = Options {
                             // The picture is drawn at half the CSS size: fewer needles do.
                             density: if phone { 0.3 } else { 0.45 },
                             pixel_size: 2.0,
                             reduced_motion: prefers_reduced_motion(),
                         };
-                        match Visualizer::new(canvas, points, api.frames(), options) {
-                            Ok(visualizer) => *handle.0.borrow_mut() = Some(visualizer),
+                        match Visualizer::new(canvas, points.clone(), api.frames(), options) {
+                            Ok(visualizer) => {
+                                *shown.borrow_mut() = points;
+                                *handle.0.borrow_mut() = Some(visualizer);
+                                message.set(None);
+                            }
                             Err(e) => {
                                 log::error!("Cannot start the visualizer: {e}");
                                 message.set(Some(match e {
@@ -314,10 +343,7 @@ mod visualizer_scene {
                         }
                     }
                 });
-                move || {
-                    alive.set(false);
-                    handle.0.borrow_mut().take();
-                }
+                move || wanted.set(false)
             }
         });
 

@@ -1,6 +1,9 @@
 //! Screen 5: the reference picture of a view with a ring for every light, to reject wrong
 //! detections (a reflection, something which moved) and to take a rejection back.
 
+use rustmas_capture_review::{
+    Canvas, Change, Mark, Viewport, change_for, light_at, mark_of, picture_url,
+};
 use rustmas_configurator_app_bridge::Translator;
 use serde_json::json;
 use wasm_bindgen_futures::spawn_local;
@@ -8,12 +11,7 @@ use web_sys::Url;
 use webapi_model::capture::{CaptureView, CaptureViewDetections};
 use yew::prelude::*;
 
-use crate::{
-    app::Screen,
-    canvas::{Canvas, picture_url},
-    geometry::{Change, Mark, change_for, light_at, mark_of},
-    tauri, words,
-};
+use crate::{app::Screen, tauri, words};
 
 /// How near to a ring a tap has to be, in screen pixels.
 const TAP_RADIUS: f64 = 28.0;
@@ -159,7 +157,7 @@ pub fn review(props: &ReviewProps) -> Html {
         Some(Err(error)) => html! { <p class="error">{ error.clone() }</p> },
         Some(Ok(loaded)) => {
             let lights = loaded.detections.detections.clone();
-            let marks = Callback::from(move |view: crate::geometry::Viewport| {
+            let marks = Callback::from(move |view: Viewport| {
                 let rings = lights.iter().filter_map(|light| {
                     let mark = mark_of(light)?;
                     let (x, y) = view.to_screen((light.x as f64, light.y as f64));
@@ -181,22 +179,20 @@ pub fn review(props: &ReviewProps) -> Html {
             });
             let on_tap = {
                 let (lights, change) = (loaded.detections.detections.clone(), change.clone());
-                Callback::from(
-                    move |(view, point): (crate::geometry::Viewport, (f64, f64))| {
-                        let tap = view.to_picture(point);
-                        let radius = TAP_RADIUS / view.scale;
-                        if let Some(light) = light_at(&lights, tap, radius)
-                            && let Some(action) = change_for(light)
-                        {
-                            change.emit(action);
-                        }
-                    },
-                )
+                Callback::from(move |(view, point): (Viewport, (f64, f64))| {
+                    let tap = view.to_picture(point);
+                    let radius = TAP_RADIUS / view.scale;
+                    if let Some(light) = light_at(&lights, tap, radius)
+                        && let Some(action) = change_for(light)
+                    {
+                        change.emit(action);
+                    }
+                })
             };
             html! {
                 <Canvas image_url={loaded.image_url.clone()}
                     width={loaded.detections.width} height={loaded.detections.height}
-                    marks={marks} on_tap={on_tap} />
+                    marks={marks} on_tap={on_tap} button_class="secondary" />
             }
         }
     };

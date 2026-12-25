@@ -5,7 +5,7 @@ use std::time::Duration;
 use rustmas_webapi_client::capture::{CaptureClient, CaptureClientError, PendingLightUpload};
 use webapi_model::capture::{
     CapturePicture, CaptureSessionList, CaptureSessionStatus, CaptureStepResponse, CaptureView,
-    CaptureViewDetections, CenterPointsRequest, CreateCaptureSessionRequest, ReplacePointsResponse,
+    CaptureViewDetections, CreateCaptureSessionRequest, ReplacePointsResponse,
 };
 
 pub type ApiResult<T> = Result<T, CaptureClientError>;
@@ -82,9 +82,6 @@ pub trait Backend: Clone {
     async fn detections(&self, id: &str, view: CaptureView) -> ApiResult<CaptureViewDetections>;
     async fn result_csv(&self, id: &str) -> ApiResult<Vec<u8>>;
     async fn apply_session(&self, id: &str) -> ApiResult<ReplacePointsResponse>;
-    async fn center_points(&self, offset: &CenterPointsRequest)
-    -> ApiResult<ReplacePointsResponse>;
-    async fn active_points(&self) -> ApiResult<Vec<(f32, f32, f32)>>;
 }
 
 impl Backend for CaptureClient {
@@ -182,17 +179,6 @@ impl Backend for CaptureClient {
 
     async fn apply_session(&self, id: &str) -> ApiResult<ReplacePointsResponse> {
         self.apply_session(id).await
-    }
-
-    async fn center_points(
-        &self,
-        offset: &CenterPointsRequest,
-    ) -> ApiResult<ReplacePointsResponse> {
-        self.center_points(offset).await
-    }
-
-    async fn active_points(&self) -> ApiResult<Vec<(f32, f32, f32)>> {
-        self.active_points().await
     }
 }
 

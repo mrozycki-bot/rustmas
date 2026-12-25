@@ -9,15 +9,10 @@ use rustmas_capture_driver::{
 };
 use tokio::time::Instant;
 use url::Url;
-use webapi_model::capture::{CaptureKind, CenterPointsRequest};
+use webapi_model::capture::CaptureKind;
 
 use super::*;
-use crate::{
-    commands::{center, delete_session},
-    console::Ui,
-    output::tests::TestDir,
-    wording,
-};
+use crate::{commands::delete_session, console::Ui, output::tests::TestDir, wording};
 
 /// The fake camera, which says what happens through the words of the terminal.
 struct TestRig {
@@ -174,7 +169,7 @@ async fn the_result_is_applied_when_asked_for() {
     assert_eq!(outcome, Ok(()), "{said}");
     assert_eq!(run.test.world().applied, 2);
     assert!(run.options.output.exists());
-    assert!(said.contains("backup.csv"), "{said}");
+    assert!(said.contains("Replaced the active points"), "{said}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -224,25 +219,6 @@ async fn a_backend_without_light_endpoints_is_warned_about_once() {
         1,
         "{said}"
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn centring_is_never_repeated() {
-    let offset = CenterPointsRequest {
-        x: 0.25,
-        y: 0.0,
-        z: 0.0,
-    };
-    for (fault, works) in [(Fault::Lost, true), (Fault::Dropped, false)] {
-        let test = Test::new(CaptureKind::TwoD, 1);
-        test.fault("center", 1, fault.clone());
-        let backend = FakeBackend(test.world.clone());
-
-        let outcome = center(&backend, &mut Ui::default(), offset).await;
-
-        assert_eq!(outcome.is_ok(), works, "{fault:?}: {outcome:?}");
-        assert_eq!(test.world().calls["center"], 1, "{fault:?}");
-    }
 }
 
 #[tokio::test(start_paused = true)]

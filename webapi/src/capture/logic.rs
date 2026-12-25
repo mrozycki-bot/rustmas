@@ -15,9 +15,11 @@ use rustmas_animator::{ControllerError, LightsReservation, ShowError};
 use rustmas_light_detection::PictureFormat;
 use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
 use webapi_model::capture::{
-    CaptureDetection, CaptureLightsRequest, CapturePicture, CaptureSessionList,
-    CaptureSessionStatus, CaptureStep, CaptureStepResponse, CaptureTrunkRequest, CaptureView,
-    CaptureViewDetections, CreateCaptureSessionRequest, MAX_CAPTURE_LIGHT_COUNT,
+    CaptureDetailsRequest, CaptureDetection, CaptureLightsRequest, CaptureOffset, CapturePicture,
+    CaptureRecalculateRequest, CaptureRecalculationSource, CaptureResult, CaptureSessionList,
+    CaptureSessionStatus, CaptureSource, CaptureStep, CaptureStepResponse, CaptureTrunkRequest,
+    CaptureView, CaptureViewDetections, CreateCaptureSessionRequest,
+    MAX_CAPTURE_DESCRIPTION_LENGTH, MAX_CAPTURE_LIGHT_COUNT, MAX_CAPTURE_NAME_LENGTH,
     ReplacePointsResponse,
 };
 
@@ -25,14 +27,16 @@ use super::{
     CaptureError,
     lights::{ActiveSession, PendingShow, RequestGuard},
     protocol,
-    review::{self, Computed},
-    storage::{Attempt, Picture, Session, SessionId, Storage},
+    recalculation::{Found, Recalculations, Run, Work},
+    review,
+    storage::{Attempt, NewSession, Picture, Positions, Session, SessionId, Storage, StorageError},
 };
 use crate::{
     AnimationController, animations,
     config::CaptureConfig,
-    points::{PointsStore, replace_active_points},
+    points::{PointsSource, PointsStore, replace_active_points},
     requests::blocking,
+    state::SharedState,
 };
 
 pub struct Logic {
@@ -40,6 +44,7 @@ pub struct Logic {
     controller: web::Data<AnimationController>,
     points: web::Data<PointsStore>,
     animations: web::Data<animations::Logic>,
+    state: SharedState,
     /// Number of physical light controllers.
     endpoint_count: usize,
     lights: ActiveSession,
@@ -47,6 +52,7 @@ pub struct Logic {
     locks: Mutex<HashMap<SessionId, Arc<tokio::sync::Mutex<()>>>>,
     /// Allows one picture to be worked on at a time, which limits memory use.
     processing: Arc<Semaphore>,
+    recalculations: Recalculations,
 }
 
 /// A light upload whose lights have already been switched for the next step while the picture is
@@ -54,6 +60,17 @@ pub struct Logic {
 pub struct StartedUpload {
     pub lights_ready: bool,
     pub finish: tokio::sync::oneshot::Receiver<Result<CaptureStepResponse, CaptureError>>,
+}
+
+/// A picture which clients can ask for.
+#[derive(Debug, Clone, Copy)]
+pub enum RequestedPicture {
+    /// As it is saved. It never changes in an attempt.
+    Saved(Picture),
+    /// The on picture of a light with its detection marked.
+    Marked(usize),
+    /// The reference picture with all detections marked.
+    Reference,
 }
 
 /// A request of a session, holding its lock.
@@ -72,6 +89,7 @@ impl Logic {
         controller: web::Data<AnimationController>,
         points: web::Data<PointsStore>,
         animations: web::Data<animations::Logic>,
+        state: SharedState,
     ) -> Self {
         let idle_timeout = Duration::from_secs(config.idle_timeout_seconds.get());
         Self {
@@ -80,27 +98,42 @@ impl Logic {
             points,
             animations,
             endpoint_count,
-            lights: ActiveSession::new(idle_timeout),
+            lights: ActiveSession::new(idle_timeout, state.clone()),
+            state,
             locks: Mutex::default(),
             processing: Arc::new(Semaphore::new(1)),
+            recalculations: Recalculations::default(),
         }
     }
 
     /// Replaces the idle timeout with one which tests can wait for.
     #[cfg(test)]
     pub fn with_idle_timeout(mut self, idle_timeout: Duration) -> Self {
-        self.lights = ActiveSession::new(idle_timeout);
+        self.lights = ActiveSession::new(idle_timeout, self.state.clone());
         self
+    }
+
+    /// Keeps pictures from being worked on until the permit is dropped.
+    #[cfg(test)]
+    pub async fn pause_processing(&self) -> OwnedSemaphorePermit {
+        self.processing_permit().await.unwrap()
     }
 
     pub async fn list(&self) -> Result<CaptureSessionList, CaptureError> {
         let storage = self.storage.clone();
         let holder = self.lights.holder();
+        let in_use = self.points.source();
+        let recalculations = self.recalculations.clone();
         let (sessions, available_space_bytes) = run(move || {
             let sessions = storage
                 .ids()?
                 .iter()
-                .filter_map(|id| review::summary(&storage, id, holder.as_ref() == Some(id)))
+                .filter_map(|id| {
+                    let active = holder.as_ref() == Some(id);
+                    let mut summary = review::summary(&storage, id, active, in_use.as_ref())?;
+                    summary.recalculation = recalculations.status(id);
+                    Some(summary)
+                })
                 .collect();
             let available_space_bytes = storage.available_space_bytes();
             Ok((sessions, available_space_bytes))
@@ -123,12 +156,20 @@ impl Logic {
                 "light_count must be from 1 to {MAX_CAPTURE_LIGHT_COUNT}"
             )));
         }
+        let name = request.name.map(valid_name).transpose()?;
         let controller = self.controller.lock().await;
         // Dropping the reservation releases it, if anything fails.
         let reservation = self.reserve(&controller).await?;
         let storage = self.storage.clone();
         let (id, session) = run(move || {
-            Ok(storage.create(request.kind, request.light_count, request.debug_images)?)
+            Ok(storage.create(NewSession {
+                kind: request.kind,
+                light_count: request.light_count,
+                debug_images: request.debug_images,
+                source: CaptureSource::Captured,
+                name,
+                created_at: chrono::Utc::now(),
+            })?)
         })
         .await?;
         info!(
@@ -136,6 +177,7 @@ impl Logic {
             session.light_count
         );
         self.lights.activate(id.clone(), reservation);
+        self.state.captures_changed();
         drop(controller);
         self.describe(id, session).await
     }
@@ -148,6 +190,8 @@ impl Logic {
     /// Takes the lights for a session. They have to be set again before the next upload.
     pub async fn activate(&self, id: &SessionId) -> Result<CaptureSessionStatus, CaptureError> {
         let request = self.begin(id).await?;
+        check_captured(&request.session)?;
+        self.require_changeable(id, &request.session)?;
         {
             let controller = self.controller.lock().await;
             if self.lights.holder().as_ref() == Some(id) {
@@ -155,6 +199,7 @@ impl Logic {
             } else {
                 let reservation = self.reserve(&controller).await?;
                 self.lights.activate(id.clone(), reservation);
+                self.state.captures_changed();
             }
         }
         self.describe(id.clone(), request.session).await
@@ -176,14 +221,109 @@ impl Logic {
 
     /// Deletes a session with all its pictures. Works for damaged ones too.
     pub async fn delete(&self, id: &SessionId) -> Result<(), CaptureError> {
-        let (_lock, _guard) = self.lock(id).await?;
+        let (_lock, _guard) = loop {
+            // Not for a session which stays.
+            self.require_unused(id)?;
+            self.recalculations.cancel(id).await;
+            // Not while waiting for the end of a recalculation, which needs the lock too.
+            let lock = self.lock(id).await?;
+            if !self.recalculations.is_running(id) {
+                break lock;
+            }
+        };
+        // Applying holds the lock of the session too.
+        self.require_unused(id)?;
         self.release_lights(id).await;
         let storage = self.storage.clone();
         let deleted = id.clone();
         run(move || Ok(storage.delete(&deleted)?)).await?;
         info!("Deleted capture session {id}");
+        self.state.captures_changed();
         self.locks().remove(id);
+        self.recalculations.forget(id);
         Ok(())
+    }
+
+    /// Changes the name or the description.
+    pub async fn set_details(
+        &self,
+        id: &SessionId,
+        change: CaptureDetailsRequest,
+    ) -> Result<CaptureSessionStatus, CaptureError> {
+        let name = match change.name {
+            Some(Some(name)) => Some(Some(valid_name(name)?)),
+            other => other,
+        };
+        let description = match change.description {
+            Some(Some(description)) => Some(valid_description(description)?),
+            other => other,
+        };
+        let request = self.begin(id).await?;
+        self.require_changeable(id, &request.session)?;
+        self.update(id, request, |session| {
+            if let Some(name) = name {
+                session.name = name;
+            }
+            if let Some(description) = description {
+                session.description = description;
+            }
+        })
+        .await
+    }
+
+    /// Sets what is subtracted from the positions. The active points only change when the session is
+    /// applied.
+    pub async fn set_offset(
+        &self,
+        id: &SessionId,
+        offset: CaptureOffset,
+    ) -> Result<CaptureSessionStatus, CaptureError> {
+        let offset = [offset.x, offset.y, offset.z];
+        if !offset.iter().all(|v| v.abs() <= MAX_OFFSET) {
+            return Err(CaptureError::InvalidInput(format!(
+                "the offset must be from -{MAX_OFFSET} to {MAX_OFFSET} on every axis"
+            )));
+        }
+        let request = self.begin(id).await?;
+        self.require_changeable(id, &request.session)?;
+        self.update(id, request, |session| session.offset = offset)
+            .await
+    }
+
+    /// Archives a session, or takes it back. Doing so again changes nothing.
+    pub async fn set_archived(
+        &self,
+        id: &SessionId,
+        archived: bool,
+    ) -> Result<CaptureSessionStatus, CaptureError> {
+        let request = self.begin(id).await?;
+        self.require_no_recalculation(id)?;
+        if archived {
+            self.require_inactive(id)?;
+            self.require_unused(id)?;
+        }
+        self.update(id, request, |session| session.archived = archived)
+            .await
+    }
+
+    /// Changes something of a session which has no influence on the computed positions.
+    async fn update(
+        &self,
+        id: &SessionId,
+        request: SessionRequest,
+        change: impl FnOnce(&mut Session),
+    ) -> Result<CaptureSessionStatus, CaptureError> {
+        let mut session = request.session;
+        change(&mut session);
+        let storage = self.storage.clone();
+        let session_id = id.clone();
+        let session = run(move || {
+            storage.save(&session_id, &session)?;
+            Ok(session)
+        })
+        .await?;
+        self.state.captures_changed();
+        self.describe(id.clone(), session).await
     }
 
     /// Turns all lights on, so that the camera can be positioned. The lights have to be set again
@@ -249,6 +389,7 @@ impl Logic {
         })
         .await?;
         info!("Capture session {id}: started attempt {number} of the {view} view");
+        self.state.captures_changed();
         if !self.lights.mark_ready(generation) {
             return Err(superseded());
         }
@@ -544,68 +685,87 @@ impl Logic {
         })
         .await?;
         info!("Capture session {id}: completed the {view} view");
+        self.state.captures_changed();
         Ok(self
             .advance(id, request.lock, light_count, attempt, step, None)
             .await)
     }
 
-    /// A saved picture of the latest attempt of a view, or of `attempt` if it is given: that has
-    /// to be the latest attempt or the latest completed one, whose detections are reviewed.
+    /// A picture of `attempt` of a view, which has to be the latest attempt or the latest completed
+    /// one, whose detections are reviewed. If it isn't given, that is the latest completed one for
+    /// the reference picture without marks, and the latest one for the others.
     pub async fn picture(
         &self,
         id: &SessionId,
         view: CaptureView,
-        picture: Picture,
+        picture: RequestedPicture,
         attempt: Option<u32>,
     ) -> Result<(Vec<u8>, PictureFormat), CaptureError> {
         let request = self.begin(id).await?;
-        check_view(&request.session, view)?;
-        if let Picture::Off(index)
-        | Picture::On(index)
-        | Picture::Marked(index)
-        | Picture::Stage(index, _) = picture
+        let session = request.session;
+        check_view(&session, view)?;
+        if let RequestedPicture::Marked(index)
+        | RequestedPicture::Saved(
+            Picture::Off(index) | Picture::On(index) | Picture::Stage(index, _),
+        ) = picture
         {
-            check_index(&request.session, index)?;
+            check_index(&session, index)?;
         }
-        let latest = request
-            .session
-            .latest(view)
-            .map(|attempt| attempt.number)
-            .ok_or_else(|| CaptureError::NotFound("no such picture".into()))?;
-        let number = match attempt {
-            None => latest,
-            Some(number)
-                if number == latest
-                    || request.session.completed(view).map(|a| a.number) == Some(number) =>
-            {
-                number
+        let (latest, completed) = (session.latest(view), session.completed(view));
+        let attempt = match (attempt, picture) {
+            (None, RequestedPicture::Saved(Picture::ReferenceRaw)) => completed,
+            (None, _) => latest,
+            (Some(number), _) if latest.is_some() => {
+                let known = [latest, completed].into_iter().flatten();
+                let named = known.into_iter().find(|attempt| attempt.number == number);
+                Some(named.ok_or_else(|| {
+                    CaptureError::Conflict(format!(
+                        "attempt {number} is neither the latest nor the latest completed attempt \
+                         of the {view} view"
+                    ))
+                })?)
             }
-            Some(number) => {
-                return Err(CaptureError::Conflict(format!(
-                    "attempt {number} is neither the latest nor the latest completed attempt of the {view} view"
-                )));
-            }
+            (Some(_), _) => None,
         };
-        let files = self.storage.attempt(id, view, number);
-        run(move || Ok(files.load_picture(picture)?)).await
+        let attempt = attempt
+            .filter(|attempt| !attempt.pictures_deleted)
+            .cloned()
+            .ok_or(StorageError::NoSuchPicture)?;
+
+        let light = match picture {
+            RequestedPicture::Saved(picture) => {
+                let files = self.storage.files(id, view, &attempt);
+                return run(move || Ok(files.load_picture(picture)?)).await;
+            }
+            RequestedPicture::Marked(index) => Some(index),
+            RequestedPicture::Reference => None,
+        };
+        let permit = self.processing_permit().await?;
+        let storage = self.storage.clone();
+        let session_id = id.clone();
+        run(move || {
+            let _permit = permit;
+            review::marked_picture(&storage, &session_id, &session, view, &attempt, light)
+        })
+        .await
     }
 
-    /// The reference picture, without marks, of the latest completed attempt of a view: the one
-    /// its detections belong to.
-    pub async fn raw_reference(
+    /// Deletes all pictures of a session, which has positions only then.
+    pub async fn delete_pictures(
         &self,
         id: &SessionId,
-        view: CaptureView,
-    ) -> Result<(Vec<u8>, PictureFormat), CaptureError> {
+    ) -> Result<CaptureSessionStatus, CaptureError> {
         let request = self.begin(id).await?;
-        check_view(&request.session, view)?;
-        let number = request
-            .session
-            .completed(view)
-            .map(|attempt| attempt.number)
-            .ok_or_else(|| CaptureError::NotFound("no such picture".into()))?;
-        let files = self.storage.attempt(id, view, number);
-        run(move || Ok(files.load_picture(Picture::ReferenceRaw)?)).await
+        self.require_inactive(id)?;
+        check_captured(&request.session)?;
+        self.require_changeable(id, &request.session)?;
+        let storage = self.storage.clone();
+        let session_id = id.clone();
+        let session =
+            run(move || review::delete_pictures(&storage, &session_id, request.session)).await?;
+        info!("Deleted the pictures of capture session {id}");
+        self.state.captures_changed();
+        self.describe(id.clone(), session).await
     }
 
     pub async fn view_csv(
@@ -642,9 +802,10 @@ impl Logic {
     ) -> Result<CaptureViewDetections, CaptureError> {
         let request = self.begin(id).await?;
         check_view(&request.session, view)?;
+        self.require_changeable(id, &request.session)?;
         let storage = self.storage.clone();
         let session_id = id.clone();
-        run(move || {
+        let detections = run(move || {
             review::set_rejected(
                 &storage,
                 &session_id,
@@ -654,7 +815,9 @@ impl Logic {
                 reject,
             )
         })
-        .await
+        .await?;
+        self.state.captures_changed();
+        Ok(detections)
     }
 
     /// Marks the trunk, or removes the mark. Like rejecting, this only changes data.
@@ -666,15 +829,148 @@ impl Logic {
     ) -> Result<CaptureViewDetections, CaptureError> {
         let request = self.begin(id).await?;
         check_view(&request.session, view)?;
+        self.require_changeable(id, &request.session)?;
         let storage = self.storage.clone();
         let session_id = id.clone();
-        run(move || review::set_trunk(&storage, &session_id, request.session, view, &change)).await
+        let detections =
+            run(move || review::set_trunk(&storage, &session_id, request.session, view, &change))
+                .await?;
+        self.state.captures_changed();
+        Ok(detections)
     }
 
-    /// Computes the positions of the lights.
-    pub async fn result(&self, id: &SessionId) -> Result<Computed, CaptureError> {
+    /// The positions of the lights. They are computed if anything has changed since they were last
+    /// read, and stored, so this must not be cancelled half way either.
+    pub async fn result(&self, id: &SessionId) -> Result<CaptureResult, CaptureError> {
         let request = self.begin(id).await?;
-        self.compute(id, request.session).await
+        let (session, positions) = self.positions(id, request.session).await?;
+        Ok(CaptureResult {
+            points: positions.for_animations(session.offset),
+            trunk: positions.trunk,
+            versions: review::versions(&session, &positions),
+        })
+    }
+
+    /// Computes the positions again with the current algorithm, or starts finding the lights again in
+    /// the pictures.
+    pub async fn recalculate(
+        &self,
+        id: &SessionId,
+        change: CaptureRecalculateRequest,
+    ) -> Result<CaptureSessionStatus, CaptureError> {
+        let request = self.begin(id).await?;
+        self.require_inactive(id)?;
+        check_captured(&request.session)?;
+        self.require_changeable(id, &request.session)?;
+        let session = request.session;
+        let storage = self.storage.clone();
+        let session_id = id.clone();
+        let session = match change.from {
+            CaptureRecalculationSource::Detections => {
+                let session = run(move || {
+                    review::recalculate(&storage, &session_id, &session)?;
+                    Ok(session)
+                })
+                .await?;
+                self.recalculations.forget(id);
+                info!("Capture session {id}: computed the positions again");
+                session
+            }
+            CaptureRecalculationSource::Pictures => {
+                // First, so that no other one is going on.
+                let started = self.recalculations.start(id)?;
+                let (work, session) = run(move || {
+                    let work = Work::new(storage, session_id, session.clone())?;
+                    Ok((work, session))
+                })
+                .await?;
+                self.start_recalculation(id, started, work);
+                session
+            }
+        };
+        self.state.captures_changed();
+        self.describe(id.clone(), session).await
+    }
+
+    /// Finds the lights in the pictures in a task of its own, one after the other. Meanwhile, nothing
+    /// else can change the session, so its lock is needed only at the end.
+    fn start_recalculation(&self, id: &SessionId, started: Run, work: Work) {
+        let lights = work.lights();
+        started.set_total(lights.len());
+        info!(
+            "Capture session {id}: finding the lights in {} pairs of pictures again",
+            lights.len()
+        );
+        let work = Arc::new(work);
+        let id = id.clone();
+        let lock = self.locks().entry(id.clone()).or_default().clone();
+        let processing = self.processing.clone();
+        let state = self.state.clone();
+        tokio::spawn(async move {
+            let result: Result<_, CaptureError> = async {
+                let mut found = Found::new();
+                for (view, light) in lights {
+                    if started.is_cancelled() {
+                        return Ok(None);
+                    }
+                    // For one pair at a time, so that a capture going on waits for one at most.
+                    let permit = processing
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .map_err(|e| CaptureError::Internal(e.to_string()))?;
+                    let work = work.clone();
+                    let detection = run(move || {
+                        let _permit = permit;
+                        work.find(view, light)
+                    })
+                    .await?;
+                    found.insert((view, light), detection);
+                    started.advance();
+                }
+                // Until the end, so that no request sees the session half way.
+                let lock = lock.lock_owned().await;
+                if started.is_cancelled() {
+                    return Ok(None);
+                }
+                let finishing = work.clone();
+                run(move || finishing.finish(&found)).await?;
+                Ok(Some(lock))
+            }
+            .await;
+            if !matches!(result, Ok(Some(_))) {
+                let _ = blocking(move || work.discard()).await;
+            }
+            match result {
+                Ok(outcome) => {
+                    info!(
+                        "Capture session {id}: {} finding the lights again",
+                        if outcome.is_some() {
+                            "finished"
+                        } else {
+                            "cancelled"
+                        }
+                    );
+                    // Before the lock.
+                    drop(started);
+                }
+                Err(e) => {
+                    warn!("Capture session {id}: finding the lights again failed: {e}");
+                    started.fail(e.to_string());
+                }
+            }
+            state.captures_changed();
+        });
+    }
+
+    /// Stops finding the lights again, if that is going on. It may just have finished instead.
+    pub async fn cancel_recalculation(
+        &self,
+        id: &SessionId,
+    ) -> Result<CaptureSessionStatus, CaptureError> {
+        self.require_session(id).await?;
+        self.recalculations.cancel(id).await;
+        self.status(id).await
     }
 
     /// Computes the positions of the lights and makes them the active points. The session gives
@@ -682,7 +978,9 @@ impl Logic {
     pub async fn apply(&self, id: &SessionId) -> Result<ReplacePointsResponse, CaptureError> {
         let request = self.begin(id).await?;
         self.require_no_other_active(id)?;
-        let computed = self.compute(id, request.session).await?;
+        // A session in use can't be archived either.
+        self.require_changeable(id, &request.session)?;
+        let (session, positions) = self.positions(id, request.session).await?;
 
         // Held until the end, so that no session can take the lights and nothing else can change
         // the animation or the points.
@@ -690,19 +988,35 @@ impl Logic {
         self.require_no_other_active(id)?;
         self.release_lights(id).await;
         info!("Applying the result of capture session {id}");
+        let source = PointsSource {
+            session: id.to_string(),
+            inputs_revision: positions.inputs_revision,
+            positions_version: positions.positions_version,
+            offset: session.offset,
+        };
         Ok(replace_active_points(
             &mut controller,
             &self.points,
             &self.animations,
-            computed.points,
+            &self.state,
+            source,
+            positions.for_animations(session.offset),
         )
         .await?)
     }
 
-    async fn compute(&self, id: &SessionId, session: Session) -> Result<Computed, CaptureError> {
+    async fn positions(
+        &self,
+        id: &SessionId,
+        session: Session,
+    ) -> Result<(Session, Positions), CaptureError> {
         let storage = self.storage.clone();
         let session_id = id.clone();
-        run(move || review::compute(&storage, &session_id, &session)).await
+        run(move || {
+            let positions = review::positions(&storage, &session_id, &session)?;
+            Ok((session, positions))
+        })
+        .await
     }
 
     async fn describe(
@@ -712,15 +1026,30 @@ impl Logic {
     ) -> Result<CaptureSessionStatus, CaptureError> {
         let storage = self.storage.clone();
         let session_id = id.clone();
-        let (session, views) = run(move || {
+        let in_use = self.points.source();
+        let (session, views, outdated, usage) = run(move || {
             let views = review::view_statuses(&storage, &session_id, &session);
-            Ok((session, views))
+            let positions = review::stored_positions(&storage, &session_id, &session);
+            let outdated = review::outdated(&session, positions.as_ref());
+            let usage = review::usage(&session, positions.as_ref(), in_use.as_ref());
+            Ok((session, views, outdated, usage))
         })
         .await?;
         // After reading the files, so that it is as fresh as possible.
         let lights = self.lights.status(&id);
+        let pictures = session.has_pictures();
+        let recalculation = self.recalculations.status(&id);
         Ok(CaptureSessionStatus {
             id: session.id,
+            name: session.name,
+            description: session.description,
+            archived: session.archived,
+            usage,
+            offset: {
+                let [x, y, z] = session.offset;
+                CaptureOffset { x, y, z }
+            },
+            source: session.source,
             kind: session.kind,
             light_count: session.light_count,
             debug_images: session.debug_images,
@@ -731,6 +1060,9 @@ impl Logic {
             physical_endpoints: self.endpoint_count,
             current_view: session.current_view,
             views,
+            outdated,
+            pictures,
+            recalculation,
         })
     }
 
@@ -797,6 +1129,7 @@ impl Logic {
         if let Some(reservation) = self.lights.take(id) {
             reservation.release().await;
             info!("Capture session {id} released the lights");
+            self.state.captures_changed();
         }
     }
 
@@ -805,6 +1138,40 @@ impl Logic {
             Ok(())
         } else {
             Err(inactive())
+        }
+    }
+
+    fn require_inactive(&self, id: &SessionId) -> Result<(), CaptureError> {
+        if self.lights.status(id).active {
+            Err(CaptureError::Conflict(
+                "the session holds the lights, release it first".into(),
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether anything but the archiving of a session can be changed now.
+    fn require_changeable(&self, id: &SessionId, session: &Session) -> Result<(), CaptureError> {
+        check_not_archived(session)?;
+        self.require_no_recalculation(id)
+    }
+
+    fn require_no_recalculation(&self, id: &SessionId) -> Result<(), CaptureError> {
+        if self.recalculations.is_running(id) {
+            return Err(CaptureError::Conflict(
+                "the session is being recalculated, wait for that or cancel it".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn require_unused(&self, id: &SessionId) -> Result<(), CaptureError> {
+        match self.points.source() {
+            Some(source) if source.session == id.as_str() => Err(CaptureError::Conflict(
+                "the session is in use: apply another one first".into(),
+            )),
+            _ => Ok(()),
         }
     }
 
@@ -948,7 +1315,57 @@ fn lights_error(error: ShowError) -> CaptureError {
     }
 }
 
+/// Positions are about 1 away from the middle. Far larger numbers would lose the digits of those.
+const MAX_OFFSET: f64 = 1000.0;
+
+fn valid_name(name: String) -> Result<String, CaptureError> {
+    let name = name.trim();
+    if !(1..=MAX_CAPTURE_NAME_LENGTH).contains(&name.chars().count()) {
+        return Err(CaptureError::InvalidInput(format!(
+            "the name must have from 1 to {MAX_CAPTURE_NAME_LENGTH} characters"
+        )));
+    }
+    if name.chars().any(char::is_control) {
+        return Err(CaptureError::InvalidInput(
+            "the name must not have line breaks or other control characters".into(),
+        ));
+    }
+    Ok(name.to_owned())
+}
+
+/// An empty description is none.
+fn valid_description(description: String) -> Result<Option<String>, CaptureError> {
+    let description = description.trim();
+    if description.chars().count() > MAX_CAPTURE_DESCRIPTION_LENGTH {
+        return Err(CaptureError::InvalidInput(format!(
+            "the description must not have more than {MAX_CAPTURE_DESCRIPTION_LENGTH} characters"
+        )));
+    }
+    Ok((!description.is_empty()).then(|| description.to_owned()))
+}
+
+fn check_not_archived(session: &Session) -> Result<(), CaptureError> {
+    if session.archived {
+        Err(CaptureError::Conflict(
+            "the session is archived: unarchive it first".into(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether a session has views, or could have.
+fn check_captured(session: &Session) -> Result<(), CaptureError> {
+    match session.source {
+        CaptureSource::Captured => Ok(()),
+        CaptureSource::Imported => Err(CaptureError::Conflict(
+            "the session is imported: it has positions, but no views".into(),
+        )),
+    }
+}
+
 fn check_view(session: &Session, view: CaptureView) -> Result<(), CaptureError> {
+    check_captured(session)?;
     if session.kind.views().contains(&view) {
         Ok(())
     } else {

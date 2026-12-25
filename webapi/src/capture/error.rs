@@ -2,7 +2,7 @@ use actix_web::http::StatusCode;
 use webapi_model::capture::{CaptureErrorDetail, CaptureView};
 
 use super::storage::StorageError;
-use crate::points::ReplaceError;
+use crate::points::{ReplaceError, StoreError};
 
 fn views_list(views: &[CaptureView]) -> String {
     views
@@ -50,7 +50,7 @@ pub enum CaptureError {
 }
 
 impl CaptureError {
-    /// The HTTP status to answer with. Errors from replacing points have their own.
+    /// The HTTP status to answer with.
     pub fn status(&self) -> StatusCode {
         match self {
             CaptureError::InvalidInput(_) => StatusCode::BAD_REQUEST,
@@ -62,7 +62,12 @@ impl CaptureError {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             CaptureError::LightsUnreachable(_) => StatusCode::SERVICE_UNAVAILABLE,
-            CaptureError::Internal(_) | CaptureError::Replace(_) => {
+            CaptureError::Replace(ReplaceError::LightsReserved) => StatusCode::CONFLICT,
+            CaptureError::Replace(ReplaceError::Store(StoreError::Invalid(_))) => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+            CaptureError::Internal(_)
+            | CaptureError::Replace(ReplaceError::Store(StoreError::Database(_))) => {
                 StatusCode::INTERNAL_SERVER_ERROR
             }
         }

@@ -11,6 +11,9 @@ services:
     volumes:
       - ../db.sqlite:/rustmas/db.sqlite:rw,z
       - ../Rustmas.yaml:/rustmas/Rustmas.yaml:z
+      # The points file of earlier versions, which is imported into the database once. Without this
+      # line an upgrade would lose the light positions. It can go after the first start. Docker
+      # creates an empty directory if there is no such file, which does no harm.
       - ../lights.csv:/rustmas/lights.csv:z
-      # capture sessions with their pictures, and backups of lights.csv
+      # capture sessions with their pictures
       - ../captures:/rustmas/captures:z

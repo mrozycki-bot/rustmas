@@ -5,7 +5,7 @@ use rustmas_animator::Controller;
 use tokio::sync::watch;
 use webapi_model::{
     Animation, Configuration, ParameterValue,
-    state::{Playing, PlayingValues, StateUpdate},
+    state::{Playing, PlayingValues, PointsInUse, StateUpdate},
 };
 
 type Values = HashMap<String, ParameterValue>;
@@ -25,6 +25,9 @@ pub struct State {
     animations: Vec<Animation>,
     event_generators_revision: u64,
     event_generators: Vec<Configuration>,
+    points_revision: u64,
+    points: PointsInUse,
+    captures_revision: u64,
 }
 
 impl State {
@@ -61,6 +64,8 @@ impl State {
             animations: changed(self.animations_revision).then(|| self.animations.clone()),
             event_generators: changed(self.event_generators_revision)
                 .then(|| self.event_generators.clone()),
+            points: changed(self.points_revision).then(|| self.points.clone()),
+            captures: changed(self.captures_revision).then_some(self.captures_revision),
         }
     }
 }
@@ -142,6 +147,21 @@ impl SharedState {
             state.animations = animations;
             state.animations_revision = revision;
         });
+    }
+
+    /// Other points are in use, which the list of captures shows too.
+    pub fn points_changed(&self, points: PointsInUse) {
+        self.change(|state, revision| {
+            state.points = points;
+            state.points_revision = revision;
+            state.captures_revision = revision;
+        });
+    }
+
+    /// The list of captures has changed, or what it says about one. Not for every picture of a
+    /// capture going on.
+    pub fn captures_changed(&self) {
+        self.change(|state, revision| state.captures_revision = revision);
     }
 
     /// Reads the parameters of the event generators again. Returns the revision.

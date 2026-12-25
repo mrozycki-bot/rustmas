@@ -1,10 +1,10 @@
-//! Types of the light capture API (`/capture/` and `/points/`). The protocol is described in
+//! Types of the light capture API (`/capture/`). The protocol is described in
 //! `webapi/CAPTURE_API.md`.
 //!
 //! Success bodies must not have a field called `error`, because [`crate::ApiResponse`] would take
 //! them for errors.
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +39,41 @@ impl CaptureKind {
         }
     }
 }
+
+/// Where the positions of a session come from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureSource {
+    /// Pictures.
+    #[default]
+    Captured,
+    /// The points file of an earlier version. There are no views, only positions.
+    Imported,
+}
+
+/// Whether the positions of a session are the active points, which are a copy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureUsage {
+    #[default]
+    Unused,
+    /// The active points were copied from the session, which has the same positions still.
+    InUse,
+    /// The session would give other positions now, if it were applied again.
+    InUseChanged,
+}
+
+impl CaptureUsage {
+    pub fn is_in_use(self) -> bool {
+        self != CaptureUsage::Unused
+    }
+}
+
+/// Longest name of a session, in characters.
+pub const MAX_CAPTURE_NAME_LENGTH: usize = 100;
+
+/// Longest description of a session, in characters.
+pub const MAX_CAPTURE_DESCRIPTION_LENGTH: usize = 2000;
 
 /// A side the lights are measured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -124,11 +159,65 @@ pub struct CreateCaptureSessionRequest {
     pub light_count: usize,
     #[serde(default)]
     pub debug_images: bool,
+    /// See [`CaptureDetailsRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+/// Changes the texts which are given: `Some(None)`, `null` in JSON, removes one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureDetailsRequest {
+    /// Up to [`MAX_CAPTURE_NAME_LENGTH`] characters, without line breaks. Needs not be unique.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    pub name: Option<Option<String>>,
+    /// Up to [`MAX_CAPTURE_DESCRIPTION_LENGTH`] characters.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "given"
+    )]
+    pub description: Option<Option<String>>,
+}
+
+/// Backends which don't tell whether there are pictures can't delete them.
+fn yes() -> bool {
+    true
+}
+
+/// Tells `null` from a field which is missing.
+fn given<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Option::deserialize(deserializer).map(Some)
+}
+
+/// What is subtracted from the positions of a session when they are read or applied.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct CaptureOffset {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaptureSessionStatus {
     pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub usage: CaptureUsage,
+    #[serde(default)]
+    pub offset: CaptureOffset,
+    #[serde(default)]
+    pub source: CaptureSource,
     pub kind: CaptureKind,
     pub light_count: usize,
     pub debug_images: bool,
@@ -147,6 +236,14 @@ pub struct CaptureSessionStatus {
     pub current_view: Option<CaptureView>,
     /// All views of the session.
     pub views: Vec<CaptureViewStatus>,
+    #[serde(default)]
+    pub outdated: CaptureOutdated,
+    /// Not for an imported session, or once its pictures have been deleted, unless a view has been
+    /// captured again since.
+    #[serde(default = "yes")]
+    pub pictures: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recalculation: Option<CaptureRecalculation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -171,6 +268,17 @@ pub struct CaptureAttemptStatus {
     pub skipped: usize,
     /// Lights whose detection has been rejected.
     pub rejected: usize,
+    /// Lights whose rejection was cleared by a recalculation, as they have been found somewhere else,
+    /// until they are rejected or restored.
+    #[serde(default)]
+    pub to_check: usize,
+    /// Whether a newer algorithm could find other lights in the pictures. Only for a completed
+    /// attempt.
+    #[serde(default)]
+    pub outdated: bool,
+    /// Whether the pictures are still there. Without them there is nothing to judge a detection by.
+    #[serde(default = "yes")]
+    pub pictures: bool,
     /// Why the stored measurements cannot be read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -202,19 +310,75 @@ pub enum CaptureSessionState {
 pub struct CaptureSessionSummary {
     pub id: String,
     pub state: CaptureSessionState,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub usage: CaptureUsage,
+    #[serde(default)]
+    pub source: CaptureSource,
     /// `null` for a damaged session, like the other optional fields.
     pub kind: Option<CaptureKind>,
     pub light_count: Option<usize>,
     pub created_at: Option<String>,
     /// Views with a completed attempt.
     pub completed_views: Vec<CaptureView>,
-    /// Whether every view of the session has a completed attempt.
+    /// Whether every view of the session has a completed attempt, or it is imported.
     pub complete: bool,
     /// Total size of the files of the session, in bytes.
     pub size_bytes: u64,
+    #[serde(default)]
+    pub outdated: CaptureOutdated,
+    /// Not for an imported session, or once its pictures have been deleted, unless a view has been
+    /// captured again since.
+    #[serde(default = "yes")]
+    pub pictures: bool,
+    /// Lights to check in all views, see [`CaptureAttemptStatus::to_check`].
+    #[serde(default)]
+    pub to_check: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recalculation: Option<CaptureRecalculation>,
     /// Why the session is damaged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+}
+
+/// What was made by an older algorithm than the current one, so that calculating it again could give
+/// something else.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureOutdated {
+    /// The detections of at least one completed view.
+    pub detections: bool,
+    /// The stored positions. Not if there are none yet, or if they will be computed again anyway.
+    pub positions: bool,
+}
+
+/// What to calculate again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureRecalculationSource {
+    /// The positions, from the detections. Done when the request is answered.
+    Detections,
+    /// The detections, from the pictures, and then the positions. Takes minutes, in the background.
+    Pictures,
+}
+
+/// How finding the lights again in the pictures of a session is getting on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CaptureRecalculation {
+    /// Counts pairs of pictures.
+    Running { done: usize, total: usize },
+    /// Nothing has changed. Forgotten when the next one starts, or the backend.
+    Failed { reason: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureRecalculateRequest {
+    pub from: CaptureRecalculationSource,
 }
 
 /// The answer to starting and syncing a view, and to every upload, skip and retake.
@@ -274,6 +438,9 @@ pub struct CaptureLightDetection {
     pub detected: bool,
     pub skipped: bool,
     pub rejected: bool,
+    /// See [`CaptureAttemptStatus::to_check`].
+    #[serde(default)]
+    pub to_check: bool,
 }
 
 /// Lights whose detections are to be rejected or restored.
@@ -304,6 +471,17 @@ pub struct CaptureResult {
     /// Which axes have the trunk at 0, because it is marked in a view.
     #[serde(default)]
     pub trunk: CaptureTrunkAxes,
+    #[serde(default)]
+    pub versions: CaptureVersions,
+}
+
+/// The versions of the algorithms a result comes from. `null` if unknown, which means older than
+/// every known version.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureVersions {
+    pub positions: Option<u32>,
+    /// Of every view.
+    pub detections: BTreeMap<CaptureView, Option<u32>>,
 }
 
 /// The axes which are centered on the trunk. The others are centered on the outermost lights.
@@ -315,21 +493,11 @@ pub struct CaptureTrunkAxes {
     pub z: bool,
 }
 
-/// Subtracted from every active point.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct CenterPointsRequest {
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
-}
-
 /// The answer to replacing the active points.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReplacePointsResponse {
     /// Number of active points now.
     pub point_count: usize,
-    /// Where the previous points file has been copied to, as a path on the backend.
-    pub backup: String,
     /// What happened to the running animation.
     pub animation: AnimationReload,
 }

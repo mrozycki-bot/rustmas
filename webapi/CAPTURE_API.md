@@ -155,6 +155,11 @@ Endpoints
 | `POST /capture/sessions/{id}/activate/` | [Take the lights](#activate-release-delete) |
 | `POST /capture/sessions/{id}/release/` | [Give the lights back](#activate-release-delete) |
 | `POST /capture/sessions/{id}/delete/` | [Delete the session](#activate-release-delete) |
+| `POST /capture/sessions/{id}/details/` | [Name and describe the session](#name-and-description) |
+| `POST /capture/sessions/{id}/archive/` | [Archive the session](#archiving) |
+| `POST /capture/sessions/{id}/unarchive/` | [Take it back](#archiving) |
+| `POST /capture/sessions/{id}/offset/` | [Move the positions](#offset) |
+| `POST /capture/sessions/{id}/pictures/delete/` | [Delete the pictures](#deleting-the-pictures) |
 | `POST /capture/sessions/{id}/views/{view}/aim/` | [All lights on](#aim) |
 | `POST /capture/sessions/{id}/views/{view}/start/` | [Start or redo a view](#start-and-sync) |
 | `POST /capture/sessions/{id}/views/{view}/sync/` | [Set the lights again](#start-and-sync) |
@@ -176,8 +181,9 @@ Endpoints
 | `GET /capture/sessions/{id}/views/{view}/csv/` | [Measurements as CSV](#reviewing-detections) |
 | `GET /capture/sessions/{id}/result/` | [Positions as JSON](#results) |
 | `GET /capture/sessions/{id}/result/csv/` | [Positions as CSV](#results) |
+| `POST /capture/sessions/{id}/recalculate/` | [Use the current algorithms](#recalculating) |
+| `POST /capture/sessions/{id}/recalculate/cancel/` | [Stop finding the lights again](#recalculating) |
 | `POST /capture/sessions/{id}/apply/` | [Make them the active ones](#apply) |
-| `POST /points/center/` | [Centre the active points](#centering) |
 
 `{view}` is `front`, `right`, `back` or `left`. A `2d` session only has `front`.
 
@@ -193,6 +199,7 @@ curl -X POST $SERVER/capture/sessions/ \
 * `light_count`: from 1 to 21845. It can differ from the number of active points.
 * `debug_images` (optional, default `false`): also keep the intermediate pictures of every
   detection. This needs much more disk space.
+* `name` (optional): see [Name and description](#name-and-description).
 
 The new session is active. The response is its [status](#session-status); keep the `id`.
 Answers 409 if another session is active.
@@ -206,6 +213,12 @@ curl $SERVER/capture/sessions/$ID/
 ```json
 {
   "id": "20261204-183012-417",
+  "name": "Living room 2026",
+  "description": null,
+  "archived": false,
+  "usage": "unused",
+  "offset": {"x": 0.0, "y": 0.0, "z": 0.0},
+  "source": "captured",
   "kind": "3d",
   "light_count": 500,
   "debug_images": false,
@@ -217,20 +230,27 @@ curl $SERVER/capture/sessions/$ID/
   "views": [
     {
       "view": "front",
-      "latest": {"attempt": 1, "step": {"type": "complete"}, "detected": 471, "skipped": 0, "rejected": 2},
-      "completed": {"attempt": 1, "step": {"type": "complete"}, "detected": 471, "skipped": 0, "rejected": 2}
+      "latest": {"attempt": 1, "step": {"type": "complete"}, "detected": 471, "skipped": 0, "rejected": 2, "to_check": 0, "outdated": false, "pictures": true},
+      "completed": {"attempt": 1, "step": {"type": "complete"}, "detected": 471, "skipped": 0, "rejected": 2, "to_check": 0, "outdated": false, "pictures": true}
     },
     {
       "view": "right",
-      "latest": {"attempt": 1, "step": {"type": "light", "index": 17, "picture": "off"}, "detected": 16, "skipped": 0, "rejected": 0},
+      "latest": {"attempt": 1, "step": {"type": "light", "index": 17, "picture": "off"}, "detected": 16, "skipped": 0, "rejected": 0, "to_check": 0, "outdated": false, "pictures": true},
       "completed": null
     },
     {"view": "back", "latest": null, "completed": null},
     {"view": "left", "latest": null, "completed": null}
-  ]
+  ],
+  "outdated": {"detections": false, "positions": false},
+  "pictures": true
 }
 ```
 
+* `name` and `description` are `null` without one, see
+  [Name and description](#name-and-description).
+* `usage` tells whether the active points were copied from this session: `unused`, `in_use`, or
+  `in_use_changed` if applying it again would give others, because a detection was rejected, the trunk
+  marked, the offset set, a view redone or the positions recalculated since.
 * `current_view` is `null` until a view has been started. The expected step is `latest.step` of the
   entry in `views` whose `view` equals `current_view`.
 * `light_error` is present if setting the lights failed.
@@ -239,6 +259,11 @@ curl $SERVER/capture/sessions/$ID/
 * `detected` counts the lights found with a confidence above 0.3, rejected ones included. Show it
   to the user: a result can be computed from as few as two detections per view, so a very low
   number usually means that something went wrong (for example the lights didn't light up).
+* `outdated` tells what was made by an older algorithm than the current one: the detections of at
+  least one completed view, and the stored positions, see [Recalculating](#recalculating).
+  `outdated` of an attempt is about its detections, and only `true` for a completed one.
+* `pictures` is `false` for an imported session and after [deleting](#deleting-the-pictures) them,
+  until a view is captured again. That of an attempt is about its own pictures.
 * If the stored measurements of an attempt cannot be read, its `detected` is `null` and `problem`
   says why.
 
@@ -254,12 +279,20 @@ curl $SERVER/capture/sessions/
     {
       "id": "20261204-183012-417",
       "state": "active",
+      "name": "Living room 2026",
+      "description": null,
+      "archived": false,
+      "usage": "unused",
+      "source": "captured",
       "kind": "3d",
       "light_count": 500,
       "created_at": "2026-12-04T18:30:12Z",
       "completed_views": ["front"],
       "complete": false,
-      "size_bytes": 612345678
+      "size_bytes": 612345678,
+      "outdated": {"detections": false, "positions": false},
+      "pictures": true,
+      "to_check": 0
     }
   ]
 }
@@ -269,6 +302,11 @@ Oldest first. `state` is `active`, `inactive` or `damaged`. The stored data of a
 cannot be read (`problem` says why, the other optional fields are `null`): it can only be released
 and deleted. If the reason is that its files cannot be accessed at all (permissions, a failing
 disk), deleting fails too, with 500. `complete` means that every view has a completed attempt.
+`source` is `captured`, or `imported` for one [without views](#imported-sessions), which is always
+`complete`.
+`name`, `description`, `archived`, `usage`, `outdated` and `pictures` are as in the status. Archived sessions are
+listed like others; clients hide them. `size_bytes` is kept in memory until the backend changes the
+session, so files which something else changes may go unnoticed.
 
 ### Activate, release, delete
 
@@ -283,7 +321,8 @@ curl -X POST -d '' $SERVER/capture/sessions/$ID/delete/
 * `release` gives the lights back to the animation. Releasing a session which doesn't hold them
   does nothing. The response is `null`.
 * `delete` releases the lights if needed and removes the session with all its pictures. The
-  response is `null`. There is no undo.
+  response is `null`. There is no undo. Answers 409 while the session is [in use](#session-status):
+  apply another one first.
 
 If the files of a session cannot be accessed, its requests answer 500 and an active session keeps
 the lights until the idle timeout; `release` still works. Only a session which is gone answers 404
@@ -292,6 +331,54 @@ the lights until the idle timeout; `release` still works. Only a session which i
 A session also has to be activated again after the idle timeout or a restart of the backend.
 **Every request about a session restarts its idle timeout**, reading its status too. Listing the
 sessions doesn't.
+
+### Name and description
+
+```sh
+curl -X POST $SERVER/capture/sessions/$ID/details/ \
+  -H 'Content-Type: application/json' \
+  -d '{"name": "Living room 2026", "description": "Before moving the tree"}'
+```
+
+Both are optional: one which isn't given stays, and `null` removes one. They are trimmed. A name has
+from 1 to 100 characters, no line breaks or other control characters, and needs not be unique. A
+description has up to 2000 characters. The response is the session status.
+
+### Archiving
+
+`archive` puts a session away: nothing of it is removed, but until `unarchive` every change of it is
+answered with 409, and so are `activate` and `apply`. It can still be read and deleted. Both answer
+with the session status and can be repeated.
+
+`archive` answers 409 while the session is in use or holds the lights.
+
+### Offset
+
+```sh
+curl -X POST $SERVER/capture/sessions/$ID/offset/ \
+  -H 'Content-Type: application/json' -d '{"x": 0.05, "y": 0, "z": -0.1}'
+```
+
+The offset is subtracted from the positions when the [result](#results) is read or applied, for example
+to center them by hand: give the coordinates which are to become 0. It replaces the previous one and is
+always about the computed positions, so it can be repeated safely, and zeros take it back. Lights without
+a position stay at `(-1, -1, -1)`. All three numbers are needed, from -1000 to 1000. The response is the
+session status. The active points don't change until the session is applied.
+
+### Deleting the pictures
+
+```sh
+curl -X POST -d '' $SERVER/capture/sessions/$ID/pictures/delete/
+```
+
+Removes all pictures of the session, which take nearly all of its space, and keeps the rest: the
+positions, the measurements, the rejected detections, the marks of the trunk, the name. Detections can
+still be rejected and restored, but there is nothing to judge them by, and the lights can't be looked
+for again. There is no undo. A view can be captured again afterwards, and then has pictures. An
+unfinished attempt at redoing a view is removed. The response is the session status.
+
+Answers 422 unless every view has a completed attempt, and 409 while the session holds the lights, is
+archived or is imported. It can be repeated.
 
 ### Aim
 
@@ -374,7 +461,8 @@ if the lights couldn't be set.
 
 ### Saved pictures
 
-`GET` on the paths of the uploads returns the pictures of the **latest** attempt of a view:
+`GET` on the paths of the uploads returns the pictures of the **latest** attempt of a view. The marks
+are drawn when asked for, from the current detections:
 
 * `lights/{index}/off/`, `lights/{index}/on/`: as uploaded.
 * `lights/{index}/marked/`: the on picture with a ring around the detection, green if the light
@@ -388,9 +476,13 @@ if the lights couldn't be set.
 can cause. While a view is being redone, these are the pictures of the new attempt: compare
 `latest.attempt` and `completed.attempt` in the status.
 
-The pictures of a light (`off`, `on`, `marked` and `debug`) take an optional `?attempt=`, which
+404 also once the pictures have been [deleted](#deleting-the-pictures), and for a marked picture of a
+skipped light.
+
+All of them, and `reference/raw/`, take an optional `?attempt=`, which
 may name the latest attempt or the latest completed one, so that a client reviewing detections
-gets the pictures they belong to even while the view is being redone. Any other attempt gives 409.
+gets the pictures they belong to even while the view is being redone. Any other attempt gives 409. With `?attempt=` a picture never
+changes, so browsers may cache it for a day, except for the ones with marks.
 
 Reviewing detections
 --------------------
@@ -402,7 +494,7 @@ computed: its position comes from the other views, or is interpolated from its n
 
 Rejecting only changes which measurements are used. The pictures, the measurements and the view CSV
 stay as they are. It needs no active session, never touches the lights, and works while another
-session is active. Results are computed on request, so a change shows at once; points which have
+session is active. The next result takes a change into account; points which have
 been applied stay as they are until `apply` is called again. Redoing a view starts without
 rejections.
 
@@ -418,9 +510,9 @@ curl $SERVER/capture/sessions/$ID/views/front/detections/
   "width": 1920,
   "height": 1080,
   "detections": [
-    {"index": 0, "x": 812, "y": 433, "confidence": 0.84, "detected": true, "skipped": false, "rejected": false},
-    {"index": 1, "x": 1790, "y": 21, "confidence": 0.41, "detected": true, "skipped": false, "rejected": false},
-    {"index": 2, "x": 0, "y": 0, "confidence": 0.0, "detected": false, "skipped": true, "rejected": false}
+    {"index": 0, "x": 812, "y": 433, "confidence": 0.84, "detected": true, "skipped": false, "rejected": false, "to_check": false},
+    {"index": 1, "x": 1790, "y": 21, "confidence": 0.41, "detected": true, "skipped": false, "rejected": false, "to_check": false},
+    {"index": 2, "x": 0, "y": 0, "confidence": 0.0, "detected": false, "skipped": true, "rejected": false, "to_check": false}
   ]
 }
 ```
@@ -500,10 +592,21 @@ curl -o lights.csv $SERVER/capture/sessions/$ID/result/csv/
 ```
 
 ```json
-{"points": [[0.12, -0.98, 0.43], [0.1, -0.87, 0.51]], "trunk": {"x": true, "z": false}}
+{
+  "points": [[0.12, -0.98, 0.43], [0.1, -0.87, 0.51]],
+  "trunk": {"x": true, "z": false},
+  "versions": {"positions": 1, "detections": {"front": 1, "right": 1, "back": 1, "left": null}}
+}
 ```
 
-`trunk` tells which axes are centered on the [marked trunk](#marking-the-trunk).
+`trunk` tells which axes are centered on the [marked trunk](#marking-the-trunk). `versions` are those
+of the algorithms which computed the positions and found the lights of every view, `null` if they are
+older than the first numbered version.
+
+The positions are stored. They are computed when they are read for the first time, and again when they
+are read after something they depend on has changed: a view has been completed, a detection rejected or
+restored, or the trunk marked. A newer algorithm alone changes nothing, see
+[Recalculating](#recalculating). A light without a position is at `(-1, -1, -1)`.
 
 The position of every light, computed from the latest completed attempt of every view, with
 rejected detections left out. Detections which don't fit the other lights or the other views are
@@ -526,6 +629,65 @@ are missing, the error object also includes a machine-readable `code` and the mi
 {"error": "missing completed views: right, back, left", "code": "missing_views", "views": ["right", "back", "left"]}
 ```
 
+### Recalculating
+
+An update of the backend can bring better algorithms. `outdated` in the status and in the list tells
+whether a session was made by older ones: `detections` by an older way to find the lights, `positions`
+by an older computation. Use the current ones:
+
+```sh
+curl -X POST $SERVER/capture/sessions/$ID/recalculate/ \
+  -H 'Content-Type: application/json' -d '{"from": "detections"}'
+```
+
+* `"detections"` computes the positions from the measurements of the views as they are, with the current
+  rejections and trunk marks. The answer is the session status, once the positions are stored.
+  Changing anything the positions depend on also brings them to the latest version.
+* `"pictures"` finds the lights again in the off and on pictures of every view, then computes the
+  positions. That takes minutes, so it goes on in the background, and the answer is the session status
+  when it has started.
+
+The active points stay as they are until `apply`. Answers 409 if the session holds the lights, is
+archived or imported, 422 unless every view has a completed attempt.
+
+For `"pictures"` the status and the list have `recalculation` while it is running, which counts pairs of
+pictures, or after it has failed. It is absent otherwise:
+
+```json
+{"state": "running", "done": 812, "total": 2000}
+{"state": "failed", "reason": "the on picture of light 5 in the left view cannot be used: …"}
+```
+
+* Only one runs at a time. Starting another one, for any session, gives 409, and so it does for a session
+  whose pictures have all been deleted.
+* Meanwhile the session can be read, but every change of it and `apply` give 409, except for `delete`,
+  which stops it first.
+* All views change together at the end. If a picture can't be read, it fails, and nothing changes. The
+  failure is told until the next one starts, or until the backend is restarted. A restart also ends one
+  which is running: nothing has changed then, and it has to be started again.
+* Views without pictures keep their measurements, skipped lights stay skipped, marks of the trunk stay.
+* A capture which is going on takes turns with it, and waits for one pair of pictures at most.
+* Clients of [`/state/`](STATE_API.md) are told when it starts and ends, but not about its progress:
+  poll the list or the status for that.
+
+```sh
+curl -X POST -d '' $SERVER/capture/sessions/$ID/recalculate/cancel/
+```
+
+stops it, and answers with the status when it has ended. If none is running, that is no error. If it was
+just about to finish, it may have done so.
+
+What happens to a rejected detection depends on where the light is found now:
+
+| Found | Rejected | To check |
+|---|---|---|
+| within 1 % of the longer side of the picture | still | no |
+| somewhere else | not anymore | yes |
+| not at all | not anymore | no |
+
+`to_check` is in the detections for every light, and counted for every attempt and in the list.
+[Rejecting or restoring](#reviewing-detections) the light clears it.
+
 ### Apply
 
 ```sh
@@ -535,15 +697,15 @@ curl -X POST -d '' $SERVER/capture/sessions/$ID/apply/
 ```json
 {
   "point_count": 500,
-  "backup": "captures/backups/lights-20261204-190501-003.csv",
   "animation": {"state": "reloaded", "animation_id": "io.rustmas.classic"}
 }
 ```
 
-Computes the result and makes it the active points: the session releases the lights if it holds
-them, the previous points file is copied to the backup directory, the file is replaced and the
+Makes the [result](#results) the active points: the session releases the lights if it holds
+them, a copy of the positions is stored in the database, and the
 running animation is started again with the new points and its current parameter values. No
-restart is needed. A visualizer in a browser needs a page reload to show the new positions.
+restart is needed. Clients of
+[`/state/`](STATE_API.md) are told, so open browsers show the new positions by themselves.
 
 `animation.state` is one of
 
@@ -552,29 +714,11 @@ restart is needed. A visualizer in a browser needs a page reload to show the new
 * `turned_off`: the animation couldn't be started with the new points, `reason` says why.
 
 409 if another session is active. 422 if the result can't be computed, in which case nothing
-changes. 500 if the files can't be written: the backend keeps using the active points, but the
-session may already have released the lights. If writing the points file itself failed, the message
-says whether the file is unchanged, has been restored or could not be restored, and where the
-backup of its previous content is.
+changes. 500 if the points can't be stored: the backend keeps using the previous ones, but the
+session may already have released the lights.
 
-Applying twice does no harm (except for another backup).
-
-### Centering
-
-```sh
-curl -X POST $SERVER/points/center/ \
-  -H 'Content-Type: application/json' -d '{"x": 0.05, "y": 0.0, "z": -0.1}'
-```
-
-Subtracts `(x, y, z)` from every **active** point, with a backup and a reload like `apply`, and the
-same response. All three numbers are required. 409 while a session is active. A 500 is as for
-`apply`.
-
-To center a capture on the trunk, [mark it](#marking-the-trunk) instead: `apply` replaces points
-which were centered here.
-
-**It isn't safe to repeat blindly**: every call moves the points again. After a lost response, read
-`GET /visualizer/points/` to see whether it has happened.
+The active points are a **copy**. Changing or deleting the session later doesn't change them, until it
+is applied again. Applying twice does no harm.
 
 Errors
 ------
@@ -583,7 +727,7 @@ Errors
 |---|---|
 | 400 | Invalid input: bad JSON or query, a light index beyond the light count, a view the session doesn't have, a light count out of range, an upload which arrived incomplete. |
 | 404 | No such session, picture or endpoint. |
-| 409 | The request doesn't fit the state: wrong step, view, light or attempt; session not active; lights not ready; another session active; the lights are reserved; another request changed the lights while this one was waiting for them; `reject` or `restore` for another attempt than the latest completed one. |
+| 409 | The request doesn't fit the state: wrong step, view, light or attempt; session not active; lights not ready; another session active; the lights are reserved; another request changed the lights while this one was waiting for them; `reject` or `restore` for another attempt than the latest completed one; views of an imported session; a change of an archived session; archiving or deleting the one in use. |
 | 413 | The body is larger than 15 MB. (A reverse proxy can have a lower limit.) |
 | 415 | The upload is neither JPEG nor PNG. |
 | 422 | A picture which cannot be decoded, is larger than 4096 pixels on a side or differs in size from the attempt; a missing view; too few detections; damaged data stored on the backend. |
@@ -598,7 +742,7 @@ Writing a client
 
 * **Use generous timeouts**, at least 20 seconds. Setting the lights can take up to 11 seconds while
   the backend retries an unreachable light controller, and a request may wait for an earlier one.
-  The reference upload (which waits for the disk), `apply` and `center` (which load the animation)
+  The reference upload (which waits for the disk) and `apply` (which loads the animation)
   can take longer on a Raspberry Pi: allow a minute or more.
 * **After a 409, or after a lost response**, read the session status and continue from there. Never
   resend an old picture without checking the step.
@@ -664,25 +808,40 @@ capture:
 
 ```
 captures/
-  backups/lights-<timestamp>.csv       previous points files, from apply and center
   sessions/<id>/session.json
+  sessions/<id>/positions.json         the computed positions
   sessions/<id>/<view>/attempt-<n>/
-    img/off/000.jpg  img/on/000.jpg  img/marked/000.jpg  debug/000/<stage>.jpg
-    reference_raw.jpg  reference.jpg  <view>.csv
+    img/off/000.jpg  img/on/000.jpg  debug/000/<stage>.jpg
+    reference_raw.jpg  <view>.csv
+    debug-<n>/  <view>-<n>.csv         after finding the lights again
 ```
 
 Uploaded pictures keep their format (`.jpg` or `.png`). Nothing is removed except by deleting a
-session, so watch the disk space; the session list shows the size of each. Backups are never removed
-either. To go back to earlier positions, copy a backup over the points file and restart the backend.
+session or its pictures, so watch the disk space; the session list shows the size of each.
 
-The backend normally replaces the points file by renaming a new file over it. Where that isn't
-possible although the file may be writable (a single file mounted into a container, or a directory
-which can't be changed), it overwrites the file in place. Other failures, such as a full disk, are
-reported and leave the file alone. A power loss or a crash during an overwrite in place can leave the
-points file incomplete, or a mix of old and new content which may even load and give wrong
-positions. The backup is then the good copy: the log names it before the overwrite starts.
+The active points are not here but in the database, in the table `applied_points`: the lights work
+without the captures, which may be on another drive. The newest row is used, or the example layout if
+there is none. To go back to earlier positions, apply their session again, or if it is gone, stop the
+backend and delete the newest row:
 
-`session.json`, the view CSV files and the backups are on disk when the request which writes them is
+```sh
+sqlite3 db.sqlite 'DELETE FROM applied_points WHERE id = (SELECT MAX(id) FROM applied_points)'
+```
+
+### Imported sessions
+
+Earlier versions kept the active points in a file, `controller.points_path` in the configuration. If
+that is configured and no points have been stored yet, the backend imports the file when it starts:
+it becomes a session with `"source": "imported"`, and its points the active ones. After that the
+setting is ignored and can be removed. The file is never changed. If it is missing, the example layout
+is used and the file looked for again at the next start; if it can't be read, the backend doesn't
+start.
+
+An imported session has positions but no views. Its result can be read and applied. `activate`,
+`recalculate` and everything about views answer 409.
+
+`session.json`, `positions.json` and the view CSV files are on disk when the request which writes them is
 answered. The pictures of a view are synced together when it is completed. A power loss during a
 view can therefore leave some of its pictures empty (the measurements are kept): they are reported
-as damaged.
+as damaged. `positions.json` notes which state of the session it belongs to: if it is missing, damaged or
+of an earlier state, the positions are computed again.

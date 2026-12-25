@@ -10,6 +10,7 @@ webapi-model.workspace = true
 
 # What touches the browser is only built for WebAssembly, so that the rest is tested on the host.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+rustmas-capture-review.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 yew = { version = "0.21", features = ["csr"] }

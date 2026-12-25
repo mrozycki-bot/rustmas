@@ -1,10 +1,12 @@
 //! The capture protocol: sessions, steps and the lights.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use image::ImageFormat;
 use lightfx::Color;
 use rustmas_animator::{Controller, light_client::combined::CombinedLightClient};
+use rustmas_light_detection::{DETECTION_VERSION, POSITIONS_VERSION};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -190,7 +192,7 @@ async fn a_full_3d_session() {
             detection,
             &json!({
                 "index": index, "x": row.inner.0, "y": row.inner.1, "confidence": row.confidence,
-                "detected": true, "skipped": false, "rejected": false,
+                "detected": true, "skipped": false, "rejected": false, "to_check": false
             })
         );
     }
@@ -210,7 +212,14 @@ async fn a_full_3d_session() {
     let points = backend.read(&format!("{base}/result/")).await;
     let parsed = rustmas_light_detection::read_coordinates(result.as_slice()).unwrap();
     let trunk = json!({ "x": false, "z": false });
-    assert_eq!(points, json!({ "points": parsed, "trunk": trunk }));
+    let versions = json!({
+        "positions": POSITIONS_VERSION,
+        "detections": VIEWS.map(|view| (view, DETECTION_VERSION)).into_iter().collect::<BTreeMap<_, _>>(),
+    });
+    assert_eq!(
+        points,
+        json!({ "points": parsed, "trunk": trunk, "versions": versions })
+    );
     assert_eq!(parsed.len(), TREE_LIGHTS);
 
     let list = backend.read("/capture/sessions/").await;
@@ -1417,7 +1426,7 @@ async fn the_idle_timeout_starts_again_when_a_long_request_ends() {
         .with_observer(Observer::default())
         .build_combined();
     let controller = Controller::without_event_generators(lights, 1);
-    let sessions = ActiveSession::new(Duration::from_secs(10));
+    let sessions = ActiveSession::new(Duration::from_secs(10), Default::default());
     let session = SessionId::parse("1").unwrap();
     sessions.activate(session.clone(), controller.reserve_lights().await.unwrap());
 
@@ -1460,12 +1469,6 @@ async fn only_one_session_is_active() {
     assert!(message.contains(&second), "{message}");
     assert_error(backend.post(&format!("{first_base}/activate/")).await, 409);
     assert_error(backend.post(&format!("{first_base}/apply/")).await, 409);
-    assert_error(
-        backend
-            .post_json("/points/center/", json!({ "x": 0, "y": 0, "z": 0 }))
-            .await,
-        409,
-    );
     assert_error(backend.post("/animations/turn_off/").await, 409);
     assert_error(
         backend.post_json("/params/", json!({ "values": {} })).await,

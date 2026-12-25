@@ -10,6 +10,7 @@ edition = "2024"
 version = "0.1.0"
 
 [workspace.dependencies]
+rustmas-capture-review = { path = "../capture-review" }
 rustmas-capture-driver = { path = "../capture-driver", default-features = false }
 rustmas-webapi-client = { path = "../webapi-client", features = ["capture"] }
 webapi-model = { path = "../webapi-model" }

@@ -305,9 +305,9 @@ async fn empty_pictures_are_damaged() {
     for (file, path) in [
         ("img/off/000.png", "lights/0/off/"),
         ("img/on/000.png", "lights/0/on/"),
-        ("img/marked/000.jpg", "lights/0/marked/"),
+        ("img/on/000.png", "lights/0/marked/"),
         ("reference_raw.png", "reference/raw/"),
-        ("reference.jpg", "reference/"),
+        ("reference_raw.png", "reference/"),
     ] {
         // As a power loss can leave a file.
         assert!(attempt.join(file).exists(), "{file}");
@@ -521,6 +521,8 @@ async fn damaged_view_files_are_noticed() {
     let content = fs::read(&path).unwrap();
     let result = backend.result_csv(&session).await;
     let lines: Vec<&[u8]> = content.split_inclusive(|&b| b == b'\n').collect();
+    // Otherwise the stored positions are the result, whatever happens to the measurements.
+    fs::remove_file(dir.session(&session).join("positions.json")).unwrap();
 
     let damages: [Option<Vec<u8>>; 7] = [
         None,
@@ -571,7 +573,7 @@ async fn damaged_view_files_are_noticed() {
             .read(&format!("{base}/views/front/detections/"))
             .await;
     }
-    assert!(dir.backups().is_empty());
+    assert_eq!(*backend.points.current(), ORIGINAL_POINTS);
 
     fs::write(&path, &content).unwrap();
     assert_eq!(backend.result_csv(&session).await, result);
@@ -581,7 +583,13 @@ async fn damaged_view_files_are_noticed() {
 async fn a_failed_write_leaves_the_step_to_be_done_again() {
     let dir = TestDir::new();
     let backend = Backend::start(&dir).await;
-    let session = backend.create("2d", 2).await;
+    // With debug images, which are written after the picture of a light.
+    let request = json!({ "kind": "2d", "light_count": 2, "debug_images": true });
+    let status = ok(
+        "create",
+        backend.post_json("/capture/sessions/", request).await,
+    );
+    let session = status["id"].as_str().unwrap().to_owned();
     backend.start_view(&session, "front").await;
     let attempt = dir.session(&session).join("front/attempt-1");
     // A file where a directory has to be makes writing fail, whoever runs the tests.
@@ -614,8 +622,8 @@ async fn a_failed_write_leaves_the_step_to_be_done_again() {
             .await,
     );
 
-    // The last file of the on step.
-    let blocker = block("img/marked");
+    // After the picture itself has been written.
+    let blocker = block("debug");
     assert_error(
         backend
             .upload_light(&session, "front", 0, "on", png(None))
@@ -623,6 +631,7 @@ async fn a_failed_write_leaves_the_step_to_be_done_again() {
         500,
     );
     assert_eq!(step().await, light(0, "on"));
+    assert!(attempt.join("img/on/000.png").exists());
     fs::remove_file(blocker).unwrap();
     // The upload can be repeated in another format.
     ok(
@@ -721,16 +730,5 @@ async fn an_unusable_capture_directory_is_reported() {
     // The lights stay with the animation.
     assert!(!backend.lights_reserved().await);
     assert_error(backend.get("/capture/sessions/").await, 500);
-    // Nor can the points be changed without a backup.
-    let message = assert_error(
-        backend
-            .post_json("/points/center/", json!({ "x": 1, "y": 1, "z": 1 }))
-            .await,
-        500,
-    );
-    assert!(message.contains("back up"), "{message}");
-    assert_eq!(
-        fs::read_to_string(dir.points_file()).unwrap(),
-        ORIGINAL_POINTS
-    );
+    assert_eq!(*backend.points.current(), ORIGINAL_POINTS);
 }

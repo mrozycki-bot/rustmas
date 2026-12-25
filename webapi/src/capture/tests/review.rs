@@ -266,7 +266,7 @@ async fn rejecting_too_many_lights_fails_the_result_only() {
     }
     let message = assert_error(backend.get(&format!("{base}/result/")).await, 422);
     assert!(message.contains("3D position"), "{message}");
-    assert!(dir.backups().is_empty());
+    assert_eq!(*backend.points.current(), ORIGINAL_POINTS);
 }
 
 #[actix_web::test]

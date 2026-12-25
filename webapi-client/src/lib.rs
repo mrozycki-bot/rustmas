@@ -124,7 +124,7 @@ impl RustmasApiClient {
         self.websocket_url("visualizer/frames/")
     }
 
-    #[cfg(feature = "visualizer")]
+    /// The positions of the points in use.
     pub async fn get_points(&self) -> Result<Vec<(f32, f32, f32)>> {
         Ok(self
             .get::<GetPointsResponse>("visualizer/points/")

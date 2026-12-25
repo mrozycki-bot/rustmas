@@ -28,6 +28,16 @@ impl Notifier {
         self.0.emit(Notice::Info(text.into()));
     }
 
+    /// Reports what stays until dismissed.
+    pub fn error(&self, text: impl Into<String>) {
+        self.0.emit(Notice::Error(text.into()));
+    }
+
+    /// Reports that something was refused because a capture session holds the lights.
+    pub fn reserved(&self, refused: impl Into<String>) {
+        self.0.emit(Notice::Reserved(refused.into()));
+    }
+
     /// Reports a failed request: `action` says what was tried ("Couldn't save the parameters").
     pub fn failure(&self, action: &str, error: &GatewayError) {
         log::error!("{action}: {error}");

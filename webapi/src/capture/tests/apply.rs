@@ -1,10 +1,11 @@
-//! Replacing the active points: applying a result and centering.
+//! Replacing the points in use by applying a result.
 
-use std::{fs, path::Path};
+use std::fs;
 
 use animation_wrapper::wrap::wrap_plugin;
-use rustmas_light_detection::read_coordinates;
+use rustmas_light_detection::{POSITIONS_VERSION, read_coordinates};
 use serde_json::{Value, json};
+use sqlx::Row;
 
 use super::harness::*;
 
@@ -56,8 +57,11 @@ fn animated_lights(backend: &Backend) -> usize {
         .count()
 }
 
-fn points_in(path: &Path) -> Vec<(f64, f64, f64)> {
-    read_coordinates(fs::read(path).unwrap().as_slice()).unwrap()
+/// Number of rows in the table of the points.
+async fn stored(backend: &Backend) -> i64 {
+    let query = sqlx::query("SELECT COUNT(*) FROM applied_points;");
+    let row = query.fetch_one(&mut *backend.db.lock().await).await;
+    row.unwrap().get(0)
 }
 
 async fn visualizer_points(backend: &Backend) -> Vec<(f32, f32, f32)> {
@@ -98,12 +102,15 @@ async fn applying_replaces_the_points_and_reloads_the_animation() {
         applied["animation"],
         json!({ "state": "reloaded", "animation_id": PLUGIN_ID })
     );
-    let backups = dir.backups();
-    assert_eq!(backups.len(), 1);
-    assert_eq!(applied["backup"], backups[0].to_str().unwrap());
-    assert_eq!(fs::read_to_string(&backups[0]).unwrap(), ORIGINAL_POINTS);
-    assert_eq!(fs::read(dir.points_file()).unwrap(), result);
-    let points = points_in(&dir.points_file());
+    assert!(applied.get("backup").is_none());
+    let points = read_coordinates(result.as_slice()).unwrap();
+    assert_eq!(*backend.points.current(), points[..]);
+    let source = backend.points.source().unwrap();
+    assert_eq!(source.session, session);
+    assert_eq!(source.inputs_revision, 4);
+    assert_eq!(source.positions_version, Some(POSITIONS_VERSION));
+    // After the original points, which are kept.
+    assert_eq!(stored(&backend).await, 2);
     assert_eq!(visualizer_points(&backend).await, as_f32(&points));
     assert_eq!(backend.controller.lock().await.point_count(), TREE_LIGHTS);
     // The session has given up the lights, and the animation runs on the new points.
@@ -112,15 +119,18 @@ async fn applying_replaces_the_points_and_reloads_the_animation() {
     eventually(|| async { animated_lights(&backend) == TREE_LIGHTS }).await;
     assert_eq!(level(&backend).await, 7.0);
 
-    // Again, without holding the lights: another backup, and the same points.
+    // Again, without holding the lights: the same points.
     backend.act(&format!("{base}/apply/")).await;
-    assert_eq!(dir.backups().len(), 2);
-    assert_eq!(fs::read(dir.points_file()).unwrap(), result);
+    assert_eq!(*backend.points.current(), points[..]);
 
-    // The points are the ones loaded after a restart.
+    // The points are the ones loaded after a restart, also without the captures.
     backend.stop().await;
+    fs::rename(dir.captures(), dir.0.join("unplugged")).unwrap();
     let backend = Backend::start(&dir).await;
     assert_eq!(visualizer_points(&backend).await, as_f32(&points));
+    assert_eq!(backend.points.source().unwrap(), source);
+    switch_to_plugin(&backend).await;
+    eventually(|| async { animated_lights(&backend) == TREE_LIGHTS }).await;
 }
 
 #[actix_web::test]
@@ -142,151 +152,32 @@ async fn an_animation_which_cannot_be_reloaded_is_turned_off() {
     assert_eq!(applied["animation"]["state"], "turned_off");
     assert_eq!(applied["animation"]["animation_id"], PLUGIN_ID);
     assert!(applied["animation"]["reason"].is_string(), "{applied}");
-    assert_eq!(points_in(&dir.points_file()).len(), 7);
+    assert_eq!(backend.points.current().len(), 7);
     assert_eq!(
         backend.read("/animations/list/").await["current_animation_id"],
         Value::Null
     );
     eventually(|| async { animated_lights(&backend) == 0 }).await;
 
-    // An animation whose file has disappeared.
-    let centered = backend
-        .post_json("/points/center/", json!({ "x": 0, "y": 0, "z": 0 }))
-        .await;
+    // Without an animation there is nothing to start again.
+    let apply = format!("/capture/sessions/{session}/apply/");
     assert_eq!(
-        ok("center", centered)["animation"],
+        backend.act(&apply).await["animation"],
         json!({ "state": "no_animation" })
     );
-    fs::write(dir.points_file(), ORIGINAL_POINTS).unwrap();
-    backend.stop().await;
-    let backend = Backend::start(&dir).await;
+
+    // An animation whose file has disappeared.
+    let other = backend.create("2d", 2).await;
+    let lights = [Some((20, 20)), Some((60, 30))];
+    backend.capture_view(&other, "front", &lights).await;
+    let apply = format!("/capture/sessions/{other}/apply/");
+    backend.act(&apply).await;
     switch_to_plugin(&backend).await;
     fs::remove_file(plugin).unwrap();
-    let centered = ok(
-        "center",
-        backend
-            .post_json("/points/center/", json!({ "x": 1, "y": 0, "z": 0 }))
-            .await,
-    );
-    assert_eq!(centered["animation"]["state"], "turned_off");
-}
-
-#[actix_web::test]
-async fn centering_the_active_points() {
-    let dir = TestDir::new();
-    let backend = Backend::start(&dir).await;
-    let original = points_in(&dir.points_file());
-
-    for body in [
-        json!({}),
-        json!({ "x": 1, "y": 1 }),
-        json!({ "x": "1", "y": 1, "z": 1 }),
-        json!({ "x": null, "y": 1, "z": 1 }),
-    ] {
-        assert_error(backend.post_json("/points/center/", body).await, 400);
-    }
-    assert_error(
-        backend
-            .upload("/points/center/", b"{\"x\":1e999,\"y\":0,\"z\":0}".to_vec())
-            .await,
-        400,
-    );
     assert_eq!(
-        fs::read_to_string(dir.points_file()).unwrap(),
-        ORIGINAL_POINTS
+        backend.act(&apply).await["animation"]["state"],
+        "turned_off"
     );
-    assert!(dir.backups().is_empty());
-
-    let offset = json!({ "x": 0.25, "y": -1.0, "z": 0.5 });
-    let centered = ok(
-        "center",
-        backend.post_json("/points/center/", offset.clone()).await,
-    );
-    assert_eq!(centered["point_count"], 3);
-    assert_eq!(centered["animation"], json!({ "state": "no_animation" }));
-    let expected: Vec<_> = original
-        .iter()
-        .map(|p| (p.0 - 0.25, p.1 + 1.0, p.2 - 0.5))
-        .collect();
-    assert_eq!(points_in(&dir.points_file()), expected);
-    assert_eq!(visualizer_points(&backend).await, as_f32(&expected));
-    assert_eq!(
-        fs::read_to_string(&dir.backups()[0]).unwrap(),
-        ORIGINAL_POINTS
-    );
-
-    // Centering works on the active points, so twice moves twice.
-    ok("center", backend.post_json("/points/center/", offset).await);
-    assert_eq!(points_in(&dir.points_file())[0], (0.0, 2.0, -1.0));
-    assert_eq!(dir.backups().len(), 2);
-    assert_eq!(points_in(&dir.backups()[1]), expected);
-}
-
-#[actix_web::test]
-async fn a_points_file_which_cannot_be_renamed_over_is_overwritten() {
-    use std::os::unix::fs::MetadataExt;
-
-    let dir = TestDir::new();
-    let backend = Backend::start_with(
-        &dir,
-        Options {
-            failing_rename: true,
-            ..Options::default()
-        },
-    )
-    .await;
-    let inode = fs::metadata(dir.points_file()).unwrap().ino();
-    let session = backend.capture_tree().await;
-    let result = backend.result_csv(&session).await;
-
-    // Longer, then shorter than before.
-    backend
-        .act(&format!("/capture/sessions/{session}/apply/"))
-        .await;
-    assert_eq!(fs::read(dir.points_file()).unwrap(), result);
-    let short = backend.create("2d", 2).await;
-    backend
-        .capture_view(&short, "front", &[Some((20, 20)), Some((90, 70))])
-        .await;
-    backend
-        .act(&format!("/capture/sessions/{short}/apply/"))
-        .await;
-
-    assert_eq!(
-        fs::read(dir.points_file()).unwrap(),
-        backend.result_csv(&short).await
-    );
-    assert_eq!(fs::metadata(dir.points_file()).unwrap().ino(), inode);
-    assert_eq!(fs::read(&dir.backups()[1]).unwrap(), result);
-    let leftovers: Vec<_> = fs::read_dir(&dir.0)
-        .unwrap()
-        .map(|e| e.unwrap().file_name())
-        .filter(|name| name.to_string_lossy().ends_with(".tmp"))
-        .collect();
-    assert!(leftovers.is_empty(), "{leftovers:?}");
-}
-
-#[actix_web::test]
-async fn a_linked_points_file_stays_a_link() {
-    let dir = TestDir::new();
-    let target = dir.0.join("elsewhere.csv");
-    fs::rename(dir.points_file(), &target).unwrap();
-    std::os::unix::fs::symlink(&target, dir.points_file()).unwrap();
-    let backend = Backend::start(&dir).await;
-
-    ok(
-        "center",
-        backend
-            .post_json("/points/center/", json!({ "x": 1, "y": 0, "z": 0 }))
-            .await,
-    );
-
-    assert!(
-        fs::symlink_metadata(dir.points_file())
-            .unwrap()
-            .is_symlink()
-    );
-    assert_eq!(points_in(&target)[0], (-0.5, 0.0, 0.0));
 }
 
 #[actix_web::test]
@@ -295,20 +186,17 @@ async fn a_failed_apply_keeps_the_active_points() {
     let backend = Backend::start(&dir).await;
     let session = backend.capture_tree().await;
     let base = format!("/capture/sessions/{session}");
-    // No backup can be made.
-    fs::write(dir.captures().join("backups"), "in the way").unwrap();
+    let query = sqlx::query("ALTER TABLE applied_points RENAME TO elsewhere;");
+    query.execute(&mut *backend.db.lock().await).await.unwrap();
 
     let message = assert_error(backend.post(&format!("{base}/apply/")).await, 500);
 
-    assert!(message.contains("back up"), "{message}");
-    assert_eq!(
-        fs::read_to_string(dir.points_file()).unwrap(),
-        ORIGINAL_POINTS
-    );
-    assert_eq!(backend.points.current().len(), 3);
+    assert!(message.contains("cannot store the points"), "{message}");
+    assert_eq!(*backend.points.current(), ORIGINAL_POINTS);
     assert_eq!(backend.controller.lock().await.point_count(), 3);
 
-    fs::remove_file(dir.captures().join("backups")).unwrap();
+    let query = sqlx::query("ALTER TABLE elsewhere RENAME TO applied_points;");
+    query.execute(&mut *backend.db.lock().await).await.unwrap();
     backend.act(&format!("{base}/apply/")).await;
     assert_eq!(backend.points.current().len(), TREE_LIGHTS);
 }

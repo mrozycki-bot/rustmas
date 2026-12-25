@@ -6,12 +6,12 @@ use rustmas_configurator_app_bridge::{Settings, Translator, driver::Options};
 use serde_json::json;
 use wasm_bindgen_futures::spawn_local;
 use webapi_model::capture::{
-    CaptureKind, CaptureSessionList, CaptureSessionState, CaptureSessionSummary, CaptureView,
-    MAX_CAPTURE_LIGHT_COUNT,
+    CaptureKind, CaptureSessionList, CaptureSessionState, CaptureSessionSummary, CaptureSource,
+    CaptureView, MAX_CAPTURE_LIGHT_COUNT, MAX_CAPTURE_NAME_LENGTH,
 };
 use yew::prelude::*;
 
-use crate::{app::Screen, tauri, words};
+use crate::{app::Screen, dates, tauri, words};
 
 #[derive(Properties, PartialEq)]
 pub struct SessionsProps {
@@ -24,6 +24,7 @@ pub struct SessionsProps {
 pub fn sessions(props: &SessionsProps) -> Html {
     let t = use_context::<Translator>().unwrap_or_default();
     let kind = use_state(|| CaptureKind::ThreeD);
+    let name = use_state(String::new);
     let count = use_state(|| "500".to_owned());
     let debug_images = use_state(|| true);
     let error = use_state(|| None::<String>);
@@ -43,8 +44,9 @@ pub fn sessions(props: &SessionsProps) -> Html {
     );
 
     let start = {
-        let (kind, count, debug_images, error, t) = (
+        let (kind, name, count, debug_images, error, t) = (
             kind.clone(),
+            name.clone(),
             count.clone(),
             debug_images.clone(),
             error.clone(),
@@ -65,10 +67,12 @@ pub fn sessions(props: &SessionsProps) -> Html {
             };
             let (on_go, error, kind, debug_images) =
                 (on_go.clone(), error.clone(), *kind, *debug_images);
+            let name = Some(name.trim().to_owned()).filter(|name| !name.is_empty());
             spawn_local(async move {
                 match tauri::call::<Settings>("settings_get", json!({})).await {
                     Ok(settings) => on_go.emit(Screen::Capture(Options {
                         kind,
+                        name,
                         light_count: Some(light_count),
                         session: None,
                         redo: Vec::new(),
@@ -90,6 +94,11 @@ pub fn sessions(props: &SessionsProps) -> Html {
         Callback::from(move |_| on_go.emit(Screen::Server))
     };
 
+    // There is nothing to do with the others here: they are managed in the web UI.
+    let shown: Vec<_> = (props.list.sessions.iter().rev())
+        .filter(|session| !session.archived && session.source == CaptureSource::Captured)
+        .collect();
+
     html! {
         <div class="screen">
             <h1>{ t.t("sessions-title") }</h1>
@@ -102,6 +111,13 @@ pub fn sessions(props: &SessionsProps) -> Html {
             }
             <form class="card" onsubmit={start}>
                 <h2>{ t.t("sessions-new-title") }</h2>
+                <label>{ t.t("sessions-name-label") }
+                    <input type="text" autocomplete="off" maxlength={MAX_CAPTURE_NAME_LENGTH.to_string()}
+                        placeholder={dates::today(&t)} value={(*name).clone()}
+                        oninput={let name = name.clone(); Callback::from(move |e: InputEvent| {
+                            name.set(e.target_dyn_into::<web_sys::HtmlInputElement>().map(|i| i.value()).unwrap_or_default())
+                        })} />
+                </label>
                 <label>
                     <input type="radio" name="kind" checked={*kind == CaptureKind::ThreeD}
                         onchange={let kind = kind.clone(); Callback::from(move |_| kind.set(CaptureKind::ThreeD))} />
@@ -131,10 +147,10 @@ pub fn sessions(props: &SessionsProps) -> Html {
                 <button type="submit">{ t.t("sessions-start") }</button>
                 if let Some(message) = &*error { <p class="error">{ message.clone() }</p> }
             </form>
-            if props.list.sessions.is_empty() {
+            if shown.is_empty() {
                 <p>{ t.t("sessions-empty") }</p>
             }
-            { for props.list.sessions.iter().rev().map(|session| html! {
+            { for shown.into_iter().map(|session| html! {
                 <SessionRow key={session.id.clone()} session={session.clone()}
                     on_refresh={props.on_refresh.clone()} on_go={props.on_go.clone()} />
             }) }
@@ -176,6 +192,7 @@ fn session_row(props: &RowProps) -> Html {
                 match tauri::call::<Settings>("settings_get", json!({})).await {
                     Ok(settings) => on_go.emit(Screen::Capture(Options {
                         kind: session.kind.unwrap_or(CaptureKind::ThreeD),
+                        name: None,
                         light_count: None,
                         session: Some(session.id.clone()),
                         redo,
@@ -211,6 +228,7 @@ fn session_row(props: &RowProps) -> Html {
         Callback::from(move |_| on_go.emit(Screen::Result { id: id.clone() }))
     };
 
+    let date = (session.created_at.as_deref()).and_then(|at| dates::local(&t, at));
     let summary = words::session_summary(
         &t,
         session.kind,
@@ -223,7 +241,8 @@ fn session_row(props: &RowProps) -> Html {
 
     html! {
         <div class="card">
-            <h2>{ session.id.clone() }</h2>
+            <h2>{ words::capture_title(session.name.as_deref(), date.as_deref(), &session.id) }</h2>
+            if let (Some(_), Some(date)) = (&session.name, &date) { <p class="hint">{ date }</p> }
             <p>{ summary }</p>
             if let Some(problem) = &session.problem { <p class="error">{ problem.clone() }</p> }
             if usable {

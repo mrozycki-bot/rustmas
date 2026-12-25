@@ -8,7 +8,8 @@ use std::{collections::HashMap, rc::Rc};
 use animation_api::event::Event;
 use gloo_timers::future::TimeoutFuture;
 use rustmas_webapi_client::{
-    Animation, Configuration, ParameterValue, RustmasApiClient, state::StateUpdate,
+    Animation, Configuration, ParameterValue, RustmasApiClient,
+    state::{PointsInUse, StateUpdate},
 };
 use yew::{Reducible, UseReducerDispatcher};
 
@@ -41,6 +42,10 @@ pub struct AppState {
     /// The event sources, `None` until loaded. Their values are in `events`.
     pub generators: Option<Vec<Configuration>>,
     pub events: SharedValues,
+    /// Which positions of the lights are in use; `None` until known.
+    pub points: Option<PointsInUse>,
+    /// Grows whenever a capture changes; `None` until known.
+    pub captures: Option<u64>,
     /// The shared state is being received.
     pub live: bool,
     /// An animation picked while there were unsaved changes, waiting for an answer.
@@ -102,6 +107,12 @@ impl AppState {
         }
         if let Some(generators) = update.event_generators {
             self.set_generators(generators);
+        }
+        if let Some(points) = update.points {
+            self.points = Some(points);
+        }
+        if let Some(captures) = update.captures {
+            self.captures = Some(captures);
         }
         self.params.advance(update.revision);
         self.events.advance(update.revision);

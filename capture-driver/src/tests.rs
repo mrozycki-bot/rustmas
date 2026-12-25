@@ -1099,3 +1099,22 @@ async fn late_error_after_early_headers_discards_prefetched_picture_and_recovers
         test.world().log
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_new_session_gets_its_name_also_if_the_answer_is_lost() {
+    for lost in [false, true] {
+        let mut test = Test::new(CaptureKind::TwoD, 2);
+        test.options.name = Some("Living room".to_owned());
+        if lost {
+            test.fault("create", 1, Fault::Lost);
+        }
+
+        let (outcome, said) = test.run().await;
+
+        assert_eq!(outcome, Ok(()), "{said}");
+        assert_eq!(said.contains("SessionRecovered"), lost, "{said}");
+        let world = test.world();
+        assert_eq!(world.sessions.len(), 1);
+        assert_eq!(world.sessions["1"].name.as_deref(), Some("Living room"));
+    }
+}

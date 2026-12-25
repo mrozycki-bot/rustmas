@@ -15,7 +15,7 @@
 //!
 //! With `LIGHT_CAPTURES_DEBUG_IMAGES=1` the session keeps debug images, to measure their size.
 //!
-//! The session holds copies of the pictures and needs about 1.9 GB of disk, 3.6 GB with debug
+//! The session holds copies of the pictures and needs about 1.2 GB of disk, 3 GB with debug
 //! images; a fresh release build of the tests needs another 1.5 GB (on the Mac). It is made in the
 //! private directory `target/private-capture-run` and removed at the end, also if the test fails. An
 //! interrupted run leaves the copies there until the next run, or until they are deleted with
@@ -98,6 +98,9 @@ async fn replays_a_historical_capture() {
     let mut regenerated = Agreement::default();
     // Wrong detections which the owner had rejected and which are still found in the same place.
     let mut still_wrong = Vec::new();
+    // How far from the old detections lights are found now, as a part of the picture: those edited by
+    // hand, and the others. A recalculation keeps a rejection up to 1 %.
+    let (mut moved_edited, mut moved_others) = (Vec::new(), Vec::new());
     for (view, edited) in VIEWS.into_iter().zip(&edited) {
         let csv = backend.view_csv(&session, view).await;
         let new = parse_view(&csv, "the view CSV of the session");
@@ -111,6 +114,17 @@ async fn replays_a_historical_capture() {
         original.add(&old, &new, edited);
         let reference = captures.reference_view("views", view);
         regenerated.add(&reference, &new, edited);
+        let (width, height) = attempt_size(&backend, &session, view).await;
+        for (light, (old, new)) in reference.iter().zip(&new).enumerate() {
+            // An edited one was found then, as only the confidence was changed.
+            if old.confident() && new.confident() {
+                let moved = pixels_apart(old, new) / width.max(height) as f64;
+                match edited.contains(&light) {
+                    true => moved_edited.push(moved),
+                    false => moved_others.push(moved),
+                }
+            }
+        }
         let same_place = |light: &usize| {
             new[*light].confident() && pixels_apart(&reference[*light], &new[*light]) <= MAX_PIXELS
         };
@@ -123,6 +137,9 @@ async fn replays_a_historical_capture() {
     }
     original.print("original view CSVs (computed before saving as JPEG, with the hand edits)");
     regenerated.print("old code on the saved pictures (reference-opencv4/views)");
+
+    print_moved("edited by hand", &moved_edited);
+    print_moved("not edited", &moved_others);
 
     let unedited = positions(&backend, &session).await;
     println!("\nPositions, distances in units of the points file");
@@ -153,6 +170,8 @@ async fn replays_a_historical_capture() {
     )
     .print("hand edits rejected, against the old code (information)");
 
+    recalculate_from_pictures(&backend, &base, &still_wrong).await;
+    assert_eq!(positions(&backend, &session).await, result);
     print_disk_usage(&backend, &dir.session(&session), light_count, debug_images).await;
     backend.stop().await;
 
@@ -248,6 +267,54 @@ async fn replay_view(
     );
     assert_eq!(answer["step"], complete_step());
     attempt
+}
+
+async fn attempt_size(backend: &Backend, session: &str, view: &str) -> (u64, u64) {
+    let path = format!("/capture/sessions/{session}/views/{view}/detections/");
+    let detections = backend.read(&path).await;
+    ["width", "height"]
+        .map(|side| detections[side].as_u64().unwrap())
+        .into()
+}
+
+fn print_moved(what: &str, moved: &[f64]) {
+    let limits = [0.0025, 0.005, 0.01, 0.02, 0.05, f64::INFINITY];
+    let within = limits.map(|limit| moved.iter().filter(|&&d| d <= limit).count());
+    println!(
+        "  {what}, found then and now: within 0.25 / 0.5 / 1 / 2 / 5 % of the picture, all: {within:?}"
+    );
+}
+
+/// Finds the lights in the same pictures again, which must not change anything.
+async fn recalculate_from_pictures(backend: &Backend, base: &str, rejected: &[BTreeSet<usize>]) {
+    let started = Instant::now();
+    let path = format!("{base}/recalculate/");
+    let answer = backend
+        .post_json(&path, json!({ "from": "pictures" }))
+        .await;
+    let status = ok("recalculate", answer);
+    let total = status["recalculation"]["total"].as_u64().unwrap();
+    let status = loop {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let status = backend.read(&format!("{base}/")).await;
+        if status["recalculation"]["state"] != "running" {
+            break status;
+        }
+    };
+    assert!(
+        status["recalculation"].is_null(),
+        "the recalculation failed"
+    );
+    let seconds = started.elapsed().as_secs_f64();
+    println!(
+        "\nFound the lights again in {total} pairs of pictures in {seconds:.0} s, {:.0} ms each",
+        seconds * 1000.0 / total as f64
+    );
+    for (view, rejected) in VIEWS.into_iter().zip(rejected) {
+        let attempt = &view_status(&status, view)["completed"];
+        assert_eq!(attempt["rejected"], rejected.len(), "{view}");
+        assert_eq!(attempt["to_check"], 0, "{view}");
+    }
 }
 
 async fn positions(backend: &Backend, session: &str) -> Vec<(f64, f64, f64)> {
@@ -381,7 +448,7 @@ fn add_files(directory: &Path, session: &Path, kinds: &mut BTreeMap<String, File
         let parts: Vec<_> = parts.iter().map(String::as_str).collect();
         let kind = match parts.as_slice() {
             [_, _, "img", picture, _] => (*picture).to_owned(),
-            [_, _, "debug", _, _] => format!("debug {stem}"),
+            [_, _, debug, _, _] if debug.starts_with("debug") => format!("debug {stem}"),
             [_, _, file] if file.ends_with(".csv") => "view CSV".to_owned(),
             _ => stem,
         };

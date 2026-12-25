@@ -1,12 +1,15 @@
-//! Settings: event sources, installing and removing animations, and the language.
+//! Settings: event sources, installing and removing animations, captures (in
+//! [`capture_settings`](crate::capture_settings)), and the language.
 
 use rustmas_webapi_client::{ParameterValue, RustmasApiClient};
-use web_sys::{DragEvent, FormData, HtmlFormElement, HtmlInputElement, MouseEvent};
+use web_sys::{DragEvent, FormData, HtmlElement, HtmlFormElement, HtmlInputElement, MouseEvent};
+use webapi_model::capture::CaptureView;
 use yew::{Callback, Html, Properties, UseReducerHandle, html};
 use yew_router::prelude::{Navigator, Routable, use_navigator};
 
 use crate::{
     Route,
+    capture_settings::{CaptureList, CapturePage, ReviewPage},
     controls::ParameterControl,
     i18n::{self, use_language_choice, use_t},
     icons,
@@ -16,21 +19,60 @@ use crate::{
 };
 
 /// The sections: route and message of the name.
-pub const SECTIONS: [(&str, &str); 3] = [
+pub const SECTIONS: [(&str, &str); 4] = [
     ("events", "settings-events"),
     ("animations", "settings-animations"),
+    ("captures", "settings-captures"),
     ("language", "settings-language"),
 ];
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum Page {
+    /// One of [`SECTIONS`].
+    Section(String),
+    /// The capture with this ID.
+    Capture(String),
+    /// A view of a capture: its detections, or the trunk of the tree.
+    View {
+        id: String,
+        view: CaptureView,
+        trunk: bool,
+    },
+}
+
+impl Page {
+    pub fn section(id: &str) -> Self {
+        Page::Section(id.to_owned())
+    }
+
+    /// The section it belongs to.
+    fn section_id(&self) -> &str {
+        match self {
+            Page::Section(id) => id,
+            Page::Capture(_) | Page::View { .. } => "captures",
+        }
+    }
+
+    /// Tells pages apart, so that a new one starts at its top.
+    fn key(&self) -> String {
+        match self {
+            Page::Section(id) => id.clone(),
+            Page::Capture(id) => format!("captures/{id}"),
+            // Going from view to view is not another page.
+            Page::View { id, .. } => format!("captures/{id}/view"),
+        }
+    }
+}
+
 #[derive(Properties, PartialEq)]
 pub struct SettingsProps {
-    pub section: String,
+    pub page: Page,
     pub state: UseReducerHandle<AppState>,
     pub ops: Ops,
 }
 
 /// A link to a route of the app, kept in the page (the scene keeps running).
-fn route_link(
+pub fn route_link(
     navigator: &Navigator,
     route: Route,
     class: &'static str,
@@ -62,28 +104,55 @@ pub fn settings(props: &SettingsProps) -> Html {
         let navigator = navigator.clone();
         Callback::from(move |_: MouseEvent| navigator.push(&Route::Home))
     };
+    let section = props.page.section_id();
+
+    // On a phone the names don't fit, and scroll.
+    let nav = yew::use_node_ref();
+    yew::use_effect_with((section.to_owned(), t.locale().clone()), {
+        let nav = nav.clone();
+        move |_| {
+            if let Some(nav) = nav.cast::<HtmlElement>()
+                && let Ok(Some(chosen)) = nav.query_selector(".item.sel")
+            {
+                let (nav_box, item) = (
+                    nav.get_bounding_client_rect(),
+                    chosen.get_bounding_client_rect(),
+                );
+                let middle = |rect: &web_sys::DomRect| rect.left() + rect.width() / 2.0;
+                let by = middle(&item) - middle(&nav_box);
+                nav.set_scroll_left(nav.scroll_left() + by as i32);
+            }
+        }
+    });
+
+    let body = match &props.page {
+        Page::Capture(id) => html! { <CapturePage id={id.clone()} state={props.state.clone()} /> },
+        Page::View { id, view, trunk } => html! {
+            <ReviewPage id={id.clone()} view={*view} trunk={*trunk} state={props.state.clone()} />
+        },
+        Page::Section(id) => match id.as_str() {
+            "animations" => html! { <AnimationsSettings state={props.state.clone()} /> },
+            "captures" => html! { <CaptureList state={props.state.clone()} /> },
+            "language" => html! { <LanguageSettings /> },
+            _ => html! {
+                <EventsSettings state={props.state.clone()} ops={props.ops.clone()} />
+            },
+        },
+    };
     html! {
         <div class="settings window">
             { window::tab(&t.t("settings"), Some((close, t.t("settings-close")))) }
-            <nav class="snav" aria-label={t.t("settings-sections")}>
+            <nav class="snav" ref={nav} aria-label={t.t("settings-sections")}>
                 { route_link(&navigator, Route::Home, "btn plain back", false,
                     html! { <>{ icons::chevron_left() }{ t.t("settings-back") }</> }) }
                 <h2 class="sr-only">{ t.t("settings") }</h2>
                 { for SECTIONS.iter().map(|(id, label)| {
-                    let on = props.section == *id;
+                    let on = section == *id;
                     route_link(&navigator, Route::Settings { section: id.to_string() },
                         if on { "item sel" } else { "item" }, on, html! { { t.t(label) } })
                 }) }
             </nav>
-            <div class="scroll settings-body">
-                if props.section == "animations" {
-                    <AnimationsSettings state={props.state.clone()} />
-                } else if props.section == "language" {
-                    <LanguageSettings />
-                } else {
-                    <EventsSettings state={props.state.clone()} ops={props.ops.clone()} />
-                }
-            </div>
+            <div class="scroll settings-body" key={props.page.key()}>{ body }</div>
         </div>
     }
 }

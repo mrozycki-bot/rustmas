@@ -44,7 +44,7 @@ impl Default for ServerConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct CaptureConfig {
-    /// Directory for capture sessions and for backups of the points file.
+    /// Directory for capture sessions.
     pub path: PathBuf,
     /// How long after its last request an active session gives the lights back.
     pub idle_timeout_seconds: NonZeroU64,
@@ -68,7 +68,7 @@ mod tests {
     fn parse(section: &str) -> Result<RustmasConfig, ::config::ConfigError> {
         let yaml = format!(
             "database_path: db.sqlite\n\
-             controller:\n  points_path: lights.csv\n  plugin_path: plugins\n  lights: []\n\
+             controller:\n  plugin_path: plugins\n  lights: []\n\
              {section}"
         );
         Config::builder()

@@ -2,10 +2,13 @@
 //! drawn over it in screen pixels, so that they keep their size at every zoom.
 
 use js_sys::{Array, Uint8Array};
-use web_sys::{Blob, BlobPropertyBag, Element, PointerEvent, Url, WheelEvent};
+use wasm_bindgen::{JsCast, closure::Closure};
+use web_sys::{
+    AddEventListenerOptions, Blob, BlobPropertyBag, Element, PointerEvent, Url, WheelEvent,
+};
 use yew::prelude::*;
 
-use crate::geometry::Viewport;
+use crate::Viewport;
 
 /// How far a finger moves before it is a pan and not a tap, in screen pixels.
 const PAN_THRESHOLD: f64 = 8.0;
@@ -51,6 +54,13 @@ pub struct CanvasProps {
     pub focus: Option<(f64, f64)>,
     #[prop_or(4.0)]
     pub focus_zoom: f64,
+    /// The style of the buttons.
+    pub button_class: AttrValue,
+    /// What the buttons are called for those who don't see them.
+    #[prop_or_default]
+    pub zoom_out_label: Option<AttrValue>,
+    #[prop_or_default]
+    pub zoom_in_label: Option<AttrValue>,
 }
 
 fn distance(a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -215,30 +225,46 @@ pub fn canvas(props: &CanvasProps) -> Html {
             }
         })
     };
-    let on_wheel = {
-        let (viewport, whole, redraw, container) = (
-            viewport.clone(),
-            whole.clone(),
-            redraw.clone(),
-            container.clone(),
-        );
-        Callback::from(move |event: WheelEvent| {
-            event.prevent_default();
-            let rect = container
-                .cast::<Element>()
-                .map(|element| element.get_bounding_client_rect());
-            let (left, top) = rect.map_or((0.0, 0.0), |r| (r.left(), r.top()));
-            let around = (
-                f64::from(event.client_x()) - left,
-                f64::from(event.client_y()) - top,
-            );
-            let factor = if event.delta_y() < 0.0 { 1.25 } else { 0.8 };
-            let mut view = viewport.borrow_mut();
-            *view = view.zoom(factor, around, *whole.borrow());
-            drop(view);
-            redraw.force_update();
-        })
-    };
+    // Not through Yew, which listens on the body: browsers don't let such a listener keep the page
+    // from scrolling.
+    {
+        let (viewport, whole, redraw) = (viewport.clone(), whole.clone(), redraw.clone());
+        use_effect_with(container.clone(), move |container| {
+            let element = container.cast::<Element>();
+            let on_wheel = element.clone().map(|element| {
+                Closure::<dyn Fn(WheelEvent)>::new(move |event: WheelEvent| {
+                    event.prevent_default();
+                    let rect = element.get_bounding_client_rect();
+                    let around = (
+                        f64::from(event.client_x()) - rect.left(),
+                        f64::from(event.client_y()) - rect.top(),
+                    );
+                    let factor = if event.delta_y() < 0.0 { 1.25 } else { 0.8 };
+                    let mut view = viewport.borrow_mut();
+                    *view = view.zoom(factor, around, *whole.borrow());
+                    drop(view);
+                    redraw.force_update();
+                })
+            });
+            if let (Some(element), Some(on_wheel)) = (&element, &on_wheel) {
+                let options = AddEventListenerOptions::new();
+                options.set_passive(false);
+                let _ = element.add_event_listener_with_callback_and_add_event_listener_options(
+                    "wheel",
+                    on_wheel.as_ref().unchecked_ref(),
+                    &options,
+                );
+            }
+            move || {
+                if let (Some(element), Some(on_wheel)) = (&element, &on_wheel) {
+                    let _ = element.remove_event_listener_with_callback(
+                        "wheel",
+                        on_wheel.as_ref().unchecked_ref(),
+                    );
+                }
+            }
+        });
+    }
     let zoom_button = |factor: f64| {
         let (viewport, whole, redraw, container) = (
             viewport.clone(),
@@ -269,13 +295,15 @@ pub fn canvas(props: &CanvasProps) -> Html {
     html! {
         <div class="canvas" ref={container.clone()}
             onpointerdown={on_down} onpointermove={on_move} onpointerup={on_up.clone()}
-            onpointercancel={on_up} onwheel={on_wheel}>
+            onpointercancel={on_up}>
             <img src={props.image_url.clone()} style={style} draggable="false"
                 onload={Callback::from(move |_| fit.emit(()))} />
             <svg class="marks">{ props.marks.emit(view) }</svg>
             <div class="zoom-buttons" onpointerdown={keep.clone()} onpointerup={keep}>
-                <button class="secondary" onclick={zoom_button(0.8)}>{"-"}</button>
-                <button class="secondary" onclick={zoom_button(1.25)}>{"+"}</button>
+                <button type="button" class={props.button_class.clone()}
+                    aria-label={props.zoom_out_label.clone()} onclick={zoom_button(0.8)}>{"-"}</button>
+                <button type="button" class={props.button_class.clone()}
+                    aria-label={props.zoom_in_label.clone()} onclick={zoom_button(1.25)}>{"+"}</button>
             </div>
         </div>
     }

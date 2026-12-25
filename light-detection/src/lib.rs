@@ -20,7 +20,7 @@ mod detect;
 mod picture;
 mod tree;
 
-pub use compute::{center, compute_2d};
+pub use compute::compute_2d;
 pub use csv_io::{
     CsvError, read_coordinates, read_view, write_coordinates, write_positions, write_view,
 };
@@ -35,6 +35,15 @@ pub use picture::{
     encode_jpeg, inspect_picture,
 };
 pub use tree::{Tree, compute_3d, compute_3d_and_order, compute_3d_around_trunk};
+
+/// Version of how lights are found in pictures: `detect.rs`, and the decoding in `picture.rs`. Raise
+/// it whenever the detections change, so that captures made before can be recalculated.
+/// `tests/versions.rs` notices most changes.
+pub const DETECTION_VERSION: u32 = 1;
+
+/// Version of how positions are computed from detections: `compute.rs`, `tree.rs` and `cameras.rs`.
+/// Raise it whenever the positions change, like [`DETECTION_VERSION`].
+pub const POSITIONS_VERSION: u32 = 1;
 
 /// A value together with how sure we are about it. A value is trusted when its confidence is
 /// above 0.3, see [`WithConfidence::confident`].

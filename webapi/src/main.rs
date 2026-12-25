@@ -18,7 +18,6 @@ use actix_cors::Cors;
 use config::RustmasConfig;
 use db::SharedDbConnection;
 use log::{error, info};
-use rustmas_animator::points_from_path;
 use std::error::Error;
 use tokio::sync::{Mutex, mpsc};
 
@@ -42,22 +41,20 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let shared_db = SharedDbConnection::from_config(&config).await?;
     let state = state::SharedState::default();
     let parameters = web::Data::new(parameters::Logic::from(shared_db.clone(), state.clone()));
+    let points = points::PointsStore::load(shared_db.clone()).await?;
+    capture::import_points(&config, &points).await?;
+    let points = web::Data::new(points);
     let animations = web::Data::new(animations::Logic::from(
         shared_db.clone(),
         &config,
         state.clone(),
-    )?);
+        points.current().to_vec(),
+    ));
     let resume_storage = resume::Storage::new(shared_db);
 
     let (sender, receiver) = mpsc::channel::<lightfx::Frame>(1);
 
     info!("Starting controller");
-    let points = web::Data::new(points::PointsStore::new(
-        config.controller.points_path.clone(),
-        config.capture.path.join("backups"),
-        points_from_path(&config.controller.points_path)?,
-    ));
-
     let controller = rustmas_animator::Controller::from_config(
         &config.controller,
         Some(sender),
@@ -69,6 +66,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     resume::restore(&resume_storage, &controller, &animations, &parameters).await;
     state.event_generators_changed(&controller).await;
     let saver = resume::Saver::start(resume_storage, &state);
+    state.points_changed(points.in_use());
     let controller = web::Data::new(Mutex::new(controller));
 
     let capture = web::Data::new(capture::Logic::new(
@@ -77,6 +75,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         controller.clone(),
         points.clone(),
         animations.clone(),
+        state.clone(),
     ));
 
     let state = web::Data::new(state);
@@ -91,7 +90,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .service(animations::service())
             .service(parameters::service())
             .service(capture::service())
-            .service(points::service())
             .service(state::service())
             .service(visualizer_service())
             .app_data(controller.clone())

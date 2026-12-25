@@ -6,8 +6,8 @@
 
 use lightfx::{Color, Frame};
 use rustmas_light_detection::{
-    Detection, NOT_DETECTED, PictureError, PictureFormat, RgbImage, decode_picture, detect_format,
-    detect_light, detect_light_with_stages, encode_jpeg, inspect_picture, mark_light, to_grayscale,
+    DebugStage, Detection, NOT_DETECTED, PictureError, PictureFormat, RgbImage, decode_picture,
+    detect_format, detect_light, detect_light_with_stages, inspect_picture, to_grayscale,
 };
 use webapi_model::capture::{CapturePicture, CaptureStep, CaptureView};
 
@@ -104,7 +104,7 @@ fn change<T>(
     let attempt = session
         .latest_mut(view)
         .ok_or_else(|| CaptureError::Conflict(format!("the {view} view has not been started")))?;
-    let files = storage.attempt(id, view, attempt.number);
+    let files = storage.files(id, view, attempt);
     let result = apply(Current {
         attempt: &mut *attempt,
         files,
@@ -112,6 +112,10 @@ fn change<T>(
         debug_images,
     })?;
     let step = attempt.step;
+    // Only the change which completes an attempt leaves it complete.
+    if step == CaptureStep::Complete {
+        session.inputs_changed();
+    }
     storage.save(id, &session)?;
     Ok((result, step))
 }
@@ -151,41 +155,55 @@ pub fn accept_on(
     bytes: &[u8],
 ) -> Result<(Detection, CaptureStep), CaptureError> {
     change(storage, id, session, view, |current| {
-        let (mut on, format) = decode(bytes)?;
+        let (on, format) = decode(bytes)?;
         let size = check_size(current.attempt, &on)?;
         let off = saved_off_picture(&current.files, index)?;
-        let off_gray = to_grayscale(&off);
-        drop(off);
-        let on_gray = to_grayscale(&on);
-
-        let (detection, stages) = if current.debug_images {
-            let (detection, stages) =
-                detect_light_with_stages(&off_gray, &on_gray).map_err(stored_off_picture)?;
-            (detection, Some(stages))
-        } else {
-            let detection = detect_light(&off_gray, &on_gray).map_err(stored_off_picture)?;
-            (detection, None)
-        };
-        drop((off_gray, on_gray));
+        let (detection, stages) =
+            find_light(off, on, current.debug_images).map_err(stored_off_picture)?;
 
         current
             .files
             .save_picture(Picture::On(index), format, bytes)?;
-        for stage in stages.into_iter().flatten() {
-            let encoded = stage.picture.encode_jpeg().map_err(cannot_encode)?;
-            current.files.save_picture(
-                Picture::Stage(index, stage.name),
-                PictureFormat::Jpeg,
-                &encoded,
-            )?;
-        }
-        mark_light(&mut on, &detection);
-        save_jpeg(&current.files, Picture::Marked(index), &on)?;
+        save_stages(&current.files, index, stages)?;
 
         current.attempt.size = Some(size);
         record(current.attempt, current.light_count, &detection);
         Ok(detection)
     })
+}
+
+/// Finds a light, with the pictures of the intermediate steps if they are wanted.
+pub fn find_light(
+    off: RgbImage,
+    on: RgbImage,
+    debug_images: bool,
+) -> Result<(Detection, Vec<DebugStage>), PictureError> {
+    let off_gray = to_grayscale(&off);
+    drop(off);
+    let on_gray = to_grayscale(&on);
+    drop(on);
+    if debug_images {
+        let (detection, stages) = detect_light_with_stages(&off_gray, &on_gray)?;
+        Ok((detection, stages.into_iter().collect()))
+    } else {
+        Ok((detect_light(&off_gray, &on_gray)?, Vec::new()))
+    }
+}
+
+pub fn save_stages(
+    files: &AttemptFiles,
+    index: usize,
+    stages: Vec<DebugStage>,
+) -> Result<(), CaptureError> {
+    for stage in stages {
+        let encoded = stage.picture.encode_jpeg().map_err(cannot_encode)?;
+        files.save_picture(
+            Picture::Stage(index, stage.name),
+            PictureFormat::Jpeg,
+            &encoded,
+        )?;
+    }
+    Ok(())
 }
 
 /// Records a light as not detected and moves on.
@@ -232,7 +250,7 @@ pub fn accept_reference(
     bytes: &[u8],
 ) -> Result<CaptureStep, CaptureError> {
     let ((), step) = change(storage, id, session, view, |current| {
-        let (mut picture, format) = decode(bytes)?;
+        let (picture, format) = decode(bytes)?;
         let size = check_size(current.attempt, &picture)?;
         current
             .files
@@ -244,13 +262,6 @@ pub fn accept_reference(
             .iter()
             .map(Into::into)
             .collect();
-        for (index, detection) in detections.iter().enumerate() {
-            // Nothing has been measured for a skipped light.
-            if !current.attempt.skipped.contains(&index) {
-                mark_light(&mut picture, detection);
-            }
-        }
-        save_jpeg(&current.files, Picture::Reference, &picture)?;
         current.files.save_view_csv(&detections)?;
         // Before the session says that the view is complete.
         current.files.sync()?;
@@ -315,10 +326,4 @@ fn stored_off_picture(error: impl std::fmt::Display) -> CaptureError {
 
 fn cannot_encode(error: PictureError) -> CaptureError {
     CaptureError::Internal(error.to_string())
-}
-
-fn save_jpeg(files: &AttemptFiles, kind: Picture, picture: &RgbImage) -> Result<(), CaptureError> {
-    let encoded = encode_jpeg(picture).map_err(cannot_encode)?;
-    files.save_picture(kind, PictureFormat::Jpeg, &encoded)?;
-    Ok(())
 }

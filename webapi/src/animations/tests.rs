@@ -49,12 +49,10 @@ fn crab(dir: &Path, id: &str, translations: &[(&str, &str)]) -> PluginConfig {
 async fn translations_come_in_the_closest_language() {
     let dir = std::env::temp_dir().join(format!("rustmas-translations-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    let points_path = dir.join("lights.csv");
-    std::fs::write(&points_path, "0,0,0\n").unwrap();
     let config = RustmasConfig {
         database_path: "sqlite::memory:".into(),
         controller: ControllerConfig {
-            points_path,
+            points_path: None,
             lights: Vec::new(),
             plugin_path: PathBuf::from(&dir),
         },
@@ -83,7 +81,8 @@ async fn translations_come_in_the_closest_language() {
     gone.path = dir.join("gone.crab");
     storage.install(&gone).await.unwrap();
 
-    let logic = animations::Logic::from(db, &config, Default::default()).unwrap();
+    let points = vec![(0.0, 0.0, 0.0)];
+    let logic = animations::Logic::from(db, &config, Default::default(), points);
     let app = init_service(
         App::new()
             .app_data(web::Data::new(logic))

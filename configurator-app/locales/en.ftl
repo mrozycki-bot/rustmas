@@ -33,11 +33,12 @@ server-connecting = Connecting...
 server-invalid-settle = the wait is a number of milliseconds
 server-local-network-denied = { $error }. The app has no permission to reach the local network: allow it in the settings of the phone
 
-# Screen 2: Sessions
-sessions-title = Sessions
+# Screen 2: Captures
+sessions-title = Captures
 sessions-refresh = Refresh
 sessions-server = Server
 sessions-new-title = New capture
+sessions-name-label = Name (optional)
 sessions-kind-3d = 3D: four sides of the tree
 sessions-kind-2d = 2D: lights laid out flat, one side
 sessions-light-count-label = Number of lights
@@ -47,10 +48,10 @@ sessions-space-both = Estimated space: { $required } ({ $available } available)
 sessions-space-required = Estimated space: { $required }
 sessions-space-available = Available space: { $available }
 sessions-start = Start
-sessions-empty = There are no sessions yet.
+sessions-empty = There are no captures yet.
 sessions-state-active = holds the lights
 sessions-state-damaged = damaged
-sessions-summary-prefix = { $kind } session, { $count } lights.{ " " }
+sessions-summary-prefix = { $kind }, { $count } lights.{ " " }
 sessions-summary-views = { $completed } of { $total } views captured. { $size }{ " " }
 sessions-redo-view = redo { $view }
 sessions-redo-chosen = Capture the chosen views again
@@ -77,8 +78,7 @@ capture-ok = OK
 capture-no-video = there is no video element
 
 # Screen 4: Result
-result-title = Session { $id }
-result-reading = Reading the session...
+result-reading = Reading the capture...
 result-computing = Computing the positions...
 result-not-available = The positions cannot be computed yet: { $reason }
 result-missing-views = The positions cannot be computed yet: missing completed views: { $views }
@@ -92,12 +92,11 @@ result-trunk-side-only = From the sides, the middle is the trunk, as you marked 
 result-trunk-none = The middle is halfway between the outermost lights. If the trunk is somewhere else, mark it.
 result-mark-trunk = Mark the trunk
 result-apply = Apply: make these the active points
-result-back = Back to the sessions
+result-back = Back to the captures
 
-applied-replaced = Replaced the active points, there are { $count } now. The previous points file has been copied to { $backup } on the backend
+applied-replaced = Replaced the active points, there are { $count } now
 applied-reloaded = Restarted the animation { $animation }
 applied-turned-off = The animation { $animation } couldn't be started with the new points and has been turned off: { $reason }
-applied-visualizer-hint = A visualizer open in a browser needs a page reload to show the new positions
 
 # Screen 5: Review
 review-back = Back
@@ -150,9 +149,9 @@ spoiled-user-asked = things may have changed while you were asked
 spoiled-too-old = more than a minute has passed since the off picture
 
 # Driver events
-event-session-recovered = The session had been created although the answer got lost: { $session }
-event-session-already-active = The session is active already. Make sure that nothing else is capturing it
-event-debug-images-unavailable = The session was created without debug images, which cannot be changed anymore
+event-session-recovered = The capture had been created although the answer got lost: { $session }
+event-session-already-active = The capture is going on already. Make sure that nothing else is taking its pictures
+event-debug-images-unavailable = The capture was created without debug images, which cannot be changed anymore
 event-view-already-complete = The { $view } view is complete already, with { $detected } of { $total } lights detected
 event-unfinished-view-redone = Capturing the { $view } view again was not finished, so it is done now
 event-camera-reopening = Opening the camera again
@@ -163,12 +162,12 @@ event-retaking = Taking both pictures of light { $index } again, as { $reason }
 event-lights-not-set = The lights could not be set for { $step }: { $reason }
 event-cannot-set-lights = Cannot set the lights for { $step }: { $error }. Trying again...
 event-taking-lights-again = Taking the lights again
-event-looking-again = Looking at the session again: { $error }
+event-looking-again = Looking at the capture again: { $error }
 event-step-refused = { $step } of the { $view } view: { $error }
 event-start-refused = Starting the { $view } view: { $error }
 event-trying-again = { $error }. Trying again...
-event-listing-failed = Listing the sessions: { $error }
-event-create-failed = Creating the session: { $error }
+event-listing-failed = Listing the captures: { $error }
+event-create-failed = Creating the capture: { $error }
 event-outage-begun = { $error }. Trying again until it works
 event-outage-continues = Still no answer after { $seconds }s: { $error }
 event-outage-over = The backend answers again
@@ -183,13 +182,13 @@ event-could-not-release = Could not release the lights: { $error }. The backend 
 problem-camera-cannot-open = The camera cannot be opened: { $reason }. Check it, but keep the phone where it was, as all pictures of a view must be taken from the same spot
 problem-view-lost = { $reason }. The { $view } view has to be captured again from its first light
 problem-camera-changed = { $reason }. This may be another camera, and its pictures cannot be mixed with the earlier ones: the { $view } view has to be captured again from its first light
-problem-lights-busy = Cannot take the lights: { $error }. Release the other session, or wait until it gives up the lights
+problem-lights-busy = Cannot take the lights: { $error }. Release them in the other capture, or wait until it gives them up
 problem-lights-cannot-turn-on = The lights cannot be turned on: { $error }. Please check them
 problem-lights-cannot-turn-on-conflicts = The lights cannot be turned on: { $error }
 problem-backend-keeps-failing = The backend keeps failing: { $error }
 problem-lights-cannot-be-set = The lights cannot be set: { $error }. Please check them
 problem-view-cannot-start = The { $view } view cannot be started: { $error }
-problem-view-keeps-being-replaced = The started view keeps being replaced. Is something else capturing this session?
+problem-view-keeps-being-replaced = The started view keeps being replaced. Is something else making this capture?
 problem-lights-cannot-be-set-for = The lights cannot be set for { $step } of the { $view } view: { $error }. Please check them
 problem-requests-keep-failing = Requests for { $step } of the { $view } view keep failing: { $error }
 problem-backend-keeps-refusing = The backend keeps refusing { $step } of the { $view } view: { $error }. Is something else using it, or is its idle timeout very short?
@@ -266,12 +265,12 @@ error-api-missing-views = missing completed views: { $views } (HTTP { $status })
 error-unexpected = unexpected answer (HTTP { $status }): { $detail }
 error-unexpected-too-large = unexpected answer (HTTP 413): { $detail }. A reverse proxy in front of the backend may need a higher limit for request bodies (for nginx: client_max_body_size 15m)
 error-unexpected-client = unexpected answer (HTTP { $status }): { $detail }. Check that the server address is that of the Rustmas backend
-error-invalid-session-id = "{ $id }" is not a session ID
+error-invalid-session-id = "{ $id }" is not the ID of a capture
 
 error-cmd-create-client = cannot create the client: { $detail }
-error-cmd-list-sessions = cannot list the sessions: { $detail }
-error-cmd-read-session = cannot read the session: { $detail }
-error-cmd-delete-session = cannot delete the session: { $detail }
+error-cmd-list-sessions = cannot list the captures: { $detail }
+error-cmd-read-session = cannot read the capture: { $detail }
+error-cmd-delete-session = cannot delete the capture: { $detail }
 error-cmd-release-lights = cannot release the lights: { $detail }
 error-cmd-compute-positions = cannot compute the positions: { $detail }
 error-cmd-apply-positions = cannot apply the positions: { $detail }

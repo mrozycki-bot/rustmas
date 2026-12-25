@@ -366,10 +366,7 @@ pub fn aim(t: &Translator, aim: &Aim) -> String {
 pub fn applied(t: &Translator, replaced: &ReplacePointsResponse) -> Vec<String> {
     let mut lines = vec![t.t_args(
         "applied-replaced",
-        &[
-            ("count", replaced.point_count.into()),
-            ("backup", replaced.backup.as_str().into()),
-        ],
+        &[("count", replaced.point_count.into())],
     )];
     match &replaced.animation {
         AnimationReload::NoAnimation => {}
@@ -387,7 +384,6 @@ pub fn applied(t: &Translator, replaced: &ReplacePointsResponse) -> Vec<String> 
             ],
         )),
     }
-    lines.push(t.t("applied-visualizer-hint"));
     lines
 }
 
@@ -528,6 +524,11 @@ pub fn sessions_space_line(
         )),
         (None, None) => None,
     }
+}
+
+/// What a capture is called: its name, or else when it was made.
+pub fn capture_title(name: Option<&str>, date: Option<&str>, id: &str) -> String {
+    name.or(date).unwrap_or(id).to_owned()
 }
 
 pub fn session_summary(
@@ -689,6 +690,7 @@ mod tests {
             detected: true,
             skipped: false,
             rejected: false,
+            to_check: false,
         };
         assert_eq!(light_heading(&en(), 17, 500), "Light 17 (0 to 499)");
         assert_eq!(light_state(&en(), &light), "Found (confidence 84%)");
@@ -820,19 +822,18 @@ mod tests {
     fn the_outcome_of_applying_is_told() {
         let response = ReplacePointsResponse {
             point_count: 3,
-            backup: "captures/backups/x.csv".to_owned(),
             animation: AnimationReload::TurnedOff {
                 animation_id: "moon".to_owned(),
                 reason: "bad".to_owned(),
             },
         };
         let lines = applied(&en(), &response);
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("3 now"));
         assert!(lines[1].contains("moon") && lines[1].contains("turned off: bad"));
 
         let lines = applied(&pl(), &response);
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("teraz 3"));
         assert!(lines[1].contains("moon") && lines[1].contains("wyłączona: bad"));
     }
@@ -866,7 +867,7 @@ mod tests {
                 "12 KiB",
                 CaptureSessionState::Active,
             ),
-            "Sesja 2D, 1 lampka. Nagrano 1 z 1 widoku. 12 KiB zajmuje lampki"
+            "2D, 1 lampka. Nagrano 1 z 1 widoku. 12 KiB zajmuje lampki"
         );
         assert_eq!(
             session_summary(
@@ -878,7 +879,7 @@ mod tests {
                 "3.5 MiB",
                 CaptureSessionState::Inactive,
             ),
-            "Sesja 3D, 500 lampek. Nagrano 2 z 4 widoków. 3.5 MiB "
+            "3D, 500 lampek. Nagrano 2 z 4 widoków. 3.5 MiB "
         );
     }
 
@@ -998,5 +999,13 @@ mod tests {
             Some("Available space: 5.0 GiB".to_owned())
         );
         assert_eq!(sessions_space_line(&en(), None, None), None);
+    }
+
+    #[test]
+    fn a_capture_is_called_by_its_name_or_its_date() {
+        let date = "25 December 2026 at 10:00";
+        assert_eq!(capture_title(Some("Hall"), Some(date), "1"), "Hall");
+        assert_eq!(capture_title(None, Some(date), "1"), date);
+        assert_eq!(capture_title(None, None, "1"), "1");
     }
 }

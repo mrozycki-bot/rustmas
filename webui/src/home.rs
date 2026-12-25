@@ -14,7 +14,7 @@ use crate::{
     notify::use_notifier,
     parameters::ParametersPanel,
     scene::{Focus, Scene, SceneHandle, prefers_reduced_motion, use_view_shortcuts},
-    settings::Settings,
+    settings::{Page, Settings},
     state::{Action, AppState, Ops},
     window,
 };
@@ -91,8 +91,8 @@ fn store_drag_mode(animation_id: &str, mode: DragMode) {
 
 #[derive(Properties, PartialEq)]
 pub struct HomeProps {
-    /// The settings section shown, if any.
-    pub settings: Option<String>,
+    /// The page of the settings shown, if any.
+    pub settings: Option<Page>,
 }
 
 #[yew::function_component(Home)]
@@ -260,7 +260,7 @@ pub fn home(props: &HomeProps) -> Html {
 
     html! {
         <>
-            <Scene handle={handle.clone()} {focus} {phone}
+            <Scene handle={handle.clone()} points={state.points.clone()} {focus} {phone}
                 paint={drag_mode == Some(DragMode::Paint)}
                 on_interact={on_interact} />
 
@@ -292,8 +292,8 @@ pub fn home(props: &HomeProps) -> Html {
                 </div>
             </header>
 
-            if let Some(section) = &props.settings {
-                <Settings section={section.clone()} state={state.clone()} ops={ops.clone()} />
+            if let Some(page) = &props.settings {
+                <Settings page={page.clone()} state={state.clone()} ops={ops.clone()} />
             } else {
                 if !*sheet_open {
                     <div class="controls-bar">

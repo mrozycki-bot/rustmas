@@ -122,7 +122,7 @@ mod tests {
         let config = RustmasConfig {
             database_path: "sqlite::memory:".into(),
             controller: ControllerConfig {
-                points_path: PathBuf::new(),
+                points_path: None,
                 lights: Vec::new(),
                 plugin_path: PathBuf::new(),
             },
@@ -145,7 +145,7 @@ mod tests {
         let config = RustmasConfig {
             database_path: "sqlite::memory:".into(),
             controller: ControllerConfig {
-                points_path: PathBuf::new(),
+                points_path: None,
                 lights: Vec::new(),
                 plugin_path: PathBuf::new(),
             },

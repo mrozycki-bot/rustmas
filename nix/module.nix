@@ -25,6 +25,13 @@ let
       cfg.address;
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [ "services" "rustmas" "initialPoints" ] ''
+      The light positions are kept in the database now. An example layout is used until a capture is
+      applied. An existing lights.csv in the state directory is imported at the first start.
+    '')
+  ];
+
   options.services.rustmas = {
     enable = lib.mkEnableOption "Rustmas, animated Christmas lights with a web UI";
 
@@ -41,8 +48,7 @@ in
       default = "/var/lib/rustmas";
       readOnly = true;
       description = ''
-        Directory with the database, the light positions (`lights.csv`), the animation plugins
-        and the capture sessions.
+        Directory with the database, the animation plugins and the capture sessions.
       '';
     };
 
@@ -75,16 +81,6 @@ in
       description = ''
         Light endpoints to send frames to, as `controller.lights` in `Rustmas.example.yaml`. With
         none, the animations can only be seen in the visualizer of the web UI.
-      '';
-    };
-
-    initialPoints = lib.mkOption {
-      type = lib.types.path;
-      default = ../lights.csv.example;
-      defaultText = lib.literalExpression "./lights.csv.example";
-      description = ''
-        Light positions copied to `lights.csv` in the state directory if it does not exist yet.
-        Later changes are made by capturing positions, and are kept.
       '';
     };
 
@@ -156,6 +152,8 @@ in
         port = lib.mkDefault cfg.port;
       };
       controller = {
+        # Earlier versions kept the light positions there. The web API imports the file once, and
+        # does without if there is none. Goes away together with the import.
         points_path = lib.mkDefault "${cfg.stateDir}/lights.csv";
         plugin_path = lib.mkDefault pluginDir;
         lights = lib.mkDefault cfg.lights;
@@ -187,12 +185,9 @@ in
         # The web API reads Rustmas.yaml from its working directory.
         ln -sfn ${configFile} Rustmas.yaml
 
-        # It needs both files to start, and changes them later.
+        # It needs the file to start, and changes it later.
         if [ ! -e db.sqlite ]; then
           install -m 600 ${../db.sqlite.example} db.sqlite
-        fi
-        if [ ! -e lights.csv ]; then
-          install -m 644 ${cfg.initialPoints} lights.csv
         fi
 
         # The bundled animations are linked into a directory of the state, so that plugins

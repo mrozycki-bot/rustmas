@@ -18,7 +18,6 @@ use lightfx::{Color, Frame};
 use rustmas_animator::{
     Controller, ControllerConfig, EventGenerators,
     light_client::{LightClient, LightClientError, LightsConfig, combined::CombinedLightClient},
-    points_from_path,
 };
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, watch};
@@ -28,7 +27,7 @@ use crate::{
     config::{CaptureConfig, RustmasConfig},
     db::SharedDbConnection,
     events, parameters,
-    points::{self, PointsStore},
+    points::{PointsSource, PointsStore},
     resume, state, visualizer,
 };
 
@@ -49,13 +48,8 @@ impl TestDir {
     pub fn at(path: PathBuf) -> Self {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(path.join("plugins")).unwrap();
-        std::fs::write(path.join("lights.csv"), ORIGINAL_POINTS).unwrap();
         std::fs::write(path.join("db.sqlite"), "").unwrap();
         Self(path)
-    }
-
-    pub fn points_file(&self) -> PathBuf {
-        self.0.join("lights.csv")
     }
 
     pub fn captures(&self) -> PathBuf {
@@ -65,17 +59,6 @@ impl TestDir {
     pub fn session(&self, id: &str) -> PathBuf {
         self.captures().join("sessions").join(id)
     }
-
-    pub fn backups(&self) -> Vec<PathBuf> {
-        match std::fs::read_dir(self.captures().join("backups")) {
-            Ok(entries) => {
-                let mut backups: Vec<_> = entries.map(|e| e.unwrap().path()).collect();
-                backups.sort();
-                backups
-            }
-            Err(_) => Vec::new(),
-        }
-    }
 }
 
 impl Drop for TestDir {
@@ -84,7 +67,20 @@ impl Drop for TestDir {
     }
 }
 
-pub const ORIGINAL_POINTS: &str = "0.5,0.0,0.0\n0.0,0.5,0.0\n0.0,0.0,0.5\n";
+pub const ORIGINAL_POINTS: [(f64, f64, f64); 3] =
+    [(0.5, 0.0, 0.0), (0.0, 0.5, 0.0), (0.0, 0.0, 0.5)];
+
+/// What a new backend without a database uses.
+#[derive(Default)]
+pub enum InitialPoints {
+    /// [`ORIGINAL_POINTS`], from a session which is gone.
+    #[default]
+    Original,
+    /// Nothing is configured, as after a fresh installation.
+    Example,
+    /// The points file of an earlier version is configured.
+    Import(PathBuf),
+}
 
 /// Records what the controller sends, in the place of the visualizer.
 #[derive(Clone, Default)]
@@ -226,8 +222,7 @@ pub struct Options {
     /// How long the backend tries to set the lights, if not briefly.
     pub confirmation_timeout: Option<Duration>,
     pub idle_timeout: Option<Duration>,
-    /// Renaming over the points file fails.
-    pub failing_rename: bool,
+    pub points: InitialPoints,
     pub event_generators: EventGenerators,
 }
 
@@ -246,6 +241,8 @@ impl Options {
 pub struct Backend {
     pub controller: web::Data<AnimationController>,
     pub points: web::Data<PointsStore>,
+    pub capture: web::Data<capture::Logic>,
+    pub db: SharedDbConnection,
     pub observer: Observer,
     pub address: SocketAddr,
     client: reqwest::Client,
@@ -265,7 +262,10 @@ impl Backend {
         let config = RustmasConfig {
             database_path: dir.0.join("db.sqlite"),
             controller: ControllerConfig {
-                points_path: dir.points_file(),
+                points_path: match &options.points {
+                    InitialPoints::Import(path) => Some(path.clone()),
+                    _ => None,
+                },
                 lights: options.lights,
                 plugin_path: dir.0.join("plugins"),
             },
@@ -276,19 +276,29 @@ impl Backend {
             server: Default::default(),
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
+        let points = PointsStore::load(db.clone()).await.unwrap();
+        capture::import_points(&config, &points).await.unwrap();
+        if matches!(options.points, InitialPoints::Original) && points.source().is_none() {
+            let source = PointsSource {
+                session: "0".into(),
+                inputs_revision: 0,
+                positions_version: None,
+                offset: [0.0; 3],
+            };
+            points
+                .replace(source, ORIGINAL_POINTS.to_vec())
+                .await
+                .unwrap();
+        }
+        let points = web::Data::new(points);
         let state = state::SharedState::default();
         let parameters = web::Data::new(parameters::Logic::from(db.clone(), state.clone()));
-        let animations =
-            web::Data::new(animations::Logic::from(db.clone(), &config, state.clone()).unwrap());
-        let mut store = PointsStore::new(
-            config.controller.points_path.clone(),
-            config.capture.path.join("backups"),
-            points_from_path(&config.controller.points_path).unwrap(),
-        );
-        if options.failing_rename {
-            store = store.with_failing_rename();
-        }
-        let points = web::Data::new(store);
+        let animations = web::Data::new(animations::Logic::from(
+            db.clone(),
+            &config,
+            state.clone(),
+            points.current().to_vec(),
+        ));
 
         let observer = Observer::default();
         let lights = CombinedLightClient::builder()
@@ -307,10 +317,11 @@ impl Backend {
                 .unwrap_or(Duration::from_millis(1500)),
         );
         let endpoint_count = controller.endpoint_count();
-        let resume_storage = resume::Storage::new(db);
+        let resume_storage = resume::Storage::new(db.clone());
         resume::restore(&resume_storage, &controller, &animations, &parameters).await;
         state.event_generators_changed(&controller).await;
         let saver = resume::Saver::start(resume_storage, &state);
+        state.points_changed(points.in_use());
         let controller = web::Data::new(Mutex::new(controller));
 
         let mut capture = capture::Logic::new(
@@ -319,6 +330,7 @@ impl Backend {
             controller.clone(),
             points.clone(),
             animations.clone(),
+            state.clone(),
         );
         if let Some(timeout) = options.idle_timeout {
             capture = capture.with_idle_timeout(timeout);
@@ -329,13 +341,13 @@ impl Backend {
         let visualizer = visualizer::service_factory(receiver);
         let shared_state = state.clone();
         let app_data = (controller.clone(), points.clone(), web::Data::new(state));
+        let capture_data = capture.clone();
         let server = HttpServer::new(move || {
             App::new()
                 .service(events::service())
                 .service(animations::service())
                 .service(parameters::service())
                 .service(capture::service())
-                .service(points::service())
                 .service(state::service())
                 .service(visualizer())
                 .app_data(app_data.0.clone())
@@ -343,7 +355,7 @@ impl Backend {
                 .app_data(app_data.2.clone())
                 .app_data(parameters.clone())
                 .app_data(animations.clone())
-                .app_data(capture.clone())
+                .app_data(capture_data.clone())
         })
         .workers(2)
         .disable_signals()
@@ -358,6 +370,8 @@ impl Backend {
         Self {
             controller,
             points,
+            capture,
+            db,
             observer,
             address,
             client: reqwest::Client::new(),

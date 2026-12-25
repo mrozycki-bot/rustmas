@@ -15,6 +15,7 @@ use yew::prelude::*;
 use crate::{
     camera,
     capture::{self, CaptureAction, CaptureState},
+    dates,
     lights::Lights,
     review::Review,
     sessions::Sessions,
@@ -762,6 +763,8 @@ fn result_screen(props: &ResultProps) -> Html {
             let missing = points.iter().filter(|p| **p == (-1.0, -1.0, -1.0)).count();
             let is_tree =
                 matches!(&*status, Some(Ok(status)) if status.kind == CaptureKind::ThreeD);
+            // They can be deleted in the web UI.
+            let has_pictures = matches!(&*status, Some(Ok(status)) if status.pictures);
             let mark = {
                 let (on_go, id) = (props.on_go.clone(), props.id.clone());
                 Callback::from(move |_| {
@@ -776,17 +779,26 @@ fn result_screen(props: &ResultProps) -> Html {
                     <p>{ words::positions_summary(&t, points.len() - missing, missing) }</p>
                     if is_tree {
                         <p>{ words::centered_on(&t, *trunk) }</p>
+                    }
+                    if is_tree && has_pictures {
                         <button class="secondary" onclick={mark}>{ t.t("result-mark-trunk") }</button>
                     }
                 </>
             }
         }
     };
+    let title = match &*status {
+        Some(Ok(status)) => {
+            let date = dates::local(&t, &status.created_at);
+            words::capture_title(status.name.as_deref(), date.as_deref(), &status.id)
+        }
+        _ => props.id.clone(),
+    };
     let can_apply = matches!(&*result, Some(Ok(ResultOutcome::Positions { .. }))) && !*busy;
 
     html! {
         <div class="screen">
-            <h1>{ t.t_args("result-title", &[("id", props.id.as_str().into())]) }</h1>
+            <h1>{ title }</h1>
             {
                 match &*status {
                     None => html! { <p>{ t.t("result-reading") }</p> },
@@ -805,7 +817,7 @@ fn result_screen(props: &ResultProps) -> Html {
                                 html! {
                                     <li>
                                         <strong>{ words::view_label(&t, name) }</strong>{ format!(": {line}") }
-                                        if view.completed.is_some() {
+                                        if view.completed.as_ref().is_some_and(|c| c.pictures) {
                                             <button class="secondary" onclick={Callback::from(move |_| on_go.emit(Screen::Review { id: id.clone(), view: name }))}>
                                                 { t.t("result-review") }
                                             </button>

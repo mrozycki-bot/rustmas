@@ -1,8 +1,9 @@
 //! Changes are carried out completely, and nothing gets in between their parts, whatever the
 //! clients do.
 
-use std::{fs, time::Duration};
+use std::time::Duration;
 
+use rustmas_light_detection::read_coordinates;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -65,21 +66,9 @@ async fn applying_is_finished_after_the_client_disconnects() {
     drop(controller);
 
     eventually(|| async { backend.points.current().len() == TREE_LIGHTS }).await;
-    assert_eq!(fs::read(dir.points_file()).unwrap(), result);
+    let points = read_coordinates(result.as_slice()).unwrap();
+    assert_eq!(*backend.points.current(), points[..]);
     eventually(|| async { !backend.lights_reserved().await }).await;
-}
-
-#[actix_web::test]
-async fn centering_is_finished_after_the_client_disconnects() {
-    let dir = TestDir::new();
-    let backend = Backend::start(&dir).await;
-    let controller = backend.controller.lock().await;
-    let body = json!({ "x": 1, "y": 0, "z": 0 }).to_string();
-    post_and_disconnect(&backend, "/points/center/", &body).await;
-    assert_eq!(backend.points.current()[0], (0.5, 0.0, 0.0));
-    drop(controller);
-
-    eventually(|| async { backend.points.current()[0] == (-0.5, 0.0, 0.0) }).await;
 }
 
 #[actix_web::test]

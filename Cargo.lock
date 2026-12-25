@@ -5210,6 +5210,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustmas-capture-review"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+ "webapi-model",
+ "yew 0.21.0",
+]
+
+[[package]]
 name = "rustmas-configurator"
 version = "0.1.0"
 dependencies = [
@@ -5346,6 +5357,7 @@ dependencies = [
  "js-sys",
  "lightfx 0.1.0",
  "log",
+ "rustmas-capture-review",
  "rustmas-i18n",
  "rustmas-visualizer",
  "rustmas-webapi-client",
@@ -5356,6 +5368,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-logger",
  "web-sys",
+ "webapi-model",
  "yew 0.21.0",
  "yew-router",
 ]
