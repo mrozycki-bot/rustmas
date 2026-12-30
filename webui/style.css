@@ -57,6 +57,18 @@
     unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* In Pixelify Sans the 5 looks like an S and the capital Z like a 2, so digits, the colon and Z come
+   from Silkscreen, at the size of the letters around them. */
+@font-face {
+    font-family: "Clear Digits";
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url("fonts/Silkscreen-Regular-latin.woff2") format("woff2");
+    unicode-range: U+0030-003A, U+005A;
+    size-adjust: 88%;
+}
+
 :root {
     color-scheme: light;
     --night: #0d1436;
@@ -97,7 +109,7 @@ body {
     inset: 0;
     overflow: hidden;
     container-type: inline-size;
-    font-family: "Pixelify Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: "Clear Digits", "Pixelify Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
     font-size: 16px;
     line-height: 1.35;
     color: var(--text);
