@@ -6,11 +6,14 @@ use tokio::{
     net::TcpStream,
     time::{Duration, timeout},
 };
-use webapi_model::state::{PlayingValues, PointsInUse, StateUpdate};
+use webapi_model::state::{PlayingValues, PointsInUse, Program, StateUpdate};
 
-use crate::capture::tests::{
-    apply::{PLUGIN_ID, install_plugin, switch_to_plugin},
-    harness::{Backend, TestDir, ok},
+use crate::{
+    capture::tests::{
+        apply::{PLUGIN_ID, install_plugin, switch_to_plugin},
+        harness::{Backend, TestDir, ok},
+    },
+    program::tests::{Test, entries, with_entries},
 };
 
 /// Reads the messages of the websocket.
@@ -318,4 +321,97 @@ async fn pictures_are_not_announced() {
         .await;
     assert_eq!(drain(&mut watcher).await, (None, true));
     backend.stop().await;
+}
+
+#[actix_web::test]
+async fn the_playlist_playing_comes_together_with_its_animation() {
+    let test = Test::new().await;
+    let backend = &test.backend;
+    let mut watcher = Watcher::connect(backend).await;
+    let first = watcher.next().await;
+    assert_eq!(first.program, Some(Program::default()));
+    let mut playlists = first.playlists.unwrap();
+
+    // Only the list of playlists changes.
+    let playlist = test.create(&entries(&[1.0, 2.0])).await;
+    let update = watcher.next().await;
+    assert!(update.playlists.unwrap() > playlists);
+    playlists = update.playlists.unwrap();
+    assert_eq!((update.playing, update.program), (None, None));
+
+    // Every entry comes in the same message as its animation.
+    test.play(&playlist).await;
+    for expected in [1, 2] {
+        let update = watcher.next().await;
+        let animation = update.playing.unwrap().animation.unwrap();
+        assert_eq!(animation.values["level"].number(), Some(expected as f64));
+        let playing = update.program.unwrap().playlist.unwrap();
+        assert_eq!((playing.position, playing.seconds_left), (expected, 60));
+        assert_eq!(update.playlists, None);
+        test.pass(30);
+        watcher.assert_silent().await;
+        if expected == 1 {
+            test.pass(30);
+        }
+    }
+
+    // Pausing isn't about the animation.
+    for (path, paused) in [("pause", true), ("continue", false)] {
+        backend.act(&format!("/program/{path}/")).await;
+        let update = watcher.next().await;
+        assert_eq!((update.playing, update.values), (None, None));
+        let playing = update.program.unwrap().playlist.unwrap();
+        assert_eq!((playing.paused, playing.seconds_left), (paused, 30));
+    }
+
+    // Nor is a change of the playlist.
+    let mut body = with_entries(&playlist, playlist["entries"].as_array().unwrap());
+    body["name"] = "Morning".into();
+    let playlist = test.replace(&playlist, body).await;
+    let (mut name, mut revision) = (None, None);
+    while name.is_none() || revision.is_none() {
+        let update = watcher.next().await;
+        assert_eq!(update.playing, None);
+        name = update.program.map(|p| p.playlist.unwrap().name).or(name);
+        revision = update.playlists.or(revision);
+    }
+    assert_eq!(name.unwrap(), "Morning");
+    assert!(revision.unwrap() > playlists);
+
+    // Keeping changed values in the entry makes them saved ones.
+    ok("set", set(backend, json!({ "level": 7.0 })).await);
+    assert!(watcher.next_values().await.unsaved);
+    let entry = &playlist["entries"][1]["id"];
+    let path = format!("/playlists/{}/entries/{entry}/values/", playlist["id"]);
+    let values = json!({ "values": { "level": 7.0 } });
+    ok("keep", backend.put_json(&path, values).await);
+    let mut saved = None;
+    while saved.is_none() {
+        saved = watcher.next().await.values;
+    }
+    assert!(!saved.unwrap().unsaved);
+
+    // Picking an animation ends it.
+    switch_to_plugin(backend).await;
+    let update = watcher.next().await;
+    assert!(update.playing.unwrap().animation.is_some());
+    assert_eq!(update.program, Some(Program::default()));
+    // Without a playlist, there is nothing to say about it.
+    backend.act("/animations/turn_off/").await;
+    let update = watcher.next().await;
+    assert!(update.playing.is_some());
+    assert_eq!(update.program, None);
+    test.stop().await;
+}
+
+/// Entries whose animation is removed can't be played.
+#[actix_web::test]
+async fn other_animations_announce_the_playlists_too() {
+    let test = Test::new().await;
+    let mut watcher = Watcher::connect(&test.backend).await;
+    watcher.next().await;
+    test.backend.act("/animations/discover/").await;
+    let update = watcher.next().await;
+    assert!(update.animations.is_some() && update.playlists.is_some());
+    test.stop().await;
 }
