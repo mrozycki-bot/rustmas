@@ -18,6 +18,27 @@ pub fn tab(title: &str, close: Option<(Callback<MouseEvent>, String)>) -> Html {
     }
 }
 
+/// The tabs of windows which lie in the same place, one behind the other. `selected` is the index of
+/// the one in front.
+pub fn tabs(titles: &[String], selected: usize, on_select: &Callback<usize>) -> Html {
+    html! {
+        <div class="win-tabs desktop-only" role="tablist">
+            { for titles.iter().enumerate().map(|(i, title)| {
+                let onclick = {
+                    let on_select = on_select.clone();
+                    Callback::from(move |_| on_select.emit(i))
+                };
+                html! {
+                    <button type="button" role="tab" class="win-tab"
+                        aria-selected={(i == selected).to_string()} {onclick}>
+                        { title }
+                    </button>
+                }
+            }) }
+        </div>
+    }
+}
+
 /// The tab of a panel that is drawn as a window on a desktop only (on a phone it sits in the
 /// controls sheet, which has its own).
 pub fn panel_tab(title: &str) -> Html {

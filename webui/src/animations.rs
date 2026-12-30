@@ -4,7 +4,10 @@ use rustmas_webapi_client::Animation;
 use web_sys::HtmlInputElement;
 use yew::{Callback, Html, Properties, TargetCast, html};
 
-use crate::{i18n::use_t, icons, window};
+use crate::{
+    i18n::{Translator, use_t},
+    icons,
+};
 
 /// The chips (their messages), with the tags each one matches. `All` matches everything but the
 /// test animations.
@@ -35,13 +38,38 @@ fn shown(animation: &Animation, filter: usize, query: &str) -> bool {
     matches_query && matches_filter
 }
 
+/// Whether `animation` is in a list with a search but no filters.
+pub fn found(animation: &Animation, query: &str) -> bool {
+    shown(animation, 0, query)
+}
+
+/// The search field above a list of `count` animations.
+pub fn search(
+    t: &Translator,
+    count: usize,
+    query: &str,
+    oninput: Callback<yew::InputEvent>,
+) -> Html {
+    html! {
+        <label class="search">
+            { icons::search() }
+            <span class="sr-only">{ t.t("animations-search") }</span>
+            <input type="search"
+                placeholder={t.t_args("animations-search-placeholder", &[("count", count.into())])}
+                value={query.to_owned()} {oninput} />
+        </label>
+    }
+}
+
 #[derive(Properties, PartialEq)]
 pub struct AnimationPanelProps {
     pub animations: Option<Vec<Animation>>,
     pub current: Option<String>,
     pub on_pick: Callback<Animation>,
-    /// Extra classes (`shown` on the phone's tab).
-    pub class: &'static str,
+    /// The tabs on top of the window.
+    pub tabs: Html,
+    /// Extra classes (`shown` on the phone's tab, `behind` another window on a desktop).
+    pub class: String,
 }
 
 #[yew::function_component(AnimationPanel)]
@@ -104,15 +132,9 @@ pub fn animation_panel(props: &AnimationPanelProps) -> Html {
     html! {
         <section class={format!("panel anims window {}", props.class)}
             aria-label={t.t("tab-animations")}>
-            { window::panel_tab(&t.t("tab-animations")) }
+            { props.tabs.clone() }
             <div class="panel-head">
-                <label class="search">
-                    { icons::search() }
-                    <span class="sr-only">{ t.t("animations-search") }</span>
-                    <input type="search"
-                        placeholder={t.t_args("animations-search-placeholder", &[("count", count.into())])}
-                        value={(*query).clone()} {oninput} />
-                </label>
+                { search(&t, count, &query, oninput) }
                 <div class="chips" role="group" aria-label={t.t("animations-filter")}>
                     { for FILTERS.iter().enumerate().map(|(i, (label, _))| {
                         let on = *filter == i;

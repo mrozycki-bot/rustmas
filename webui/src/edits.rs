@@ -41,6 +41,17 @@ impl SharedValues {
             .or_else(|| self.values.get(owner)?.get(id))
     }
 
+    /// All values of `owner`, with the changes made here.
+    pub fn all(&self, owner: &str) -> Values {
+        let mut values = self.values.get(owner).cloned().unwrap_or_default();
+        for ((edited, id), edit) in &self.edits {
+            if edited == owner {
+                values.insert(id.clone(), edit.value.clone());
+            }
+        }
+        values
+    }
+
     /// Whether there are changes which the shared values don't contain yet.
     pub fn edited(&self) -> bool {
         !self.edits.is_empty()

@@ -1,5 +1,6 @@
 //! The one page of the app: the scene, and the panels (or the settings) floating on it.
 
+use futures_util::future::abortable;
 use wasm_bindgen::{JsCast, closure::Closure};
 use yew::{Callback, Html, Properties, html};
 use yew_router::prelude::use_navigator;
@@ -13,9 +14,12 @@ use crate::{
     icons,
     notify::use_notifier,
     parameters::ParametersPanel,
+    playlist_edits::PlaylistEdits,
+    playlists::PlaylistsPanel,
     scene::{Focus, Scene, SceneHandle, prefers_reduced_motion, use_view_shortcuts},
     settings::{Page, Settings},
-    state::{Action, AppState, Ops},
+    state::{Action, AppState, Ops, Pick},
+    transport::{PlaylistStatus, Transport},
     window,
 };
 
@@ -25,6 +29,7 @@ const PHONE_WIDTH: f64 = 900.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
     Animations,
+    Playlists,
     Parameters,
     View,
 }
@@ -105,6 +110,7 @@ pub fn home(props: &HomeProps) -> Html {
     let ops = Ops {
         param_edits: (*yew::use_memo((), |_| EditQueue::default())).clone(),
         event_edits: (*yew::use_memo((), |_| EditQueue::default())).clone(),
+        playlist_edits: (*yew::use_memo((), |_| PlaylistEdits::default())).clone(),
         api: api.clone(),
         dispatch: state.dispatcher(),
         notify: notify.clone(),
@@ -115,6 +121,8 @@ pub fn home(props: &HomeProps) -> Html {
     let phone = use_is_phone();
     let sheet_open = yew::use_state(|| false);
     let tab = yew::use_state(|| Tab::Animations);
+    // Which of the two windows on the left of a desktop is in front.
+    let left = yew::use_state(|| Tab::Animations);
     let auto_rotate = yew::use_state(|| !prefers_reduced_motion());
     let drag_mode_changes = yew::use_state(|| 0u32);
 
@@ -129,6 +137,18 @@ pub fn home(props: &HomeProps) -> Html {
             ops.load();
             let live = ops.follow();
             move || drop(live)
+        }
+    });
+
+    yew::use_effect_with(state.playlists_revision, {
+        let ops = ops.clone();
+        move |_| {
+            // An answer to an earlier request must not arrive after a later one.
+            let (load, handle) = abortable(async move { ops.load_playlists().await });
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = load.await;
+            });
+            move || handle.abort()
         }
     });
 
@@ -209,22 +229,53 @@ pub fn home(props: &HomeProps) -> Html {
         let state = state.clone();
         let ops = ops.clone();
         let tab = tab.clone();
-        Callback::from(move |animation: rustmas_webapi_client::Animation| {
-            if state.current.as_deref() == Some(animation.id.as_str()) {
-                return;
-            }
+        Callback::from(move |pick: Pick| {
             if state.dirty() {
-                state.dispatch(Action::AskSwitch(animation.id));
+                state.dispatch(Action::AskSwitch(pick));
                 tab.set(Tab::Parameters);
             } else {
-                ops.switch(animation.id, animation.name);
+                let name = state.pick_name(&pick);
+                ops.pick(pick, name);
             }
         })
+    };
+    let on_pick_animation = {
+        let on_pick = on_pick.clone();
+        let current = state.current.clone();
+        Callback::from(move |animation: rustmas_webapi_client::Animation| {
+            if current.as_deref() != Some(animation.id.as_str()) {
+                on_pick.emit(Pick::Animation(animation.id));
+            }
+        })
+    };
+    let show_tab = {
+        let (tab, left) = (tab.clone(), left.clone());
+        Callback::from(move |which: Tab| {
+            tab.set(which);
+            if matches!(which, Tab::Animations | Tab::Playlists) {
+                left.set(which);
+            }
+        })
+    };
+    const LEFT: [Tab; 2] = [Tab::Animations, Tab::Playlists];
+    let left_tabs = window::tabs(
+        &[t.t("tab-animations"), t.t("tab-playlists")],
+        LEFT.iter().position(|which| *which == *left).unwrap_or(0),
+        &show_tab.reform(|i: usize| LEFT[i]),
+    );
+    let left_class = |which: Tab| {
+        let shown = if *tab == which { "shown" } else { "" };
+        let behind = if *left == which { "" } else { "behind" };
+        format!("{shown} {behind}")
     };
 
     let turn_off = {
         let ops = ops.clone();
         Callback::from(move |_| ops.turn_off())
+    };
+    let next = {
+        let ops = ops.clone();
+        Callback::from(move |_| ops.step(true))
     };
     let toggle_settings = {
         let navigator = navigator.clone();
@@ -274,13 +325,27 @@ pub fn home(props: &HomeProps) -> Html {
                     { icons::star() }
                     <h1 class="wordmark">{ "Rustmas" }</h1>
                 </div>
-                <div class="now-playing window desktop-only" aria-live="polite">
+                <div class="now-playing window desktop-only">
                     <span class={status_dot} aria-hidden="true"></span>
-                    if let Some(name) = &name {
+                    if state.playlist.is_none() && lights_on {
                         <span class="label">{ t.t("now-playing") }</span>
-                        <span class="name">{ name }</span>
-                    } else {
-                        <span class="name">{ t.t("lights-off") }</span>
+                    }
+                    <div class="lines">
+                        <div class="line">
+                            // Only the name is announced, not the time counting down.
+                            <span class="name" aria-live="polite">
+                                { name.clone().unwrap_or_else(|| t.t("lights-off")) }
+                            </span>
+                            if let Some(playlist) = &state.playlist {
+                                <span class="label">
+                                    <PlaylistStatus playlist={playlist.clone()}
+                                        received={state.playlist_received} />
+                                </span>
+                            }
+                        </div>
+                    </div>
+                    if let Some(playlist) = &state.playlist {
+                        <Transport ops={ops.clone()} paused={playlist.paused} />
                     }
                 </div>
                 <div class="top-actions">
@@ -304,7 +369,21 @@ pub fn home(props: &HomeProps) -> Html {
                     <div class="controls-bar">
                         <div class="current window">
                             <span class={status_dot} aria-hidden="true"></span>
-                            <span class="name">{ name.clone().unwrap_or_else(|| t.t("lights-off")) }</span>
+                            <span class="two-lines">
+                                <span class="name">{ name.clone().unwrap_or_else(|| t.t("lights-off")) }</span>
+                                if let Some(playlist) = &state.playlist {
+                                    <span class="sub">
+                                        <PlaylistStatus playlist={playlist.clone()} short=true
+                                            received={state.playlist_received} />
+                                    </span>
+                                }
+                            </span>
+                            if state.playlist.is_some() {
+                                <button type="button" class="btn ico" onclick={next}
+                                    aria-label={t.t("playlist-next")} title={t.t("playlist-next")}>
+                                    { icons::next() }
+                                </button>
+                            }
                         </div>
                         <button type="button" class="btn gold" onclick={open_sheet}>
                             { icons::sliders() }{ t.t("controls") }
@@ -317,12 +396,12 @@ pub fn home(props: &HomeProps) -> Html {
                     </div>
                     <div class="sheet-tabs">
                         <div class="segmented" role="tablist" aria-label={t.t("controls")}>
-                            { for [(Tab::Animations, "tab-animations"), (Tab::Parameters, "tab-parameters"),
-                                    (Tab::View, "tab-view")].into_iter().map(|(which, label)| {
+                            { for [(Tab::Animations, "tab-animations"), (Tab::Playlists, "tab-playlists"),
+                                    (Tab::Parameters, "tab-parameters"), (Tab::View, "tab-view")].into_iter().map(|(which, label)| {
                                 let on = *tab == which;
                                 let onclick = {
-                                    let tab = tab.clone();
-                                    Callback::from(move |_| tab.set(which))
+                                    let show_tab = show_tab.clone();
+                                    Callback::from(move |_| show_tab.emit(which))
                                 };
                                 html! {
                                     <button type="button" role="tab" aria-selected={on.to_string()}
@@ -334,8 +413,10 @@ pub fn home(props: &HomeProps) -> Html {
                         </div>
                     </div>
                     <AnimationPanel animations={state.translated_animations()}
-                        current={state.current.clone()} {on_pick}
-                        class={shown(Tab::Animations)} />
+                        current={state.current.clone()} on_pick={on_pick_animation}
+                        tabs={left_tabs.clone()} class={left_class(Tab::Animations)} />
+                    <PlaylistsPanel state={state.clone()} ops={ops.clone()} {on_pick}
+                        tabs={left_tabs} class={left_class(Tab::Playlists)} />
                     <ParametersPanel state={state.clone()} ops={ops.clone()}
                         class={shown(Tab::Parameters)} />
                     <CameraBar handle={handle.clone()} auto_rotate={*auto_rotate} {on_auto_rotate}

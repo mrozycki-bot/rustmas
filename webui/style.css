@@ -504,6 +504,23 @@ body {
     white-space: nowrap;
 }
 
+.now-playing .lines {
+    min-width: 0;
+    line-height: 1.2;
+}
+
+.now-playing .line {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+}
+
+.now-playing .line .label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .now-playing .name {
     font-weight: 700;
     white-space: nowrap;
@@ -661,7 +678,8 @@ body {
 
 .params-foot .btn {
     flex: 1;
-    padding: 0 10px;
+    /* "Zaktualizuj" needs the width. */
+    padding: 0 4px;
 }
 
 .params-foot .btn.gold {
@@ -1448,6 +1466,299 @@ textarea.field {
     width: 36px;
 }
 
+/* Two windows in the same place, with a title tab each. */
+
+.win-tabs {
+    position: absolute;
+    left: -1px;
+    top: -27px;
+    display: flex;
+    z-index: 1;
+}
+
+.win-tabs .win-tab {
+    position: static;
+    padding: 0 12px;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.win-tabs .win-tab + .win-tab {
+    margin-left: -1px;
+}
+
+.win-tabs .win-tab[aria-selected=false] {
+    height: 24px;
+    margin-top: 3px;
+    background: #c4c4c4;
+    box-shadow: inset 1px 1px 0 #eee, inset -1px 0 0 #8a8a8a;
+    font-weight: 500;
+}
+
+.win-tabs .win-tab:focus-visible,
+.rowbtn:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+}
+
+.panel.behind {
+    display: none;
+}
+
+/* Playlists */
+
+.small {
+    font-size: 14px;
+    color: var(--muted);
+}
+
+.sel .small {
+    color: var(--select-text);
+}
+
+.two-lines {
+    flex: 1;
+    min-width: 0;
+    line-height: 1.2;
+}
+
+.two-lines .name,
+.two-lines .sub {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.two-lines .sub {
+    font-size: 14px;
+    color: var(--muted);
+}
+
+.transport {
+    display: flex;
+    flex: none;
+    gap: 4px;
+}
+
+.transport .btn {
+    width: 40px;
+    min-height: 40px;
+    padding: 0;
+}
+
+.phone-transport {
+    display: none;
+}
+
+.pl-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 10px;
+    list-style: none;
+}
+
+.pl {
+    display: flex;
+    align-items: center;
+    padding-right: 6px;
+    background: #ececec;
+    border: 1px solid #b5b5b5;
+}
+
+.pl.sel,
+.entry.sel {
+    background: var(--select);
+    color: var(--select-text);
+    outline: 1px dotted var(--select-text);
+    outline-offset: -3px;
+}
+
+.rowbtn {
+    flex: 1;
+    min-width: 0;
+    min-height: 54px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 10px;
+    border: 0;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+}
+
+.rowbtn .t {
+    flex: 1;
+    min-width: 0;
+}
+
+.rowbtn b {
+    display: block;
+    overflow-wrap: anywhere;
+}
+
+.pl-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 12px 12px 8px;
+}
+
+.pl-head .btn {
+    flex: none;
+}
+
+.pl-head .field {
+    flex: 1;
+    min-width: 0;
+    font-weight: 700;
+}
+
+.pl-head b {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.pl-search {
+    padding: 0 12px 8px;
+}
+
+.pl-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
+    border-top: 1px solid var(--line);
+    box-shadow: inset 0 1px 0 #fff;
+}
+
+.pl-foot .btn {
+    flex: 1;
+}
+
+.empty {
+    margin: 16px;
+    padding: 24px 18px;
+    text-align: center;
+    background: #ececec;
+    border: 1px dashed #6b6b6b;
+}
+
+.empty p {
+    margin: 0 0 14px;
+}
+
+.empty p:last-child {
+    margin-bottom: 0;
+}
+
+.entries {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.entries-none {
+    padding: 8px 16px;
+}
+
+.entry {
+    border-bottom: 1px solid var(--line);
+}
+
+.entry .rowbtn {
+    width: 100%;
+    min-height: 46px;
+}
+
+.entry .num {
+    flex: none;
+    width: 20px;
+    text-align: right;
+    color: var(--muted);
+}
+
+.entry .len {
+    font-size: 14px;
+    white-space: nowrap;
+}
+
+.entry .dot.color {
+    outline: 1px solid #111;
+}
+
+.entry.broken b {
+    text-decoration: line-through;
+    color: var(--muted);
+}
+
+.entry-tools {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px 8px 12px;
+}
+
+.entry-tools .btn {
+    width: 40px;
+    min-height: 44px;
+    padding: 0;
+}
+
+.entry-tools output {
+    min-width: 54px;
+    text-align: center;
+    font-weight: 700;
+}
+
+.entry-tools .gap {
+    flex: 1;
+}
+
+.check-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.check-row input {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    accent-color: var(--focus);
+}
+
+.panel .check-row {
+    padding: 4px 14px;
+}
+
+.add-to {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+}
+
+/* Between the brand and the buttons there isn't room for everything. */
+@container (max-width: 1180px) {
+    .now-playing {
+        max-width: 440px;
+    }
+
+    .now-playing .line {
+        flex-direction: column;
+        gap: 0;
+    }
+
+    .now-playing .line > * {
+        max-width: 100%;
+    }
+}
+
 /* Phone */
 
 @container (max-width: 900px) {
@@ -1484,7 +1795,7 @@ textarea.field {
         display: flex;
         align-items: center;
         gap: 10px;
-        padding: 0 16px;
+        padding: 0 4px 0 12px;
     }
 
     .controls-bar .current .name {
@@ -1496,7 +1807,24 @@ textarea.field {
 
     .controls-bar .btn {
         min-height: 52px;
-        padding: 0 20px;
+        padding: 0 14px;
+    }
+
+    .controls-bar .current .btn {
+        min-height: 44px;
+        padding: 0;
+    }
+
+    .phone-transport {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px 0;
+    }
+
+    .phone-transport .small {
+        flex: 1;
+        min-width: 0;
     }
 
     .sheet {
@@ -1530,6 +1858,11 @@ textarea.field {
 
     .sheet-tabs [role=tablist] {
         flex: 1;
+    }
+
+    .sheet-tabs .item {
+        padding: 0 2px;
+        font-size: 15px;
     }
 
     .panel,

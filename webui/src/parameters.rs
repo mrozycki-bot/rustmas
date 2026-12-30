@@ -2,7 +2,8 @@
 //! and the question asked when switching away from unsaved changes.
 
 use rustmas_webapi_client::ParameterValue;
-use yew::{Callback, Html, Properties, UseReducerHandle, html};
+use web_sys::HtmlSelectElement;
+use yew::{Callback, Html, Properties, TargetCast, UseReducerHandle, html};
 
 use crate::{
     controls::ParameterControl,
@@ -58,17 +59,21 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
     };
 
     let prompt = state.pending_switch.as_ref().map(|pending| {
-        let pending_name = state.name(pending);
+        let pending_name = state.pick_name(pending);
         let switch = {
             let ops = props.ops.clone();
-            let (id, name) = (pending.clone(), pending_name.clone());
-            Callback::from(move |_| ops.switch(id.clone(), name.clone()))
+            let (pick, name) = (pending.clone(), pending_name.clone());
+            Callback::from(move |_| ops.pick(pick.clone(), name.clone()))
         };
         let save_then_switch = {
             let ops = props.ops.clone();
-            let current = state.current.clone().unwrap_or_default();
-            let (id, name) = (pending.clone(), pending_name.clone());
-            Callback::from(move |_| ops.save_then_switch(current.clone(), id.clone(), name.clone()))
+            let save = state.to_save();
+            let (pick, name) = (pending.clone(), pending_name.clone());
+            Callback::from(move |_| {
+                if let Some(save) = &save {
+                    ops.save_then_pick(save.clone(), pick.clone(), name.clone());
+                }
+            })
         };
         let keep = {
             let state = state.clone();
@@ -138,6 +143,47 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
         }
     };
 
+    // Appends the animation with the values shown.
+    let add_to = state
+        .playlists
+        .as_ref()
+        .zip(config)
+        .filter(|(p, _)| !p.is_empty());
+    let add_to = add_to.map(|(playlists, config)| {
+        let onchange = {
+            let ops = props.ops.clone();
+            let playlists = playlists.clone();
+            let animation = (config.id.clone(), name.clone().unwrap_or_default());
+            let values = state.params.all(&config.id);
+            Callback::from(move |e: yew::Event| {
+                let select: HtmlSelectElement = e.target_unchecked_into();
+                let picked = select.value().parse::<u64>().ok();
+                select.set_value("");
+                if let Some(playlist) = playlists.iter().find(|p| Some(p.id) == picked) {
+                    let playlist = (playlist.id, playlist.name.clone());
+                    ops.add_to_playlist(playlist, animation.clone(), Some(values.clone()));
+                }
+            })
+        };
+        html! {
+            <div class="control add-to">
+                <label class="control-name" for="add-to">{ t.t("params-add") }</label>
+                <select class="field" id="add-to" {onchange}>
+                    <option value="" selected=true>{ t.t("params-add-pick") }</option>
+                    { for playlists.iter().map(|playlist| html! {
+                        <option key={playlist.id} value={playlist.id.to_string()}>
+                            { &playlist.name }
+                        </option>
+                    }) }
+                </select>
+            </div>
+        }
+    });
+
+    let save_label = match state.playlist {
+        Some(_) => "params-save-entry",
+        None => "params-save",
+    };
     let has_params = config.is_some_and(|c| !c.schema.parameters.is_empty());
     let footer = has_params.then(|| {
         let reload = {
@@ -151,8 +197,12 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
         };
         let save = {
             let ops = props.ops.clone();
-            let current = state.current.clone().unwrap_or_default();
-            Callback::from(move |_| ops.save(current.clone()))
+            let save = state.to_save();
+            Callback::from(move |_| {
+                if let Some(save) = &save {
+                    ops.save(save.clone());
+                }
+            })
         };
         html! {
             <div class="params-foot">
@@ -160,7 +210,7 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
                     onclick={reload}>{ t.t("params-reload") }</button>
                 <button type="button" class="btn" title={t.t("params-reset-hint")}
                     onclick={reset}>{ t.t("params-reset") }</button>
-                <button type="button" class="btn gold" onclick={save}>{ t.t("params-save") }</button>
+                <button type="button" class="btn gold" onclick={save}>{ t.t(save_label) }</button>
             </div>
         }
     });
@@ -172,13 +222,25 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
             <div class="params-head">
                 <div>
                     <h2 class="display-heading">{ name.unwrap_or_else(|| t.t("lights-off")) }</h2>
+                    if let Some(playlist) = &state.playlist {
+                        <span class="small">{ t.t_args("params-entry", &[
+                            ("position", playlist.position.into()),
+                            ("name", (&playlist.name).into()),
+                        ]) }</span>
+                    }
                 </div>
                 if state.dirty() {
                     <span class="pill">{ t.t("params-unsaved") }</span>
                 }
             </div>
             { for prompt }
-            <div class="scroll params-body">{ body }</div>
+            <div class="scroll params-body">
+                { body }
+                if state.dirty() && state.playlist.is_some() {
+                    <p class="note small">{ t.t("params-entry-hint") }</p>
+                }
+                { add_to }
+            </div>
             { for footer }
         </section>
     }

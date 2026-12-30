@@ -17,6 +17,7 @@ controls-hide = Ukryj sterowanie
 ## Tabs of the controls sheet (phone)
 
 tab-animations = Animacje
+tab-playlists = Playlisty
 tab-parameters = Parametry
 tab-view = Widok
 
@@ -43,7 +44,7 @@ filter-testing = Testowe
 
 params-panel = Parametry animacji
 params-unsaved = Niezapisane
-params-lights-off = Lampki są wyłączone. Wybierz animację, aby je włączyć.
+params-lights-off = Lampki są wyłączone. Wybierz animację lub playlistę, aby je włączyć.
 params-none = Ta animacja nie ma parametrów.
 params-actions = Akcje
 params-reload = Przeładuj
@@ -51,10 +52,71 @@ params-reload-hint = Wczytaj wtyczkę ponownie z dysku
 params-reset = Przywróć
 params-reset-hint = Wróć do ostatnio zapisanych wartości
 params-save = Zapisz
+params-save-entry = Zaktualizuj
+params-entry = Pozycja { $position }, { $name }
+params-entry-hint = Zmiany działają do końca tej pozycji. „Zaktualizuj” zachowa je w playliście.
+params-add = Dodaj do playlisty
+params-add-pick = Z tymi ustawieniami, do…
 switch-prompt = Przełączyć na { $next }? Niezapisane zmiany w animacji „{ $current }” przepadną.
 switch-confirm = Przełącz
 switch-save-first = Zapisz i przełącz
 switch-keep = Edytuj dalej
+
+## Playlists
+
+playlists-none = Nie ma jeszcze playlist
+playlists-none-hint = Playlista odtwarza po kolei kilka animacji, każdą z własnymi ustawieniami.
+playlists-all = Wszystkie playlisty
+playlist-new = Nowa playlista
+playlist-empty = Pusta
+playlist-about = { $count ->
+    [one] { $count } animacja, { $length }
+    [few] { $count } animacje, { $length }
+   *[other] { $count } animacji, { $length }
+}
+playlist-shuffled = , losowo
+playlist-play-name = Odtwórz: { $name }
+playlist-play = Odtwórz
+playlist-name = Nazwa playlisty
+playlist-shuffle = Losowa kolejność
+playlist-add = Dodaj
+playlist-add-to = Dodaj do: { $name }
+playlist-back = Wróć do playlisty
+playlist-no-entries = Jeszcze nic tu nie ma. Dodaj animacje albo użyj „Dodaj do playlisty” pod parametrami, aby dodać animację z jej obecnymi ustawieniami.
+playlist-delete = Usuń playlistę
+playlist-delete-question = Usunąć playlistę „{ $name }”? Tego nie można cofnąć.
+playlist-delete-confirm = Usuń
+playlist-delete-keep = Zostaw
+entry-unavailable = Niezainstalowana, pomijana
+entry-shorter = Krócej
+entry-longer = Dłużej
+entry-play = Odtwórz teraz
+entry-up = Przesuń w górę
+entry-down = Przesuń w dół
+entry-remove = Usuń z playlisty
+duration-minutes = { $count } min
+duration-hours = { $count } godz.
+
+playlist-left = zostało { $time }
+playlist-left-short = { $time }
+playlist-paused = bez przełączania
+playlist-waiting = czeka na koniec nagrania
+playlist-previous = Poprzednia animacja
+playlist-next = Następna animacja
+playlist-pause = Zostań przy tej animacji
+playlist-continue = Wznów playlistę
+
+done-playlist-add = { $animation }: dodano do „{ $playlist }”
+done-playlist-delete = Usunięto: { $name }
+error-play = Nie udało się odtworzyć: { $name }
+error-step = Nie udało się zmienić animacji
+error-pause = Nie udało się wstrzymać ani wznowić playlisty
+error-playlists-load = Nie udało się wczytać playlist
+error-playlist-create = Nie udało się utworzyć playlisty
+error-playlist-delete = Nie udało się usunąć playlisty „{ $name }”
+error-playlist-change = Nie udało się zmienić playlisty
+error-playlist-stale = Ktoś inny właśnie zmienił tę playlistę. Widać ją taką, jaka jest teraz, a Twoja zmiana nie została wprowadzona.
+error-playlist-add = Nie udało się dodać animacji „{ $animation }” do „{ $playlist }”
 
 ## Parameter controls
 
@@ -99,6 +161,7 @@ error-reload = Nie udało się przeładować animacji
 error-trigger = Nie udało się wysłać „{ $name }”
 done-turn-off = Lampki wyłączone
 done-save = Parametry zapisane
+done-save-entry = Pozycja zaktualizowana
 done-reset = Przywrócono zapisane wartości
 done-reload = Animacja przeładowana
 done-trigger = Wysłano „{ $name }”

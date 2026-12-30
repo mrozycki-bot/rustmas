@@ -108,3 +108,39 @@ pub fn trash() -> Html {
 pub fn close() -> Html {
     stroke(16, "2.4", html! { <path d="M6 6l12 12M18 6L6 18" /> })
 }
+
+pub fn play() -> Html {
+    stroke(
+        18,
+        "2.4",
+        html! { <path d="M7 5l12 7-12 7z" fill="currentColor" /> },
+    )
+}
+
+pub fn pause() -> Html {
+    stroke(18, "4", html! { <path d="M8 5v14M16 5v14" /> })
+}
+
+pub fn previous() -> Html {
+    stroke(
+        18,
+        "2.4",
+        html! { <path d="M18 5L8 12l10 7zM5 5v14" fill="currentColor" /> },
+    )
+}
+
+pub fn next() -> Html {
+    stroke(
+        18,
+        "2.4",
+        html! { <path d="M6 5l10 7-10 7zM19 5v14" fill="currentColor" /> },
+    )
+}
+
+pub fn up() -> Html {
+    stroke(18, "2.4", html! { <path d="M6 15l6-6 6 6" /> })
+}
+
+pub fn down() -> Html {
+    stroke(18, "2.4", html! { <path d="M6 9l6 6 6-6" /> })
+}

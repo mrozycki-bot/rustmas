@@ -8,16 +8,21 @@ use std::{collections::HashMap, rc::Rc};
 use animation_api::event::Event;
 use gloo_timers::future::TimeoutFuture;
 use rustmas_webapi_client::{
-    Animation, Configuration, ParameterValue, RustmasApiClient,
+    Animation, Configuration, GatewayError, ParameterValue, RustmasApiClient,
+    playlists::{
+        AppendEntryRequest, CreatePlaylistRequest, DEFAULT_DURATION_SECONDS, Playlist,
+        ReplacePlaylistRequest,
+    },
     state::{PlayingPlaylist, PointsInUse, StateUpdate, StopReason, StoppedAnimation},
 };
-use yew::{Reducible, UseReducerDispatcher};
+use yew::{Callback, Reducible, UseReducerDispatcher};
 
 use crate::{
-    edits::{Batch, EditQueue, Key, Sent, SharedValues},
+    edits::{Batch, EditQueue, Key, Sent, SharedValues, Values},
     i18n::{AnimationTexts, Translator},
     live::{Live, LiveEvent},
     notify::Notifier,
+    playlist_edits::PlaylistEdits,
 };
 
 /// Changes of a control being dragged are sent at most this often.
@@ -26,6 +31,22 @@ const SEND_INTERVAL_MS: u32 = 100;
 /// A control not used for this long shows the shared value, even if it didn't tell that the user
 /// let go of it.
 const EDIT_EXPIRES_MS: u32 = 5000;
+
+/// What the user picked while there were unsaved changes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick {
+    Animation(String),
+    Playlist { id: u64, entry: Option<u64> },
+}
+
+/// What saving the parameters shown means.
+#[derive(Clone, PartialEq)]
+pub struct ToSave {
+    animation: String,
+    /// The playlist and the entry which plays. They are saved there rather than for the animation.
+    entry: Option<(u64, u64)>,
+    values: Values,
+}
 
 #[derive(Clone, Default, PartialEq)]
 pub struct AppState {
@@ -41,6 +62,12 @@ pub struct AppState {
     unsaved: bool,
     /// The playlist playing. Known only while the shared state is being received.
     pub playlist: Option<PlayingPlaylist>,
+    /// When `playlist` was received, in milliseconds.
+    pub playlist_received: f64,
+    /// All playlists, `None` until loaded.
+    pub playlists: Option<Vec<Playlist>>,
+    /// Another one when the playlists have to be loaded again.
+    pub playlists_revision: Option<u64>,
     /// Why the lights are off, if the backend has stopped an animation.
     pub stopped: Option<StoppedAnimation>,
     /// The event sources, `None` until loaded. Their values are in `events`.
@@ -52,8 +79,8 @@ pub struct AppState {
     pub captures: Option<u64>,
     /// The shared state is being received.
     pub live: bool,
-    /// An animation picked while there were unsaved changes, waiting for an answer.
-    pub pending_switch: Option<String>,
+    /// Something picked while there were unsaved changes, waiting for an answer.
+    pub pending_switch: Option<Pick>,
     /// The translations of the animations into the language of the page.
     pub texts: AnimationTexts,
 }
@@ -62,6 +89,16 @@ impl AppState {
     /// The values differ from the saved ones, whoever changed them.
     pub fn dirty(&self) -> bool {
         self.unsaved || self.params.edited()
+    }
+
+    /// What saving the parameters means now; `None` with the lights off.
+    pub fn to_save(&self) -> Option<ToSave> {
+        let animation = self.current.clone()?;
+        Some(ToSave {
+            entry: self.playlist.as_ref().map(|p| (p.playlist_id, p.entry_id)),
+            values: self.params.all(&animation),
+            animation,
+        })
     }
 
     /// The value shown for a parameter of the animation playing.
@@ -107,6 +144,7 @@ impl AppState {
         if let Some(program) = update.program {
             let entry = self.entry();
             self.playlist = program.playlist;
+            self.playlist_received = js_sys::Date::now();
             if self.entry() != entry {
                 // They were made to the previous entry, maybe one of the same animation.
                 self.params.forget_edits();
@@ -130,6 +168,9 @@ impl AppState {
         if let Some(points) = update.points {
             self.points = Some(points);
         }
+        if let Some(playlists) = update.playlists {
+            self.playlists_revision = Some(playlists);
+        }
         if let Some(captures) = update.captures {
             self.captures = Some(captures);
         }
@@ -138,6 +179,32 @@ impl AppState {
         if !self.dirty() {
             // Someone saved or undid the changes that the question about switching is about.
             self.pending_switch = None;
+        }
+    }
+
+    pub fn find_playlist(&self, id: u64) -> Option<&Playlist> {
+        self.playlists.as_ref()?.iter().find(|p| p.id == id)
+    }
+
+    /// Takes over playlists, unless newer versions of them are known.
+    fn set_playlists(&mut self, playlists: Vec<Playlist>) {
+        let newest = playlists.into_iter().map(|playlist| {
+            self.find_playlist(playlist.id)
+                .filter(|known| known.revision > playlist.revision)
+                .cloned()
+                .unwrap_or(playlist)
+        });
+        self.playlists = Some(newest.collect());
+    }
+
+    /// The name of what was picked.
+    pub fn pick_name(&self, pick: &Pick) -> String {
+        match pick {
+            Pick::Animation(id) => self.name(id),
+            Pick::Playlist { id, .. } => self
+                .find_playlist(*id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
         }
     }
 
@@ -246,7 +313,11 @@ pub enum Action {
         sent: Sent,
     },
     Saved,
-    AskSwitch(String),
+    Playlists(Vec<Playlist>),
+    /// A playlist was changed or created here.
+    PlaylistChanged(Playlist),
+    PlaylistDeleted(u64),
+    AskSwitch(Pick),
     CancelSwitch,
     Translated(AnimationTexts),
 }
@@ -319,7 +390,21 @@ impl Reducible for AppState {
             }
             Action::Refused { target, sent } => state.values_mut(target).fail(&sent),
             Action::Expired { target, sent } => state.values_mut(target).expire(&sent),
-            Action::AskSwitch(id) => state.pending_switch = Some(id),
+            Action::Playlists(playlists) => state.set_playlists(playlists),
+            Action::PlaylistChanged(playlist) => {
+                let mut playlists = state.playlists.clone().unwrap_or_default();
+                match playlists.iter_mut().find(|p| p.id == playlist.id) {
+                    Some(old) => *old = playlist,
+                    None => playlists.push(playlist),
+                }
+                state.set_playlists(playlists);
+            }
+            Action::PlaylistDeleted(id) => {
+                if let Some(playlists) = &mut state.playlists {
+                    playlists.retain(|p| p.id != id);
+                }
+            }
+            Action::AskSwitch(pick) => state.pending_switch = Some(pick),
             Action::CancelSwitch => state.pending_switch = None,
             Action::Translated(texts) => state.texts = texts,
         }
@@ -332,6 +417,7 @@ impl Reducible for AppState {
 pub struct Ops {
     pub param_edits: EditQueue,
     pub event_edits: EditQueue,
+    pub playlist_edits: PlaylistEdits,
     pub api: RustmasApiClient,
     pub dispatch: UseReducerDispatcher<AppState>,
     pub notify: Notifier,
@@ -379,16 +465,191 @@ impl Ops {
         });
     }
 
-    /// Saves the parameters of `current`, then switches to the animation `id`.
-    pub fn save_then_switch(&self, current: String, id: String, name: String) {
+    /// Plays what the user picked, whose name is `name`.
+    pub fn pick(&self, pick: Pick, name: String) {
+        match pick {
+            Pick::Animation(id) => self.switch(id, name),
+            Pick::Playlist { id, entry } => self.play(id, entry, name),
+        }
+    }
+
+    /// Plays a playlist, from the entry given or the first one.
+    fn play(&self, id: u64, entry: Option<u64>, name: String) {
         self.spawn(async move |ops| {
-            ops.param_edits.flushed().await;
-            if let Err(e) = ops.api.save_params(current).await {
+            let result = ops.api.play_playlist(id, entry).await;
+            ops.dispatch.dispatch(Action::CancelSwitch);
+            if let Err(e) = result {
+                let message = ops.t.t_args("error-play", &[("name", name.into())]);
+                ops.notify.failure(&message, &e);
+            }
+        });
+    }
+
+    /// Goes to the next entry of the playlist, or the previous one.
+    pub fn step(&self, forward: bool) {
+        self.spawn(async move |ops| {
+            let result = if forward {
+                ops.api.next_entry().await
+            } else {
+                ops.api.previous_entry().await
+            };
+            ops.report_playlist("error-step", result);
+        });
+    }
+
+    /// Stays on the entry which plays, or goes on with the playlist.
+    pub fn pause(&self, paused: bool) {
+        self.spawn(async move |ops| {
+            let result = ops.api.pause_playlist(paused).await;
+            ops.report_playlist("error-pause", result);
+        });
+    }
+
+    fn report_playlist(&self, message: &str, result: Result<(), GatewayError>) {
+        if let Err(e) = result {
+            // The playlist may have ended a moment ago, which the page is about to show.
+            if !e.is_not_playing() {
+                self.notify.failure(&self.t.t(message), &e);
+            }
+        }
+    }
+
+    /// Loads all playlists again.
+    pub async fn load_playlists(&self) {
+        match self.api.list_playlists().await {
+            Ok(playlists) => {
+                for playlist in &playlists {
+                    self.playlist_edits.received(playlist);
+                }
+                self.dispatch.dispatch(Action::Playlists(playlists));
+            }
+            Err(e) => self.notify.failure(&self.t.t("error-playlists-load"), &e),
+        }
+    }
+
+    fn playlist_changed(&self, playlist: Playlist) {
+        self.playlist_edits.received(&playlist);
+        self.dispatch.dispatch(Action::PlaylistChanged(playlist));
+    }
+
+    /// Creates an empty playlist and tells its ID.
+    pub fn create_playlist(&self, name: String, created: Callback<u64>) {
+        self.spawn(async move |ops| {
+            let request = CreatePlaylistRequest {
+                name,
+                shuffle: false,
+                entries: vec![],
+            };
+            match ops.api.create_playlist(&request).await {
+                Ok(playlist) => {
+                    let id = playlist.id;
+                    ops.playlist_changed(playlist);
+                    created.emit(id);
+                }
+                Err(e) => ops.notify.failure(&ops.t.t("error-playlist-create"), &e),
+            }
+        });
+    }
+
+    pub fn delete_playlist(&self, id: u64, name: String) {
+        self.spawn(async move |ops| match ops.api.delete_playlist(id).await {
+            Ok(()) => {
+                ops.dispatch.dispatch(Action::PlaylistDeleted(id));
+                let text = ops
+                    .t
+                    .t_args("done-playlist-delete", &[("name", name.into())]);
+                ops.notify.info(text);
+            }
+            Err(e) => {
+                let message = ops
+                    .t
+                    .t_args("error-playlist-delete", &[("name", name.into())]);
+                ops.notify.failure(&message, &e);
+            }
+        });
+    }
+
+    /// Changes a playlist, after the changes made before.
+    pub fn edit_playlist(
+        &self,
+        id: u64,
+        change: impl FnOnce(&mut ReplacePlaylistRequest) + 'static,
+    ) {
+        if !self.playlist_edits.push(id, Box::new(change)) {
+            return;
+        }
+        self.spawn(async |ops| {
+            while let Some((id, request)) = ops.playlist_edits.take() {
+                match ops.api.replace_playlist(id, &request).await {
+                    Ok(playlist) => ops.playlist_changed(playlist),
+                    Err(e) => {
+                        ops.playlist_edits.forget(id);
+                        if e.is_stale() {
+                            ops.notify.error(ops.t.t("error-playlist-stale"));
+                            ops.load_playlists().await;
+                        } else {
+                            ops.notify.failure(&ops.t.t("error-playlist-change"), &e);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    /// Adds an animation to the end of a playlist, with the values given or its saved ones.
+    pub fn add_to_playlist(
+        &self,
+        playlist: (u64, String),
+        animation: (String, String),
+        values: Option<Values>,
+    ) {
+        self.spawn(async move |ops| {
+            let request = AppendEntryRequest {
+                animation_id: animation.0,
+                values,
+                duration_seconds: DEFAULT_DURATION_SECONDS,
+            };
+            let names = [
+                ("animation", animation.1.into()),
+                ("playlist", playlist.1.into()),
+            ];
+            match ops.api.append_entry(playlist.0, &request).await {
+                Ok(playlist) => {
+                    ops.playlist_changed(playlist);
+                    ops.notify.info(ops.t.t_args("done-playlist-add", &names));
+                }
+                Err(e) => ops
+                    .notify
+                    .failure(&ops.t.t_args("error-playlist-add", &names), &e),
+            }
+        });
+    }
+
+    /// Saves the parameters shown, for the entry which plays or else for the animation.
+    async fn save_now(&self, save: ToSave) -> Result<(), GatewayError> {
+        self.param_edits.flushed().await;
+        match save.entry {
+            Some((playlist, entry)) => {
+                let changed = self
+                    .api
+                    .set_entry_values(playlist, entry, save.values)
+                    .await?;
+                self.playlist_changed(changed);
+            }
+            None => self.api.save_params(save.animation).await?,
+        }
+        self.dispatch.dispatch(Action::Saved);
+        Ok(())
+    }
+
+    /// Saves the parameters shown, then plays what was picked.
+    pub fn save_then_pick(&self, save: ToSave, pick: Pick, name: String) {
+        self.spawn(async move |ops| {
+            if let Err(e) = ops.save_now(save).await {
                 ops.dispatch.dispatch(Action::CancelSwitch);
                 return ops.notify.failure(&ops.t.t("error-save"), &e);
             }
-            ops.dispatch.dispatch(Action::Saved);
-            ops.switch(id, name);
+            ops.pick(pick, name);
         });
     }
 
@@ -498,14 +759,14 @@ impl Ops {
         }
     }
 
-    pub fn save(&self, animation: String) {
+    pub fn save(&self, save: ToSave) {
         self.spawn(async move |ops| {
-            ops.param_edits.flushed().await;
-            match ops.api.save_params(animation).await {
-                Ok(()) => {
-                    ops.dispatch.dispatch(Action::Saved);
-                    ops.notify.info(ops.t.t("done-save"));
-                }
+            let done = match save.entry {
+                Some(_) => "done-save-entry",
+                None => "done-save",
+            };
+            match ops.save_now(save).await {
+                Ok(()) => ops.notify.info(ops.t.t(done)),
                 Err(e) => ops.notify.failure(&ops.t.t("error-save"), &e),
             }
         });

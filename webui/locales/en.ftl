@@ -21,6 +21,7 @@ controls-hide = Hide controls
 ## Tabs of the controls sheet (phone)
 
 tab-animations = Animations
+tab-playlists = Playlists
 tab-parameters = Parameters
 tab-view = View
 
@@ -44,7 +45,7 @@ filter-testing = Testing
 
 params-panel = Animation parameters
 params-unsaved = Unsaved
-params-lights-off = The lights are off. Pick an animation to turn them on.
+params-lights-off = The lights are off. Pick an animation or a playlist to turn them on.
 params-none = This animation has no parameters.
 params-actions = Actions
 params-reload = Reload
@@ -52,11 +53,74 @@ params-reload-hint = Reload the plugin from disk
 params-reset = Reset
 params-reset-hint = Back to the last saved values
 params-save = Save
+params-save-entry = Update entry
+params-entry = Entry { $position } of { $name }
+params-entry-hint = Changes last until this entry ends. “Update entry” keeps them in the playlist.
+params-add = Add to playlist
+params-add-pick = With these settings, to…
 # $next is the animation picked, $current the one playing.
 switch-prompt = Switch to { $next }? Your unsaved changes to { $current } will be lost.
 switch-confirm = Switch
 switch-save-first = Save, then switch
 switch-keep = Keep editing
+
+## Playlists
+
+playlists-none = No playlists yet
+playlists-none-hint = A playlist plays several animations in turn, each with its own settings.
+playlists-all = All playlists
+playlist-new = New playlist
+playlist-empty = Empty
+# $length is the total, such as “1 h 5 min”.
+playlist-about = { $count ->
+    [one] { $count } animation, { $length }
+   *[other] { $count } animations, { $length }
+}
+# Follows playlist-about or playlist-empty.
+playlist-shuffled = , shuffled
+playlist-play-name = Play { $name }
+playlist-play = Play
+playlist-name = Playlist name
+playlist-shuffle = Shuffle
+playlist-add = Add
+playlist-add-to = Add to { $name }
+playlist-back = Back to the playlist
+playlist-no-entries = Nothing here yet. Add animations, or use “Add to playlist” under the parameters to add one with the settings it has now.
+playlist-delete = Delete playlist
+playlist-delete-question = Delete { $name }? This can't be undone.
+playlist-delete-confirm = Delete
+playlist-delete-keep = Keep
+entry-unavailable = Not installed, skipped
+entry-shorter = Shorter
+entry-longer = Longer
+entry-play = Play this now
+entry-up = Move up
+entry-down = Move down
+entry-remove = Remove from playlist
+duration-minutes = { $count } min
+duration-hours = { $count } h
+
+# What plays: “Evening mix 2/6, 4:12 left”. The short one goes into the bottom bar of a phone.
+playlist-left = { $time } left
+playlist-left-short = { $time } left
+playlist-paused = staying on this one
+playlist-waiting = waiting for the capture
+playlist-previous = Previous animation
+playlist-next = Next animation
+playlist-pause = Stay on this animation
+playlist-continue = Continue the playlist
+
+done-playlist-add = { $animation } added to { $playlist }
+done-playlist-delete = { $name } deleted
+error-play = Couldn't play { $name }
+error-step = Couldn't switch to another animation
+error-pause = Couldn't pause or continue the playlist
+error-playlists-load = Couldn't load the playlists
+error-playlist-create = Couldn't create the playlist
+error-playlist-delete = Couldn't delete { $name }
+error-playlist-change = Couldn't change the playlist
+error-playlist-stale = Someone else has just changed this playlist. It is shown as it is now, and your change was not made.
+error-playlist-add = Couldn't add { $animation } to { $playlist }
 
 ## Parameter controls
 
@@ -101,6 +165,7 @@ error-reload = Couldn't reload the animation
 error-trigger = Couldn't send “{ $name }”
 done-turn-off = Lights turned off
 done-save = Parameters saved
+done-save-entry = Entry updated
 done-reset = Back to the saved values
 done-reload = Animation reloaded
 done-trigger = Sent “{ $name }”

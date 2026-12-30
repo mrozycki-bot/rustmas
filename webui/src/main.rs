@@ -9,9 +9,12 @@ mod icons;
 mod live;
 mod notify;
 mod parameters;
+mod playlist_edits;
+mod playlists;
 mod scene;
 mod settings;
 mod state;
+mod transport;
 mod window;
 
 use std::error::Error;
