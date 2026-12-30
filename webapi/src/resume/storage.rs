@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 
 use log::warn;
-use sqlx::{Executor, Row};
+use sqlx::{Connection, Executor, Row};
 use webapi_model::ParameterValue;
 
-use crate::db::SharedDbConnection;
+use crate::{db::SharedDbConnection, program::StoredPlaylist};
 
 type Values = HashMap<String, ParameterValue>;
 
@@ -18,8 +18,13 @@ impl Storage {
         Self { conn }
     }
 
-    /// Stores the animation playing with its values, or that the lights are off.
-    pub async fn save_playing(&self, playing: Option<(&str, &Values)>) -> anyhow::Result<()> {
+    /// Stores the animation playing with its values, or that the lights are off, and the playlist it
+    /// belongs to.
+    pub async fn save_playing(
+        &self,
+        playing: Option<(&str, &Values)>,
+        playlist: Option<&StoredPlaylist>,
+    ) -> anyhow::Result<()> {
         let query = match playing {
             Some((animation_id, values)) => sqlx::query(
                 "INSERT INTO playing_animation(id, animation, parameters) VALUES (0, ?, ?) \
@@ -30,8 +35,50 @@ impl Storage {
             .bind(serde_json::to_string(values)?),
             None => sqlx::query("DELETE FROM playing_animation;"),
         };
-        self.conn.lock().await.execute(query).await?;
+        let playlist_query = match playlist {
+            Some(playlist) => sqlx::query(
+                "INSERT INTO playing_playlist\
+                 (id, playlist, entry, seconds_left, paused, entry_order, failed) \
+                 VALUES (0, ?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT(id) DO UPDATE SET \
+                 playlist = excluded.playlist, entry = excluded.entry, \
+                 seconds_left = excluded.seconds_left, paused = excluded.paused, \
+                 entry_order = excluded.entry_order, failed = excluded.failed;",
+            )
+            .bind(playlist.playlist_id as i64)
+            .bind(playlist.entry_id as i64)
+            .bind(playlist.seconds_left)
+            .bind(playlist.paused)
+            .bind(serde_json::to_string(&playlist.order)?)
+            .bind(serde_json::to_string(&playlist.failed)?),
+            None => sqlx::query("DELETE FROM playing_playlist;"),
+        };
+        let mut conn = self.conn.lock().await;
+        let mut transaction = conn.begin().await?;
+        transaction.execute(query).await?;
+        transaction.execute(playlist_query).await?;
+        transaction.commit().await?;
         Ok(())
+    }
+
+    /// The playlist which played last. It counts only together with the animation: removing that
+    /// is the way out of one which hangs the backend.
+    pub async fn fetch_playlist(&self) -> anyhow::Result<Option<StoredPlaylist>> {
+        let query = sqlx::query(
+            "SELECT playlist, entry, seconds_left, paused, entry_order, failed \
+             FROM playing_playlist;",
+        );
+        let Some(row) = self.conn.lock().await.fetch_optional(query).await? else {
+            return Ok(None);
+        };
+        Ok(Some(StoredPlaylist {
+            playlist_id: row.try_get::<i64, _>("playlist")? as u64,
+            entry_id: row.try_get::<i64, _>("entry")? as u64,
+            seconds_left: row.try_get("seconds_left")?,
+            paused: row.try_get("paused")?,
+            order: serde_json::from_str(row.try_get("entry_order")?)?,
+            failed: serde_json::from_str(row.try_get("failed")?)?,
+        }))
     }
 
     /// The animation which played last and its values, unless the lights were turned off.

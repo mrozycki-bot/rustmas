@@ -267,9 +267,10 @@ impl Logic {
         values: HashMap<String, ParameterValue>,
         controller: &rustmas_animator::Controller,
         parameters: &parameters::Logic,
+        entry: Option<(PlaylistState, PlaylistEntry)>,
     ) -> Result<bool, LogicError> {
         let result = self
-            .try_resume(animation_id, values, controller, parameters)
+            .try_resume(animation_id, values, controller, parameters, entry)
             .await;
         let Err(error) = result else {
             return Ok(true);
@@ -289,6 +290,7 @@ impl Logic {
         values: HashMap<String, ParameterValue>,
         controller: &rustmas_animator::Controller,
         parameters: &parameters::Logic,
+        entry: Option<(PlaylistState, PlaylistEntry)>,
     ) -> Result<(), LogicError> {
         let mut plugin = self.load(animation_id).await?;
         let Configuration {
@@ -299,9 +301,12 @@ impl Logic {
             .configuration()
             .await
             .map_err(AnimationFactoryError::from)?;
-        let saved = parameters
-            .saved(animation_id)
-            .await
+        let (playlist, entry) = entry.unzip();
+        let saved = match entry {
+            Some(entry) => Some(entry.values),
+            None => parameters.saved(animation_id).await,
+        };
+        let saved = saved
             .filter(|saved| *saved != values)
             .map(|saved| reconcile_parameters(defaults.clone(), saved, &schema));
 
@@ -311,7 +316,9 @@ impl Logic {
             .await
             .map_err(AnimationFactoryError::from)?;
         controller.switch_animation(plugin).await?;
-        self.state.animation_started(controller, saved, None).await;
+        self.state
+            .animation_started(controller, saved, playlist)
+            .await;
         Ok(())
     }
 

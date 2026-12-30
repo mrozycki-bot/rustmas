@@ -10,10 +10,13 @@ use std::collections::HashMap;
 
 use log::{info, warn};
 use rustmas_animator::Controller;
+use webapi_model::playlists::PlaylistEntry;
 
 use crate::{
     animations,
     parameters::{self, reconcile_parameters},
+    program::{PlaylistState, Program},
+    state::SharedState,
 };
 
 pub use saver::Saver;
@@ -28,16 +31,27 @@ pub async fn restore(
     controller: &Controller,
     animations: &animations::Logic,
     parameters: &parameters::Logic,
+    program: &Program,
+    state: &SharedState,
 ) {
     restore_generators(storage, controller).await;
 
     match storage.fetch_playing().await {
         Ok(Some((id, values))) => {
-            match animations.resume(&id, values, controller, parameters).await {
+            let entry = restore_playlist(storage, &id, program).await;
+            let playlist = entry.as_ref().map(|(playlist, _)| playlist.clone());
+            let resumed = animations
+                .resume(&id, values, controller, parameters, entry)
+                .await;
+            if playlist.is_some() && !matches!(resumed, Ok(true)) {
+                // It goes on with the next entry.
+                state.playlist_state_changed(playlist);
+            }
+            match resumed {
                 Ok(true) => info!("Continuing with animation {id}"),
                 // It would fail at every start.
                 Ok(false) => {
-                    if let Err(e) = storage.save_playing(None).await {
+                    if let Err(e) = storage.save_playing(None, None).await {
                         warn!("Cannot forget animation {id}: {e}");
                     }
                 }
@@ -46,6 +60,39 @@ pub async fn restore(
         }
         Ok(None) => {}
         Err(e) => warn!("Cannot read which animation played last: {e}"),
+    }
+}
+
+/// The playlist which played with the animation given, and its entry.
+async fn restore_playlist(
+    storage: &Storage,
+    animation_id: &str,
+    program: &Program,
+) -> Option<(PlaylistState, PlaylistEntry)> {
+    let restored = match storage.fetch_playlist().await {
+        Ok(Some(stored)) => program
+            .restore(stored, animation_id)
+            .await
+            .map_err(anyhow::Error::from),
+        Ok(None) => return None,
+        Err(e) => Err(e),
+    };
+    match restored {
+        Ok(Some(restored)) => {
+            info!(
+                "Continuing with the playlist {:?}",
+                restored.0.playlist_name
+            );
+            Some(restored)
+        }
+        Ok(None) => {
+            warn!("The playlist which played, or its entry, is gone");
+            None
+        }
+        Err(e) => {
+            warn!("Cannot continue with the playlist: {e}");
+            None
+        }
     }
 }
 

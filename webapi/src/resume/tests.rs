@@ -6,9 +6,12 @@ use animation_api::schema::{EnumOption, ParameterSchema, ParameterValue, ValueSc
 use events::event_generator::EventGenerator;
 use serde_json::{Value, json};
 
-use crate::capture::tests::{
-    apply::{PLUGIN_ID, install_plugin, switch_to_plugin},
-    harness::{Backend, Options, TestDir, eventually, ok},
+use crate::{
+    capture::tests::{
+        apply::{PLUGIN_ID, install_plugin, switch_to_plugin},
+        harness::{Backend, Options, TestDir, eventually, ok},
+    },
+    program::tests::{OTHER, Test, entries, entry, program},
 };
 
 async fn restart(backend: Backend, dir: &TestDir) -> Backend {
@@ -247,4 +250,111 @@ async fn changed_event_generators_keep_their_parameters() {
     let backend = with_microphones(&dir, &["built-in", "usb"]).await;
     assert_eq!(devices(&backend), ["usb", "built-in"]);
     backend.stop().await;
+}
+
+#[actix_web::test]
+async fn a_playlist_continues_in_the_middle_of_an_entry() {
+    let test = Test::new().await;
+    test.playing(&[1.0, 2.0, 3.0]).await;
+    test.backend.act("/program/next/").await;
+    test.pass(20);
+    set_level(&test.backend, 7.0).await;
+
+    let test = test.restart().await;
+
+    let playing = program(&test.backend).unwrap();
+    assert_eq!((playing.position, playing.entry_count), (2, 3));
+    assert_eq!((playing.seconds_left, playing.paused), (40, false));
+    assert_eq!(level(&test.backend).await, 7.0);
+    assert!(unsaved(&test.backend).await);
+    test.backend.act("/params/reset/").await;
+    assert_eq!(level(&test.backend).await, 2.0);
+    assert!(!unsaved(&test.backend).await);
+
+    test.pass(40);
+    test.expect_level(3.0).await;
+    test.stop().await;
+}
+
+#[actix_web::test]
+async fn a_paused_round_in_random_order_continues() {
+    let test = Test::new().await;
+    let levels = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let body = json!({ "name": "Party", "shuffle": true, "entries": entries(&levels) });
+    let playlist = ok("create", test.backend.post_json("/playlists/", body).await);
+    test.play(&playlist).await;
+    let mut played = vec![level(&test.backend).await.as_f64().unwrap()];
+    test.backend.act("/program/next/").await;
+    played.push(level(&test.backend).await.as_f64().unwrap());
+    test.backend.act("/program/pause/").await;
+
+    let test = test.restart().await;
+
+    test.pass(1000);
+    test.settle().await;
+    let playing = program(&test.backend).unwrap();
+    assert_eq!((playing.seconds_left, playing.paused), (60, true));
+    for _ in 2..levels.len() {
+        test.backend.act("/program/next/").await;
+        played.push(level(&test.backend).await.as_f64().unwrap());
+    }
+    played.sort_by(f64::total_cmp);
+    assert_eq!(played, levels);
+    test.stop().await;
+}
+
+#[actix_web::test]
+async fn what_is_left_of_a_playlist_continues() {
+    // The animation of the entry is gone: the next one follows.
+    let test = Test::new().await;
+    let playlist = test
+        .create(&[entry(PLUGIN_ID, 1.0), entry(OTHER, 2.0)])
+        .await;
+    test.play(&playlist).await;
+    let plugin = test.dir.0.join("plugins/gray.crab");
+    let moved = test.dir.0.join("gray.moved");
+    fs::rename(&plugin, &moved).unwrap();
+    let test = test.restart().await;
+    test.expect_position(2).await;
+    assert_eq!(playing(&test.backend).await, OTHER);
+    fs::rename(&moved, &plugin).unwrap();
+
+    // The entry is gone: the animation goes on.
+    let remove = sqlx::query("DELETE FROM playlist_entries;");
+    remove
+        .execute(&mut *test.backend.db.lock().await)
+        .await
+        .unwrap();
+    let test = test.restart().await;
+    assert_eq!(program(&test.backend), None);
+    assert_eq!(playing(&test.backend).await, OTHER);
+    assert_eq!(level(&test.backend).await, 2.0);
+    test.stop().await;
+}
+
+/// This is what the documentation tells to do about an animation which hangs the backend.
+#[actix_web::test]
+async fn without_the_animation_the_playlist_does_not_continue() {
+    let test = Test::new().await;
+    test.playing(&[1.0, 2.0]).await;
+    let Test {
+        dir,
+        backend,
+        clock,
+    } = test;
+    let db = backend.db.clone();
+    backend.stop().await;
+    let remove = sqlx::query("DELETE FROM playing_animation");
+    remove.execute(&mut *db.lock().await).await.unwrap();
+
+    let backend = Backend::start(&dir).await;
+    let test = Test {
+        dir,
+        backend,
+        clock,
+    };
+    test.settle().await;
+    assert_eq!(program(&test.backend), None);
+    assert_eq!(playing(&test.backend).await, Value::Null);
+    test.stop().await;
 }

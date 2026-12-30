@@ -82,7 +82,6 @@ impl Test {
         Backend::start_with(dir, options).await
     }
 
-    #[allow(dead_code)]
     pub async fn restart(self) -> Self {
         self.backend.stop().await;
         let backend = Self::start(&self.dir, &self.clock).await;
@@ -478,5 +477,84 @@ async fn a_late_change_does_not_reach_the_next_entry() {
     // Nor an animation which isn't an entry anymore.
     test.switch(PLUGIN_ID).await;
     assert_error(test.backend.post_json("/params/", set(1)).await, 412);
+    test.stop().await;
+}
+
+#[actix_web::test]
+async fn a_capture_freezes_the_playlist() {
+    let test = Test::new().await;
+    let playlist = test.playing(&[1.0, 2.0]).await;
+    test.pass(20);
+    let session = test.backend.create("2d", 1).await;
+    eventually(|| async { program(&test.backend).unwrap().waiting }).await;
+
+    test.pass(1000);
+    test.settle().await;
+    let waiting = program(&test.backend).unwrap();
+    assert_eq!((waiting.position, waiting.seconds_left), (1, 40));
+    let body = json!({ "playlist_id": playlist["id"] });
+    assert_error(test.backend.post_json("/program/play/", body).await, 409);
+    for path in ["next", "previous"] {
+        let path = format!("/program/{path}/");
+        assert_error(test.backend.post(&path).await, 409);
+    }
+
+    let release = format!("/capture/sessions/{session}/release/");
+    test.backend.act(&release).await;
+    eventually(|| async { !program(&test.backend).unwrap().waiting }).await;
+    assert_eq!(program(&test.backend).unwrap().seconds_left, 40);
+    test.pass(40);
+    test.expect_level(2.0).await;
+    test.stop().await;
+}
+
+#[actix_web::test]
+async fn the_playlist_goes_on_when_a_capture_times_out() {
+    let dir = TestDir::new();
+    let clock = TestClock::at(DateTime::UNIX_EPOCH);
+    let options = Options {
+        clock: Some(clock.clone()),
+        idle_timeout: Some(Duration::from_millis(300)),
+        ..Options::default()
+    };
+    let backend = Backend::start_with(&dir, options).await;
+    install_plugin(&dir, &backend).await;
+    let test = Test {
+        dir,
+        backend,
+        clock,
+    };
+    test.playing(&[1.0, 2.0]).await;
+    test.backend.create("2d", 1).await;
+    eventually(|| async { program(&test.backend).unwrap().waiting }).await;
+
+    eventually(|| async { !program(&test.backend).unwrap().waiting }).await;
+    test.pass(60);
+    test.expect_level(2.0).await;
+    test.stop().await;
+}
+
+#[actix_web::test]
+async fn applying_a_capture_keeps_the_entry_and_its_values() {
+    let test = Test::new().await;
+    test.playing(&[1.0, 2.0]).await;
+    test.backend.act("/program/next/").await;
+    test.pass(20);
+    let set = json!({ "values": { "level": 9.0 } });
+    ok("set", test.backend.post_json("/params/", set).await);
+    let session = test.backend.capture_tree().await;
+
+    let apply = format!("/capture/sessions/{session}/apply/");
+    test.backend.act(&apply).await;
+
+    eventually(|| async { !program(&test.backend).unwrap().waiting }).await;
+    let playing = program(&test.backend).unwrap();
+    assert_eq!((playing.position, playing.seconds_left), (2, 40));
+    assert_eq!(level(&test.backend), Some(9.0));
+    assert!(state(&test.backend).playing.unwrap().unsaved);
+    test.backend.act("/params/reset/").await;
+    assert_eq!(level(&test.backend), Some(2.0));
+    test.pass(40);
+    test.expect_level(1.0).await;
     test.stop().await;
 }

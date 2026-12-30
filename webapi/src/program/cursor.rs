@@ -42,7 +42,6 @@ impl Cursor {
     }
 
     /// Continues a round after a restart. `None` if the entry `current` is gone.
-    #[allow(dead_code)]
     pub fn restore(
         playlist: &Playlist,
         order: Vec<u64>,

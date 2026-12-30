@@ -61,10 +61,14 @@ pub struct PlaylistState {
     /// The lights are reserved.
     pub waiting: bool,
     /// The entries of this round.
-    #[allow(dead_code)]
     pub order: Vec<u64>,
-    #[allow(dead_code)]
     pub failed: Vec<u64>,
+}
+
+impl PlaylistState {
+    pub fn seconds_left(&self) -> u32 {
+        self.countdown.left().as_secs_f64().ceil() as u32
+    }
 }
 
 struct Playing {
@@ -139,6 +143,30 @@ enum Step {
     Previous,
 }
 
+/// Where a playlist was before a restart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredPlaylist {
+    pub playlist_id: u64,
+    pub entry_id: u64,
+    pub seconds_left: u32,
+    pub paused: bool,
+    pub order: Vec<u64>,
+    pub failed: Vec<u64>,
+}
+
+impl From<&PlaylistState> for StoredPlaylist {
+    fn from(state: &PlaylistState) -> Self {
+        Self {
+            playlist_id: state.playlist_id,
+            entry_id: state.entry_id,
+            seconds_left: state.seconds_left(),
+            paused: state.paused,
+            order: state.order.clone(),
+            failed: state.failed.clone(),
+        }
+    }
+}
+
 /// An entry to look for and start.
 struct Plan {
     /// The generation the plan was made in.
@@ -192,6 +220,47 @@ impl Program {
         self.inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Goes on after a restart where the playlist was, if the entry is still in it and has the
+    /// animation given. Returns the values of the entry. The animation has to be started by the
+    /// caller; if it can't be, the next entry follows.
+    pub async fn restore(
+        &self,
+        stored: StoredPlaylist,
+        animation_id: &str,
+    ) -> Result<Option<(PlaylistState, PlaylistEntry)>, PlaylistError> {
+        let playlist = match self.playlists.get(stored.playlist_id).await {
+            Err(PlaylistError::NoSuchPlaylist) => return Ok(None),
+            playlist => playlist?,
+        };
+        let mut inner = self.inner();
+        let entry = playlist
+            .entries
+            .iter()
+            .find(|e| e.id == stored.entry_id && e.animation_id == animation_id)
+            .cloned();
+        let cursor = Cursor::restore(
+            &playlist,
+            stored.order,
+            stored.failed.into_iter().collect(),
+            stored.entry_id,
+            &mut inner.random,
+        );
+        let (Some(entry), Some(cursor)) = (entry, cursor) else {
+            return Ok(None);
+        };
+        let mut playing = Playing::start(playlist, cursor, entry.clone(), &self.clock);
+        playing.countdown = Countdown::with_left(
+            &self.clock,
+            Duration::from_secs(entry.duration_seconds.into()),
+            Duration::from_secs(stored.seconds_left.into()),
+        );
+        playing.paused = stored.paused;
+        playing.update_countdown();
+        let state = playing.state();
+        inner.playing = Some(playing);
+        Ok(Some((state, entry)))
     }
 
     /// Runs until the task is aborted.

@@ -9,10 +9,17 @@ use tokio::{
 use webapi_model::{ParameterValue, state::StateUpdate};
 
 use super::Storage;
-use crate::state::{SharedState, State};
+use crate::{
+    program::StoredPlaylist,
+    state::{SharedState, State},
+};
 
 /// Pause between writes, so that dragging a slider doesn't wear out an SD card.
 const WRITE_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How often the time left of an entry is stored if nothing else changes. That much of it may be
+/// repeated after a power cut.
+const TIME_LEFT_INTERVAL: Duration = Duration::from_secs(300);
 
 /// The task which stores what plays, whenever it changes.
 pub struct Saver {
@@ -77,11 +84,12 @@ struct Writer {
 impl Writer {
     async fn run(mut self, mut stopped: oneshot::Receiver<()>) {
         loop {
-            let last = tokio::select! {
-                changed = self.state.changed() => changed.is_err(),
-                _ = &mut stopped => true,
+            let (last, time_left) = tokio::select! {
+                changed = self.state.changed() => (changed.is_err(), false),
+                () = sleep(TIME_LEFT_INTERVAL) => (false, true),
+                _ = &mut stopped => (true, true),
             };
-            if let Err(e) = self.write().await {
+            if let Err(e) = self.write(time_left).await {
                 // Tried again with the next change.
                 warn!("Cannot store what plays: {e}");
             }
@@ -91,7 +99,7 @@ impl Writer {
             tokio::select! {
                 () = sleep(WRITE_INTERVAL) => {}
                 _ = &mut stopped => {
-                    if let Err(e) = self.write().await {
+                    if let Err(e) = self.write(true).await {
                         warn!("Cannot store what plays: {e}");
                     }
                     return;
@@ -100,19 +108,28 @@ impl Writer {
         }
     }
 
-    async fn write(&mut self) -> anyhow::Result<()> {
-        let (revision, update) = {
+    /// Stores what has changed, and the time left of the entry of a playlist if `time_left`.
+    async fn write(&mut self, time_left: bool) -> anyhow::Result<()> {
+        let (revision, update, animation, playlist) = {
             let state = self.state.borrow_and_update();
-            (state.revision(), state.since(Some(self.seen)))
+            (
+                state.revision(),
+                state.since(Some(self.seen)),
+                state.animation().cloned(),
+                state.playlist().map(StoredPlaylist::from),
+            )
         };
-        if let Some(playing) = &update.playing {
-            let animation = playing.animation.as_ref();
+        let changed =
+            update.playing.is_some() || update.values.is_some() || update.program.is_some();
+        // An entry which failed is about to be followed by another one, so there is something to
+        // continue with.
+        let between = playlist.is_some() && animation.is_none();
+        if (changed || (time_left && playlist.is_some())) && !between {
             self.storage
-                .save_playing(animation.map(|a| (a.id.as_str(), &a.values)))
-                .await?;
-        } else if let Some(playing) = &update.values {
-            self.storage
-                .save_playing(Some((&playing.animation_id, &playing.values)))
+                .save_playing(
+                    animation.as_ref().map(|a| (a.id.as_str(), &a.values)),
+                    playlist.as_ref(),
+                )
                 .await?;
         }
         // Only the ones changed: the others keep following their defaults, such as the default

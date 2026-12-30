@@ -328,12 +328,7 @@ impl Backend {
         );
         let endpoint_count = controller.endpoint_count();
         let resume_storage = resume::Storage::new(db.clone());
-        resume::restore(&resume_storage, &controller, &animations, &parameters).await;
-        state.event_generators_changed(&controller).await;
-        let saver = resume::Saver::start(resume_storage, &state);
-        state.points_changed(points.in_use());
         let controller = web::Data::new(Mutex::new(controller));
-        let failures = animations::publish_failures(controller.clone(), state.clone());
         let program = web::Data::new(Program::new(
             controller.clone(),
             animations.clone(),
@@ -341,6 +336,22 @@ impl Backend {
             state.clone(),
             options.clock.unwrap_or_else(SystemClock::shared),
         ));
+        {
+            let controller = controller.lock().await;
+            resume::restore(
+                &resume_storage,
+                &controller,
+                &animations,
+                &parameters,
+                &program,
+                &state,
+            )
+            .await;
+            state.event_generators_changed(&controller).await;
+        }
+        let saver = resume::Saver::start(resume_storage, &state);
+        state.points_changed(points.in_use());
+        let failures = animations::publish_failures(controller.clone(), state.clone());
         let ticks = Program::run(program.clone(), Duration::from_millis(10));
 
         let mut capture = capture::Logic::new(

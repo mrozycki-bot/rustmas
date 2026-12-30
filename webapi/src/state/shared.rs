@@ -47,7 +47,7 @@ fn playing_playlist(state: &PlaylistState) -> PlayingPlaylist {
         entry_id: state.entry_id,
         position: state.position,
         entry_count: state.entry_count,
-        seconds_left: state.countdown.left().as_secs_f64().ceil() as u32,
+        seconds_left: state.seconds_left(),
         paused: state.paused,
         waiting: state.waiting,
     }
@@ -62,6 +62,14 @@ impl State {
         self.animation
             .as_ref()
             .is_some_and(|a| a.values != self.saved)
+    }
+
+    pub fn animation(&self) -> Option<&Configuration> {
+        self.animation.as_ref()
+    }
+
+    pub fn playlist(&self) -> Option<&PlaylistState> {
+        self.playlist.as_ref()
     }
 
     /// What changed after the revision `seen`; everything if there is none.

@@ -9,7 +9,7 @@ mod cursor;
 mod logic;
 mod service;
 #[cfg(test)]
-mod tests;
+pub mod tests;
 
-pub use logic::{PlaylistState, Program, ProgramError, TICK};
+pub use logic::{PlaylistState, Program, ProgramError, StoredPlaylist, TICK};
 pub use service::service;

@@ -70,12 +70,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .inspect_err(|e| error!("Could not start animations controller: {e}"))?;
     let endpoint_count = controller.endpoint_count();
     animations.list_changed(&controller).await?;
-    resume::restore(&resume_storage, &controller, &animations, &parameters).await;
-    state.event_generators_changed(&controller).await;
-    let saver = resume::Saver::start(resume_storage, &state);
-    state.points_changed(points.in_use());
     let controller = web::Data::new(Mutex::new(controller));
-    animations::publish_failures(controller.clone(), state.clone());
     let program = web::Data::new(program::Program::new(
         controller.clone(),
         animations.clone(),
@@ -83,6 +78,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
         state.clone(),
         clock::SystemClock::shared(),
     ));
+    {
+        let controller = controller.lock().await;
+        resume::restore(
+            &resume_storage,
+            &controller,
+            &animations,
+            &parameters,
+            &program,
+            &state,
+        )
+        .await;
+        state.event_generators_changed(&controller).await;
+    }
+    let saver = resume::Saver::start(resume_storage, &state);
+    state.points_changed(points.in_use());
+    animations::publish_failures(controller.clone(), state.clone());
     program::Program::run(program.clone(), program::TICK);
 
     let capture = web::Data::new(capture::Logic::new(
