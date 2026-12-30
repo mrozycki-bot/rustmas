@@ -5,7 +5,7 @@ use rustmas_animator::Controller;
 use tokio::sync::watch;
 use webapi_model::{
     Animation, Configuration, ParameterValue,
-    state::{Playing, PlayingValues, PointsInUse, StateUpdate},
+    state::{Playing, PlayingValues, PointsInUse, StateUpdate, StoppedAnimation},
 };
 
 type Values = HashMap<String, ParameterValue>;
@@ -17,6 +17,8 @@ pub struct State {
     /// The animation playing or its schema.
     playing_revision: u64,
     animation: Option<Configuration>,
+    /// Why the lights are off, if an animation has been stopped.
+    stopped: Option<StoppedAnimation>,
     /// What the values are compared with to tell whether they are saved.
     saved: Values,
     /// The values, or whether they are saved.
@@ -47,6 +49,7 @@ impl State {
         let playing = changed(self.playing_revision).then(|| Playing {
             animation: self.animation.clone(),
             unsaved: self.unsaved(),
+            stopped: self.stopped.clone(),
         });
         let values = self
             .animation
@@ -101,6 +104,18 @@ impl SharedState {
                 .or_else(|| animation.as_ref().map(|a| a.values.clone()))
                 .unwrap_or_default();
             state.animation = animation;
+            state.stopped = None;
+            state.playing_revision = revision;
+        });
+    }
+
+    /// The controller has stopped an animation, or it could not continue after a restart, so the
+    /// lights are off.
+    pub fn animation_stopped(&self, stopped: StoppedAnimation) {
+        self.change(|state, revision| {
+            state.animation = None;
+            state.saved = Values::new();
+            state.stopped = Some(stopped);
             state.playing_revision = revision;
         });
     }
@@ -110,6 +125,7 @@ impl SharedState {
         let animation = current_animation(controller).await;
         self.change(|state, revision| {
             state.animation = animation;
+            state.stopped = None;
             state.playing_revision = revision;
         });
     }

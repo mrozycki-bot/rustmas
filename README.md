@@ -41,6 +41,7 @@ locally with [just](https://github.com/casey/just). After installing it (for exa
 with `cargo install just`), run all of them with:
 
 ```
+rustup target add wasm32-wasip2  # for the tests which build a plugin
 just ci
 ```
 

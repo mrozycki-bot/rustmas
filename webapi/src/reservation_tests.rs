@@ -97,7 +97,7 @@ fn changes() -> [(&'static str, Option<Value>, StatusCode); 5] {
         (
             "/params/",
             Some(json!({"values": {}})),
-            StatusCode::INTERNAL_SERVER_ERROR,
+            StatusCode::PRECONDITION_FAILED,
         ),
         ("/params/reset/", None, StatusCode::PRECONDITION_FAILED),
     ]

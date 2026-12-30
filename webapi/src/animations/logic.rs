@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use log::warn;
-use rustmas_animator::{AnimationFactory, AnimationFactoryError, AnimationPlugin, ControllerError};
+use rustmas_animator::{
+    AnimationFactory, AnimationFactoryError, AnimationPlugin, ControllerError, PluginFailure,
+};
 use webapi_model::{
     Animation, AnimationTranslation, AnimationTranslationsResponse, Configuration,
     ListAnimationsResponse, ParameterValue, capture::AnimationReload,
@@ -46,7 +48,18 @@ impl From<ControllerError> for LogicError {
     fn from(error: ControllerError) -> Self {
         match error {
             ControllerError::LightsReserved => LogicError::LightsReserved,
+            ControllerError::AnimationPluginError(e) => LogicError::InvalidAnimation(e.into()),
             error => LogicError::InternalError(error.to_string()),
+        }
+    }
+}
+
+impl LogicError {
+    /// What the animation did wrong, if it is to blame.
+    fn failure(&self) -> Option<PluginFailure> {
+        match self {
+            LogicError::InvalidAnimation(AnimationFactoryError::AnimationError(e)) => e.failure(),
+            _ => None,
         }
     }
 }
@@ -96,6 +109,7 @@ impl Logic {
             .await
     }
 
+    /// Starts an animation. If that fails, what played before goes on.
     pub async fn switch(
         &self,
         animation_id: &str,
@@ -104,23 +118,33 @@ impl Logic {
         parameters: &parameters::Logic,
     ) -> Result<Configuration, LogicError> {
         ensure_lights_free(controller)?;
-        let plugin = self.load(animation_id).await?;
-        let configuration = controller.switch_animation(plugin).await?;
-
-        // Published even if restoring the values fails, as the animation plays by now.
-        if let Some(values) = initial_parameters {
-            let _ = controller.set_parameters(&values).await;
-            let saved = parameters.saved(animation_id).await.unwrap_or_default();
-            self.state.animation_started(controller, Some(saved)).await;
-            Ok(Configuration {
-                values,
-                ..configuration
-            })
-        } else {
-            let restored = parameters.restore_from_db(controller, configuration).await;
-            self.state.animation_started(controller, None).await;
-            restored.map_err(|e| LogicError::InternalError(e.to_string()))
+        let mut plugin = self.load(animation_id).await?;
+        let (values, saved) = match initial_parameters {
+            Some(values) => {
+                let saved = parameters.saved(animation_id).await.unwrap_or_default();
+                (Some(values), Some(saved))
+            }
+            None => {
+                let configuration = plugin
+                    .configuration()
+                    .await
+                    .map_err(AnimationFactoryError::from)?;
+                (parameters.restored(&configuration).await, None)
+            }
+        };
+        // Before switching, so that it never renders with other values.
+        if let Some(values) = &values {
+            plugin
+                .set_parameters(values)
+                .await
+                .map_err(AnimationFactoryError::from)?;
         }
+        let configuration = controller.switch_animation(plugin).await?;
+        self.state.animation_started(controller, saved).await;
+        Ok(Configuration {
+            values: values.unwrap_or(configuration.values),
+            ..configuration
+        })
     }
 
     async fn load(&self, animation_id: &str) -> Result<AnimationPlugin, LogicError> {
@@ -138,7 +162,32 @@ impl Logic {
 
     /// Starts the animation which played before a restart with the values it had, as far as they
     /// fit its schema, which may have changed since. They may differ from the saved ones.
+    ///
+    /// Returns `false` if the animation did something wrong. This is published, and it shouldn't be
+    /// started by itself again.
     pub async fn resume(
+        &self,
+        animation_id: &str,
+        values: HashMap<String, ParameterValue>,
+        controller: &rustmas_animator::Controller,
+        parameters: &parameters::Logic,
+    ) -> Result<bool, LogicError> {
+        let result = self
+            .try_resume(animation_id, values, controller, parameters)
+            .await;
+        let Err(error) = result else {
+            return Ok(true);
+        };
+        let Some(failure) = error.failure() else {
+            return Err(error);
+        };
+        warn!("Animation {animation_id} failed to continue: {error}");
+        self.state
+            .animation_stopped(super::failures::stopped(animation_id.to_owned(), failure));
+        Ok(false)
+    }
+
+    async fn try_resume(
         &self,
         animation_id: &str,
         values: HashMap<String, ParameterValue>,

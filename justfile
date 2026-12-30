@@ -16,7 +16,7 @@ default:
     @just --list
 
 # Run all checks
-ci: fmt-check clippy clippy-webui test
+ci: fmt-check clippy clippy-webui test test-plugins
 
 # Check formatting
 fmt-check:
@@ -33,6 +33,15 @@ clippy-webui:
 # Run tests
 test:
     cargo test --workspace {{ client_features }} {{ configurator_exclusion }}
+
+# The tests in webapi/src/hostile_tests.rs, with the real limits for plugins. Needs the target
+# wasm32-wasip2. At most four at a time, as they compare times.
+
+# Test that plugins which hang, crash or return nonsense don't break the backend
+test-plugins:
+    cargo build --release --target wasm32-wasip2 -p rustmas-hostile-plugin
+    RUSTMAS_HOSTILE_PLUGIN="${CARGO_TARGET_DIR:-$PWD/target}/wasm32-wasip2/release/rustmas_hostile_plugin.wasm" \
+      cargo test -p rustmas-webapi hostile_tests -- --ignored --test-threads=4
 
 # The configurator app (configurator-app/, its own workspace) is not part of `ci`. It needs the
 # Rust of its rust-toolchain.toml with the wasm32 target, and `trunk`. `app-android` and `app-ios`

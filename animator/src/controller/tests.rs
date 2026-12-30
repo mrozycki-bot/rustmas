@@ -3,7 +3,7 @@
 
 use std::sync::{
     Mutex as StdMutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
 };
 
 use animation_api::schema::ConfigurationSchema;
@@ -138,8 +138,8 @@ struct AnimationLog {
     updates: StdMutex<Vec<f64>>,
     renders: AtomicUsize,
     events: StdMutex<Vec<f64>>,
-    /// Rendering fails while this is `true`.
-    broken: AtomicBool,
+    /// The function which fails.
+    broken: StdMutex<Option<&'static str>>,
 }
 
 impl AnimationLog {
@@ -149,6 +149,17 @@ impl AnimationLog {
 
     fn renders(&self) -> usize {
         self.renders.load(Ordering::SeqCst)
+    }
+
+    fn break_function(&self, function: &'static str) {
+        *self.broken.lock().unwrap() = Some(function);
+    }
+
+    fn check(&self, function: &str) -> Result<(), AnimationPluginError> {
+        if *self.broken.lock().unwrap() == Some(function) {
+            return Err(AnimationPluginError::InvalidFrameRate(f64::NAN));
+        }
+        Ok(())
     }
 
     /// The tempos of the received beat events.
@@ -205,6 +216,7 @@ impl LoadedAnimation for FakeAnimation {
 
     async fn configuration(&self) -> Result<Configuration, AnimationPluginError> {
         wait_while_stalled(&self.stall_configuration).await;
+        self.log.check("configuration")?;
         Ok(Configuration {
             id: self.id.into(),
             name: self.id.into(),
@@ -215,26 +227,26 @@ impl LoadedAnimation for FakeAnimation {
 
     async fn update(&self, time_delta: f64) -> Result<(), AnimationPluginError> {
         self.log.updates.lock().unwrap().push(time_delta);
+        self.log.check("update")?;
         Ok(())
     }
 
     async fn render(&self) -> Result<Frame, AnimationPluginError> {
-        if self.log.broken.load(Ordering::SeqCst) {
-            let error = serde_json::from_str::<()>("broken").unwrap_err();
-            return Err(error.into());
-        }
+        self.log.check("render")?;
         self.log.renders.fetch_add(1, Ordering::SeqCst);
         Ok(Frame::new(POINTS, self.color))
     }
 
     async fn get_fps(&self) -> Result<f64, AnimationPluginError> {
         wait_while_stalled(&self.stall_get_fps).await;
+        self.log.check("get_fps")?;
         Ok(self.fps)
     }
 
     async fn get_parameters(
         &self,
     ) -> Result<HashMap<String, ParameterValue>, AnimationPluginError> {
+        self.log.check("get_parameters")?;
         Ok(self.parameters())
     }
 
@@ -243,14 +255,14 @@ impl LoadedAnimation for FakeAnimation {
         values: &HashMap<String, ParameterValue>,
     ) -> Result<(), AnimationPluginError> {
         self.fps = values["fps"].number().unwrap();
-        Ok(())
+        self.log.check("set_parameters")
     }
 
     async fn send_event(&self, event: Event) -> Result<(), AnimationPluginError> {
         if let Event::BeatEvent { bpm } = event {
             self.log.events.lock().unwrap().push(bpm);
         }
-        Ok(())
+        self.log.check("send_event")
     }
 }
 
@@ -331,6 +343,7 @@ fn state(fps: f64, last_frame: DateTime<Utc>) -> ControllerState {
         next_frame: last_frame + Duration::days(1),
         fps,
         event_generators: HashMap::new(),
+        stopped: watch::Sender::new(None),
     }
 }
 
@@ -1403,14 +1416,15 @@ async fn a_reservation_which_ended_unnoticed_stops_resending_too() {
     let (controller, _) = controller(&[&light]).await;
     light.set(Mode::Fail("unplugged"));
     let log = play(&controller, 0.0).await;
-    // So that no new frame takes the place of the old one afterwards.
-    log.broken.store(true, Ordering::SeqCst);
+    // So that no new frame of the animation takes the place of the old one afterwards.
+    log.break_function("render");
 
     drop(controller.reserve_lights().await.unwrap());
     let mark = light.count();
     sleep(LONG).await;
 
-    assert_eq!(light.count(), mark);
+    let sent = light.since(mark);
+    assert!(!sent.is_empty() && sent.iter().all(|s| s.color() == BLACK));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1566,10 +1580,13 @@ async fn the_reasons_of_a_replaced_frame_are_forgotten() {
 #[tokio::test(start_paused = true)]
 async fn a_frame_is_resent_if_the_animation_stops_producing_newer_ones() {
     let light = Light::new();
-    let (controller, _) = controller(&[&light]).await;
+    let (mut controller, _) = controller(&[&light]).await;
     light.set(Mode::Fail("unplugged"));
-    let log = play(&controller, 30.0).await;
-    log.broken.store(true, Ordering::SeqCst);
+    play(&controller, 30.0).await;
+    controller
+        .set_parameters(&fps_parameter(0.0))
+        .await
+        .unwrap();
     let mark = light.count();
 
     sleep(5500 * MS).await;
@@ -1603,4 +1620,128 @@ async fn a_frame_which_became_due_while_waiting_for_the_state_is_not_preceded_by
 
     assert_eq!(log.renders(), 2);
     assert_eq!(light.count() - mark, 1);
+}
+
+fn stopped(id: &str) -> Option<StoppedAnimation> {
+    Some(StoppedAnimation {
+        id: id.into(),
+        failure: PluginFailure::InvalidData,
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_animation_is_stopped_at_its_first_failure() {
+    for function in ["update", "render", "send_event"] {
+        let light = Light::new();
+        let (controller, _) = controller(&[&light]).await;
+        let mut follower = controller.stopped_animation();
+        let log = play(&controller, 10.0).await;
+        assert_eq!(*follower.borrow_and_update(), None);
+        assert_eq!(light.finished().last().unwrap().color(), RED);
+
+        log.break_function(function);
+        controller.send_event(beat(60.0)).await.unwrap();
+        sleep(SECOND).await;
+
+        assert!(follower.has_changed().unwrap(), "{function}");
+        assert_eq!(*follower.borrow_and_update(), stopped("first"));
+        assert_eq!(controller.current_animation_id().await, None);
+        assert_eq!(light.finished().last().unwrap().color(), BLACK);
+        let (updates, renders) = (log.updates().len(), log.renders());
+        sleep(LONG).await;
+        assert_eq!((log.updates().len(), log.renders()), (updates, renders));
+
+        // Another one plays as if nothing had happened.
+        play(&controller, 10.0).await;
+        assert_eq!(*follower.borrow_and_update(), None);
+        assert_eq!(light.finished().last().unwrap().color(), RED);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_animation_is_stopped_if_its_parameters_fail() {
+    for function in ["set_parameters", "configuration", "get_fps"] {
+        let light = Light::new();
+        let (mut controller, _) = controller(&[&light]).await;
+        let log = play(&controller, 10.0).await;
+        log.break_function(function);
+
+        let result = controller.set_parameters(&fps_parameter(20.0)).await;
+
+        assert!(matches!(
+            result,
+            Err(ControllerError::AnimationPluginError(_))
+        ));
+        assert_eq!(*controller.stopped_animation().borrow(), stopped("first"));
+        sleep(SECOND).await;
+        assert_eq!(light.finished().last().unwrap().color(), BLACK);
+        assert!(matches!(
+            controller.set_parameters(&fps_parameter(20.0)).await,
+            Err(ControllerError::NoAnimationSelected)
+        ));
+    }
+
+    let (controller, _) = controller(&[]).await;
+    let log = play(&controller, 0.0).await;
+    log.break_function("get_parameters");
+    assert!(controller.get_parameter_values().await.is_err());
+    assert_eq!(controller.current_animation_id().await, None);
+
+    // Turning the lights off means that the user knows.
+    controller.turn_off().await.unwrap();
+    assert_eq!(*controller.stopped_animation().borrow(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_animation_which_cannot_start_does_not_replace_the_one_playing() {
+    let light = Light::new();
+    let (controller, _) = controller(&[&light]).await;
+    play(&controller, 10.0).await;
+
+    for function in ["configuration", "get_fps"] {
+        let (broken, log) = FakeAnimation::new("broken", 10.0);
+        log.break_function(function);
+        assert!(controller.switch_to(broken).await.is_err());
+
+        let current = controller.current_animation_id().await;
+        assert_eq!(current.as_deref(), Some("first"));
+        assert_eq!(*controller.stopped_animation().borrow(), None);
+        let mark = light.count();
+        sleep(SECOND).await;
+        assert!(light.count() - mark >= 9);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_animation_which_fails_while_the_lights_are_reserved_does_not_touch_them() {
+    let light = Light::new();
+    let (controller, _) = controller(&[&light]).await;
+    let log = play(&controller, 10.0).await;
+    let reservation = controller.reserve_lights().await.unwrap();
+    reservation.show(white()).await.unwrap();
+    log.break_function("get_parameters");
+
+    assert!(controller.get_parameter_values().await.is_err());
+    sleep(LONG).await;
+
+    assert_eq!(light.finished().last().unwrap().color(), WHITE);
+    drop(reservation);
+    sleep(SECOND).await;
+    assert_eq!(light.finished().last().unwrap().color(), BLACK);
+}
+
+#[test]
+fn any_frame_rate_gives_a_sensible_interval() {
+    assert_eq!(frame_interval(10.0), Duration::milliseconds(100));
+    for fps in [
+        0.0,
+        -0.0,
+        1e-300,
+        -1e-300,
+        -5.0,
+        f64::NAN,
+        f64::MIN_POSITIVE,
+    ] {
+        assert_eq!(frame_interval(fps), Duration::days(1), "{fps}");
+    }
 }

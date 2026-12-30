@@ -20,7 +20,10 @@ use rustmas_animator::{
     light_client::{LightClient, LightClientError, LightsConfig, combined::CombinedLightClient},
 };
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, mpsc, watch};
+use tokio::{
+    sync::{Mutex, mpsc, watch},
+    task::JoinHandle,
+};
 
 use crate::{
     AnimationController, animations, capture,
@@ -248,6 +251,7 @@ pub struct Backend {
     client: reqwest::Client,
     server: ServerHandle,
     saver: resume::Saver,
+    failures: JoinHandle<()>,
     pub state: state::SharedState,
     pub config: RustmasConfig,
 }
@@ -323,6 +327,7 @@ impl Backend {
         let saver = resume::Saver::start(resume_storage, &state);
         state.points_changed(points.in_use());
         let controller = web::Data::new(Mutex::new(controller));
+        let failures = animations::publish_failures(controller.clone(), state.clone());
 
         let mut capture = capture::Logic::new(
             &config.capture,
@@ -377,6 +382,7 @@ impl Backend {
             client: reqwest::Client::new(),
             server: handle,
             saver,
+            failures,
             state: shared_state,
             config,
         }
@@ -384,6 +390,7 @@ impl Backend {
 
     pub async fn stop(self) {
         self.server.stop(false).await;
+        self.failures.abort();
         self.saver.stop().await;
     }
 

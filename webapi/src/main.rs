@@ -4,6 +4,8 @@ mod config;
 mod db;
 mod events;
 mod files;
+#[cfg(test)]
+mod hostile_tests;
 mod parameters;
 mod points;
 mod requests;
@@ -68,6 +70,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let saver = resume::Saver::start(resume_storage, &state);
     state.points_changed(points.in_use());
     let controller = web::Data::new(Mutex::new(controller));
+    animations::publish_failures(controller.clone(), state.clone());
 
     let capture = web::Data::new(capture::Logic::new(
         &config.capture,

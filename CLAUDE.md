@@ -24,6 +24,7 @@ at least 1.88.
 | `animations/*` | `rustmas-animation-*` | 31 bundled plugins. `test-*` ones are for calibration/debugging. |
 | `animator` | `rustmas-animator` | `Controller` (render loop, event loop, lights reservation) and `AnimationFactory` (plugin discovery/loading, points CSV). |
 | `events` | `events` | Event generators: beat and FFT (feature `audio`), MIDI (feature `midi`). |
+| `hostile-plugin` | `rustmas-hostile-plugin` | A plugin which hangs, crashes or returns nonsense on demand, for `webapi/src/hostile_tests.rs`. Not bundled with the others. |
 | `i18n` | `rustmas-i18n` | Fluent messages: choosing a language, `Translator` with fallback to English, the message names of animation translations (`plugin`), and checks of `.ftl` files (feature `check`; its tests check every `.ftl` of the WebUI and the animations). The phone app has its own copy in `configurator-app/bridge`. |
 | `light-client` | `rustmas-light-client` | HTTP/TCP/UDP/USB-serial output, byte order, gamma correction, reconnect backoff. |
 | `light-detection` | `rustmas-light-detection` | Picture detection, position math and their CSV files, as pure functions: a native port of the former OpenCV configurator code, except finding the light in the pictures (`detect.rs`) and 3D positions (`tree.rs`), which find wrong detections by themselves, and the camera of every view (`cameras.rs`), which also puts views taken in the wrong order right. Used by `webapi`. |
@@ -54,7 +55,18 @@ the owner's private pictures: never commit or upload anything from it.
 - **Host compatibility** (`animation-wasm-bindings/src/host.rs`): the linker enables the unstable
   WASI `exit-with-code`, which newer Rust toolchains import, and whole parameter numbers are sent
   without a fraction so that integer fields accept them. After a toolchain or `wasmtime` update,
-  build a plugin and load it: unit tests and CI do not build plugins.
+  build a plugin and load it: apart from the hostile one, unit tests and CI do not build plugins.
+- **Broken plugins** (same file, constants at its top): every call of a plugin has a time limit (1 s,
+  3 s for instantiating and for the constructor, 10 s for compiling), and gives other tasks a turn every
+  10 ms, through wasmtime's epochs; plugins have 64 MB of memory and at most 1 MB of schema or
+  parameters, frames are cut to the number of points, frame rates to 60. After any error the plugin is
+  unusable: `ControllerState::checked` drops it and turns the lights off, without another try. So a call
+  of a plugin must not be cancelled halfway either: run requests which make one in
+  `requests::detached`. `animations::publish_failures` (`webapi/src/animations/failures.rs`) publishes
+  it as `playing.stopped`, whereupon it isn't restored after a restart. An animation which fails while
+  it is selected never replaces the one playing.
+  `limit_random_bytes` replaces two functions of WASI, by the version of WASI in `wasmtime-wasi`: after
+  an update of it, `just test-plugins` (`update_wants_random_bytes`) tells whether that still works.
 - **Writing an animation**: implement `Animation` (`Parameters`, `CustomTriggers`, `Wrapped`,
   `new`, `render`), annotate the state struct with `#[animation_utils::wasm_plugin]`, and choose
   decorators through `type Wrapped = SpeedControlled<BrightnessControlled<Self>>`. Use `()` for
@@ -153,7 +165,7 @@ The checks are recipes in the `justfile`, which CI (`.github/workflows/rust.yml`
 add or change checks there. Warnings are errors.
 
 ```
-just ci                              # fmt-check, clippy, clippy-webui, test
+just ci                              # fmt-check, clippy, clippy-webui, test, test-plugins
 just skip_configurator=true ci       # without OpenCV
 ```
 
@@ -175,6 +187,8 @@ just skip_configurator=true ci       # without OpenCV
   tests 1.5 GB more (on the Mac). It is removed at the end. An interrupted run leaves it, with
   copies of the private pictures in the case of the replay and of the benchmark with real ones:
   the next run of either removes it, or delete it with `rm -rf target/private-capture-run`.
+- `just test-plugins` builds `hostile-plugin` for `wasm32-wasip2` and runs the ignored tests of
+  `webapi/src/hostile_tests.rs` (about a minute, some of which wait for time limits).
 - `just clippy` doesn't lint test code: use `cargo clippy --all-targets` for that.
 - `just app` checks the phone app (`configurator-app/`, not part of `ci`: it has its own workspace and
   toolchain): fmt, clippy for the host and `wasm32`, tests, the `trunk` build. `just app-android` and
@@ -245,6 +259,9 @@ As of 2026-12-04.
 - Rejecting detections: the phone app and the WebUI have it; the configurator never will. Captures are
   managed in the WebUI only (names, archive, offset, deleting pictures, recalculating), and made with the
   phone app only.
+- The limits of plugins were only tried on the Mac (2026-12-30: `just test-plugins` passes, all 31
+  bundled animations play, the slowest switch took 0.1 s), not on a Raspberry Pi, nor with audio or MIDI
+  events. Compiling a plugin can't be interrupted: after its time limit it goes on in a thread of its own.
 - UDP lights cannot confirm a capture frame, TCP lights only weakly, and two UDP endpoints cannot
   work, as both bind source port 1234.
 - Docker still mounts `lights.csv`, for the import only (`docker/compose.yaml`). Without the file it

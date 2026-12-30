@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use log::warn;
-use rustmas_animator::ControllerError;
+use rustmas_animator::{AnimationPluginError, ControllerError};
 use webapi_model::{Configuration, ConfigurationSchema, ParameterValue, ValueSchema};
 
 use crate::db::SharedDbConnection;
@@ -21,12 +21,17 @@ pub enum LogicError {
 
     #[error("the lights are reserved")]
     LightsReserved,
+
+    #[error("the animation has been stopped: {0}")]
+    AnimationStopped(#[from] AnimationPluginError),
 }
 
 impl From<ControllerError> for LogicError {
     fn from(error: ControllerError) -> Self {
         match error {
             ControllerError::LightsReserved => LogicError::LightsReserved,
+            ControllerError::NoAnimationSelected => LogicError::NoAnimationSelected,
+            ControllerError::AnimationPluginError(e) => LogicError::AnimationStopped(e),
             error => LogicError::InternalError(error.to_string()),
         }
     }
@@ -87,40 +92,29 @@ impl Logic {
         Ok(self.state.values_changed(configuration))
     }
 
-    pub async fn restore_from_db(
+    /// The values an animation which is about to start should get: the saved ones, as far as they
+    /// fit its schema. `None` if it has none, in which case its defaults become the saved ones.
+    pub async fn restored(
         &self,
-        controller: &mut rustmas_animator::Controller,
-        configuration: Configuration,
-    ) -> Result<Configuration, LogicError> {
-        let db_params = self
-            .storage
-            .fetch(&configuration.id)
-            .await
-            .map_err(|e| LogicError::InternalError(e.to_string()))?;
-
-        let Some(values) = db_params else {
-            match controller.get_parameter_values().await {
-                Ok(params) => {
-                    let _ = self.storage.save(&configuration.id, &params).await;
+        configuration: &Configuration,
+    ) -> Option<HashMap<String, ParameterValue>> {
+        let Configuration {
+            id, schema, values, ..
+        } = configuration;
+        let saved = self.storage.fetch(id).await.map_err(|e| e.to_string());
+        match saved {
+            Ok(Some(saved)) => Some(reconcile_parameters(values.clone(), saved, schema)),
+            Ok(None) => {
+                if let Err(e) = self.storage.save(id, values).await {
+                    warn!("Cannot save the parameters of {id}: {e}");
                 }
-                Err(e) => {
-                    warn!("Failed to set parameters in DB: {}", e);
-                }
+                None
             }
-            return Ok(configuration);
-        };
-
-        let defaults = controller
-            .get_parameter_values()
-            .await
-            .map_err(|e| LogicError::InternalError(e.to_string()))?;
-
-        let values = reconcile_parameters(defaults, values, &configuration.schema);
-        let _ = controller.set_parameters(&values).await;
-        Ok(Configuration {
-            values,
-            ..configuration
-        })
+            Err(e) => {
+                warn!("Cannot read the saved parameters of {id}: {e}");
+                None
+            }
+        }
     }
 
     pub async fn save(
@@ -129,10 +123,7 @@ impl Logic {
         animation_id: Option<&str>,
     ) -> Result<(), LogicError> {
         ensure_playing(controller, animation_id).await?;
-        let parameter_values = controller
-            .get_parameter_values()
-            .await
-            .map_err(|e| LogicError::InternalError(e.to_string()))?;
+        let parameter_values = controller.get_parameter_values().await?;
 
         let animation_id = controller
             .current_animation_id()

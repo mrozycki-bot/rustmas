@@ -5,7 +5,7 @@ use std::time::Duration as StdDuration;
 
 use animation_api::event::Event;
 use animation_api::schema::{Configuration, ConfigurationSchema, ParameterValue};
-use animation_wasm_bindings::host::{AnimationPlugin, AnimationPluginError};
+use animation_wasm_bindings::host::{AnimationPlugin, AnimationPluginError, PluginFailure};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use client::combined::CombinedLightClient;
@@ -17,10 +17,10 @@ use events::fft_generator::FftEventGenerator;
 #[cfg(feature = "midi")]
 use events::midi_generator::MidiEventGenerator;
 use lightfx::Frame;
-use log::{info, warn};
+use log::{debug, info, warn};
 use rustmas_light_client as client;
 use rustmas_light_client::{LightClientError, LightsConfig};
-use tokio::sync::{Mutex, MutexGuard, mpsc};
+use tokio::sync::{Mutex, MutexGuard, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -32,6 +32,10 @@ use crate::reservation::{
 
 /// Longest sleep of the render loop, so that it notices changes of the schedule.
 const MAX_RENDER_SLEEP_MS: i64 = 33;
+
+/// Longest time between frames. An animation which has to be drawn only after changes is drawn this
+/// often too.
+const MAX_FRAME_INTERVAL_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
 /// How long after a frame which didn't reach every endpoint it is sent again, unless a newer one
 /// has replaced it by then.
@@ -137,6 +141,23 @@ impl Clock {
     }
 }
 
+/// An animation which did something wrong while it played, so that the lights are off now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoppedAnimation {
+    pub id: String,
+    pub failure: PluginFailure,
+}
+
+/// The time from one frame to the next, whatever the frame rate is.
+fn frame_interval(fps: f64) -> Duration {
+    let interval = if fps > 0.0 {
+        (1000.0 / fps).min(MAX_FRAME_INTERVAL_MS)
+    } else {
+        MAX_FRAME_INTERVAL_MS
+    };
+    Duration::milliseconds(interval as i64)
+}
+
 /// The event generators by ID.
 pub type EventGenerators = HashMap<String, Box<dyn EventGenerator>>;
 
@@ -149,6 +170,8 @@ struct ControllerState {
     next_frame: DateTime<Utc>,
     fps: f64,
     event_generators: EventGenerators,
+    /// Set while the lights are off because the animation has been stopped.
+    stopped: watch::Sender<Option<StoppedAnimation>>,
 }
 
 impl ControllerState {
@@ -165,7 +188,42 @@ impl ControllerState {
         self.last_frame = now;
         self.next_frame = now;
         self.animation = animation;
+        self.stopped.send_replace(None);
         Ok(())
+    }
+
+    /// Passes on the result of a call of the animation. After an error the animation is dropped,
+    /// as it can't be used anymore, and the lights turn off.
+    fn checked<T>(
+        &mut self,
+        result: Result<T, AnimationPluginError>,
+    ) -> Result<T, AnimationPluginError> {
+        if let Err(error) = &result
+            && let Some(animation) = self.animation.take()
+        {
+            let id = animation.id().to_owned();
+            warn!("Stopping animation {id}: {error}");
+            debug!("{error:?}");
+            self.fps = 0.0;
+            self.next_frame = self.clock.now();
+            self.stopped.send_replace(Some(StoppedAnimation {
+                id,
+                failure: error.failure().unwrap_or(PluginFailure::Crashed),
+            }));
+        }
+        result
+    }
+
+    async fn next_animation_frame(
+        &mut self,
+        time_delta: f64,
+    ) -> Option<Result<Frame, AnimationPluginError>> {
+        let animation = self.animation.as_ref()?;
+        let frame = match animation.update(time_delta).await {
+            Ok(()) => animation.render().await,
+            Err(e) => Err(e),
+        };
+        Some(self.checked(frame))
     }
 
     /// Applies a new frame rate and schedules the next frame right away.
@@ -199,6 +257,7 @@ pub struct Controller {
     endpoint_count: usize,
     confirmation_timeout: StdDuration,
     event_sender: mpsc::Sender<Event>,
+    stopped: watch::Receiver<Option<StoppedAnimation>>,
 }
 
 enum PollFrameResult {
@@ -298,28 +357,16 @@ impl Renderer {
             }
             return PollFrameResult::TryLater(in_one_second);
         }
-        state.next_frame = if state.fps != 0.0 {
-            now + Duration::milliseconds((1000.0 / state.fps) as i64)
-        } else {
-            now + Duration::days(1)
-        };
+        state.next_frame = now + frame_interval(state.fps);
 
         let delta = now - state.last_frame;
         state.last_frame = now;
-        if let Some(ref mut animation) = state.animation {
-            if animation
-                .update(delta.num_milliseconds() as f64 / 1000.0)
-                .await
-                .is_err()
-            {
-                PollFrameResult::TryLater(in_one_second)
-            } else if let Ok(frame) = animation.render().await {
-                PollFrameResult::Ready(frame)
-            } else {
-                PollFrameResult::TryLater(in_one_second)
-            }
-        } else {
-            PollFrameResult::Ready(lightfx::Frame::new_black(self.shared.point_count()))
+        let delta = delta.num_milliseconds() as f64 / 1000.0;
+        match state.next_animation_frame(delta).await {
+            Some(Ok(frame)) => PollFrameResult::Ready(frame),
+            // The lights turn off right away.
+            Some(Err(_)) => PollFrameResult::TryLater(state.next_frame),
+            None => PollFrameResult::Ready(Frame::new_black(self.shared.point_count())),
         }
     }
 }
@@ -336,6 +383,7 @@ impl Controller {
         let (commands, command_receiver) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared::new(event_receiver, points_count));
         let endpoint_count = lights.endpoint_count();
+        let (stopped, stopped_receiver) = watch::channel(None);
 
         let state = Arc::new(Mutex::new(ControllerState {
             clock,
@@ -345,6 +393,7 @@ impl Controller {
             fps: 0.0,
             animation: None,
             event_generators: generators(event_sender.clone()),
+            stopped,
         }));
 
         let renderer = Renderer {
@@ -368,6 +417,7 @@ impl Controller {
             animation_join_handle,
             event_generator_join_handle,
             event_sender,
+            stopped: stopped_receiver,
         }
     }
 
@@ -400,6 +450,15 @@ impl Controller {
             .map(|animation| animation.id().to_owned())
     }
 
+    /// Follows whether the lights are off because the animation has been stopped, as it did
+    /// something wrong. Changes made before this call count as unseen.
+    ///
+    /// Only the methods of the controller reset it to `None`, by starting an animation or turning
+    /// it off.
+    pub fn stopped_animation(&self) -> watch::Receiver<Option<StoppedAnimation>> {
+        self.stopped.clone()
+    }
+
     #[allow(unused_variables, unused_mut)]
     fn start_generators(event_sender: mpsc::Sender<Event>) -> EventGenerators {
         let mut generators: EventGenerators = HashMap::from_iter([
@@ -428,12 +487,13 @@ impl Controller {
 
     async fn event_loop(state: Arc<Mutex<ControllerState>>, shared: Arc<Shared>) {
         while let Some((event, token)) = shared.next_event().await {
-            let state = state.lock().await;
+            let mut state = state.lock().await;
             if !shared.is_still_wanted(token) {
                 continue;
             }
             if let Some(animation) = &state.animation {
-                let _ = animation.send_event(event).await;
+                let result = animation.send_event(event).await;
+                let _ = state.checked(result);
             }
         }
     }
@@ -610,37 +670,45 @@ impl Controller {
     }
 
     pub async fn get_parameters(&self) -> Result<Configuration, ControllerError> {
-        let state = self.state.lock().await;
+        let mut state = self.state.lock().await;
         let Some(animation) = &state.animation else {
             return Err(ControllerError::NoAnimationSelected);
         };
-        Ok(animation.configuration().await?)
+        let configuration = animation.configuration().await;
+        Ok(state.checked(configuration)?)
     }
 
     pub async fn get_parameter_values(
         &self,
     ) -> Result<HashMap<String, ParameterValue>, ControllerError> {
-        if let Some(animation) = &self.state.lock().await.animation {
-            Ok(animation.get_parameters().await?)
-        } else {
-            Ok(HashMap::new())
-        }
+        let mut state = self.state.lock().await;
+        let Some(animation) = &state.animation else {
+            return Err(ControllerError::NoAnimationSelected);
+        };
+        let values = animation.get_parameters().await;
+        Ok(state.checked(values)?)
     }
 
     pub async fn set_parameters(
         &mut self,
         parameters: &HashMap<String, ParameterValue>,
     ) -> Result<Configuration, ControllerError> {
-        let mut state = self.lock_for_change().await?;
-        if let Some(ref mut animation) = state.animation {
+        async fn change(
+            animation: &mut dyn LoadedAnimation,
+            parameters: &HashMap<String, ParameterValue>,
+        ) -> Result<(Configuration, f64), AnimationPluginError> {
             animation.set_parameters(parameters).await?;
-            let configuration = animation.configuration().await?;
-            let fps = animation.get_fps().await?;
-            state.reschedule(fps);
-            Ok(configuration)
-        } else {
-            Err(ControllerError::NoAnimationSelected)
+            Ok((animation.configuration().await?, animation.get_fps().await?))
         }
+
+        let mut state = self.lock_for_change().await?;
+        let Some(animation) = &mut state.animation else {
+            return Err(ControllerError::NoAnimationSelected);
+        };
+        let changed = change(animation.as_mut(), parameters).await;
+        let (configuration, fps) = state.checked(changed)?;
+        state.reschedule(fps);
+        Ok(configuration)
     }
 
     pub async fn join(self) -> Result<(), ControllerError> {

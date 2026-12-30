@@ -104,6 +104,11 @@ done-reload = Animacja przeładowana
 done-trigger = Wysłano „{ $name }”
 dismiss = Zamknij
 lights-reserved = Lampki są zajęte przez sesję wykrywania pozycji
+stopped-crashed = Animacja { $name } uległa awarii i została zatrzymana.
+stopped-timed-out = Animacja { $name } zbyt długo nie odpowiadała i została zatrzymana.
+stopped-out-of-memory = Animacja { $name } potrzebowała zbyt dużo pamięci i została zatrzymana.
+stopped-invalid-data = Animacja { $name } zwróciła nieprawidłowe dane i została zatrzymana.
+stopped-detail = Lampki są wyłączone. Wybierz animację, aby je włączyć.
 
 ## Camera
 

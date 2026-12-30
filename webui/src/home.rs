@@ -107,7 +107,7 @@ pub fn home(props: &HomeProps) -> Html {
         event_edits: (*yew::use_memo((), |_| EditQueue::default())).clone(),
         api: api.clone(),
         dispatch: state.dispatcher(),
-        notify,
+        notify: notify.clone(),
         t: t.clone(),
     };
     let handle = yew::use_memo((), |_| SceneHandle::default());
@@ -152,6 +152,11 @@ pub fn home(props: &HomeProps) -> Html {
                 });
             }
         }
+    });
+
+    // Again when the name of the animation gets known or translated.
+    yew::use_effect_with(state.stopped_text(&t), move |text| {
+        notify.stopped(text.clone());
     });
 
     yew::use_effect_with((handle.clone(), *auto_rotate), |(handle, on)| {

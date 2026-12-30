@@ -50,6 +50,32 @@ pub struct Playing {
     pub animation: Option<Configuration>,
     /// The values differ from the saved ones.
     pub unsaved: bool,
+    /// The lights are off because this animation did something wrong. `None` again once another one
+    /// is started or the lights are turned off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<StoppedAnimation>,
+}
+
+/// An animation which the backend has stopped by itself. It can be started again.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct StoppedAnimation {
+    pub animation_id: String,
+    pub reason: StopReason,
+}
+
+/// What an animation did wrong.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// It took too long, such as in an endless loop.
+    TimedOut,
+    /// It wanted more memory than it can get.
+    OutOfMemory,
+    /// It returned something which makes no sense or is far too large.
+    InvalidData,
+    /// It panicked, exited or isn't a working plugin. Also stands for reasons of later versions.
+    #[serde(other)]
+    Crashed,
 }
 
 /// New values of the parameters of the animation playing.

@@ -106,6 +106,11 @@ done-reload = Animation reloaded
 done-trigger = Sent “{ $name }”
 dismiss = Dismiss
 lights-reserved = The lights are in use by a capture session
+stopped-crashed = { $name } crashed and was stopped.
+stopped-timed-out = { $name } took too long to respond and was stopped.
+stopped-out-of-memory = { $name } needed too much memory and was stopped.
+stopped-invalid-data = { $name } returned invalid data and was stopped.
+stopped-detail = The lights are off. Pick an animation to turn them on.
 
 ## Camera
 

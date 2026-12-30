@@ -19,6 +19,7 @@ members = [
     "webui",
     "visualizer",
     "events",
+    "hostile-plugin",
     "i18n",
     "animations/*",
 ]

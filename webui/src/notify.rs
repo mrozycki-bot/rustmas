@@ -16,35 +16,46 @@ pub enum Notice {
     Info(String),
     /// Stays until dismissed.
     Error(String),
+    /// The backend has stopped an animation: the text says which one and why.
+    Stopped(String),
     /// A capture session holds the lights; the text says what was refused.
     Reserved(String),
 }
 
 #[derive(Clone, PartialEq)]
-pub struct Notifier(Callback<Notice>);
+pub struct Notifier(Callback<NoticeAction>);
 
 impl Notifier {
     pub fn info(&self, text: impl Into<String>) {
-        self.0.emit(Notice::Info(text.into()));
+        self.show(Notice::Info(text.into()));
+    }
+
+    fn show(&self, notice: Notice) {
+        self.0.emit(NoticeAction::Show(notice));
+    }
+
+    /// Shows which animation the backend has stopped, until this is dismissed or `None` is given.
+    pub fn stopped(&self, text: Option<String>) {
+        self.0.emit(NoticeAction::Stopped(text));
     }
 
     /// Reports what stays until dismissed.
     pub fn error(&self, text: impl Into<String>) {
-        self.0.emit(Notice::Error(text.into()));
+        self.show(Notice::Error(text.into()));
     }
 
     /// Reports that something was refused because a capture session holds the lights.
     pub fn reserved(&self, refused: impl Into<String>) {
-        self.0.emit(Notice::Reserved(refused.into()));
+        self.show(Notice::Reserved(refused.into()));
     }
 
     /// Reports a failed request: `action` says what was tried ("Couldn't save the parameters").
     pub fn failure(&self, action: &str, error: &GatewayError) {
         log::error!("{action}: {error}");
         if error.is_conflict() {
-            self.0.emit(Notice::Reserved(format!("{action}.")));
+            self.show(Notice::Reserved(format!("{action}.")));
         } else {
-            self.0.emit(Notice::Error(format!("{action}: {error}")));
+            self.show(Notice::Error(format!("{action}: {error}")));
         }
     }
 }
@@ -63,6 +74,8 @@ struct Notices {
 enum NoticeAction {
     Show(Notice),
     Dismiss(u32),
+    /// The text of [`Notice::Stopped`], or that there is none.
+    Stopped(Option<String>),
 }
 
 impl Reducible for Notices {
@@ -82,6 +95,13 @@ impl Reducible for Notices {
                 });
                 shown.push((next_id, notice));
                 next_id += 1;
+            }
+            NoticeAction::Stopped(text) => {
+                shown.retain(|(_, n)| !matches!(n, Notice::Stopped(_)));
+                if let Some(text) = text {
+                    shown.push((next_id, Notice::Stopped(text)));
+                    next_id += 1;
+                }
             }
             NoticeAction::Dismiss(id) => shown.retain(|(i, _)| *i != id),
         }
@@ -103,11 +123,7 @@ pub fn notifications(props: &NotificationsProps) -> Html {
 
     let notifier = yew::use_memo((), {
         let notices = notices.dispatcher();
-        move |_| {
-            Notifier(Callback::from(move |notice: Notice| {
-                notices.dispatch(NoticeAction::Show(notice));
-            }))
-        }
+        move |_| Notifier(Callback::from(move |action| notices.dispatch(action)))
     });
 
     // Info toasts go away by themselves.
@@ -145,6 +161,17 @@ pub fn notifications(props: &NotificationsProps) -> Html {
                     Notice::Error(text) => html! {
                         <div key={*id} role="alert" class="toast error window">
                             <span>{ text }</span>
+                            <button type="button" class="btn ico plain"
+                                aria-label={dismiss_label.clone()}
+                                onclick={dismiss(*id)}>{ icons::close() }</button>
+                        </div>
+                    },
+                    Notice::Stopped(text) => html! {
+                        <div key={*id} role="alert" class="toast error window">
+                            <span>
+                                { text }<br />
+                                <span class="detail">{ t.t("stopped-detail") }</span>
+                            </span>
                             <button type="button" class="btn ico plain"
                                 aria-label={dismiss_label.clone()}
                                 onclick={dismiss(*id)}>{ icons::close() }</button>

@@ -5236,6 +5236,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustmas-hostile-plugin"
+version = "0.1.0"
+dependencies = [
+ "animation-wasm-bindings 0.1.0",
+]
+
+[[package]]
 name = "rustmas-i18n"
 version = "0.1.0"
 dependencies = [

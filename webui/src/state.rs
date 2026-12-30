@@ -9,7 +9,7 @@ use animation_api::event::Event;
 use gloo_timers::future::TimeoutFuture;
 use rustmas_webapi_client::{
     Animation, Configuration, ParameterValue, RustmasApiClient,
-    state::{PointsInUse, StateUpdate},
+    state::{PointsInUse, StateUpdate, StopReason, StoppedAnimation},
 };
 use yew::{Reducible, UseReducerDispatcher};
 
@@ -39,6 +39,8 @@ pub struct AppState {
     pub params: SharedValues,
     /// The shared values differ from the saved ones.
     unsaved: bool,
+    /// Why the lights are off, if the backend has stopped an animation.
+    pub stopped: Option<StoppedAnimation>,
     /// The event sources, `None` until loaded. Their values are in `events`.
     pub generators: Option<Vec<Configuration>>,
     pub events: SharedValues,
@@ -81,6 +83,7 @@ impl AppState {
         self.current = id;
         self.config = config;
         self.unsaved = unsaved;
+        self.stopped = None;
     }
 
     fn set_generators(&mut self, generators: Vec<Configuration>) {
@@ -96,6 +99,7 @@ impl AppState {
     fn update(&mut self, update: StateUpdate) {
         if let Some(playing) = update.playing {
             self.play(playing.animation, playing.unsaved);
+            self.stopped = playing.stopped;
         }
         if let Some(values) = update.values {
             self.params
@@ -162,6 +166,19 @@ impl AppState {
             })
             .unwrap_or(id);
         self.texts.name(id, name)
+    }
+
+    /// Tells which animation the backend has stopped and why, if it has.
+    pub fn stopped_text(&self, t: &Translator) -> Option<String> {
+        let stopped = self.stopped.as_ref()?;
+        let message = match stopped.reason {
+            StopReason::Crashed => "stopped-crashed",
+            StopReason::TimedOut => "stopped-timed-out",
+            StopReason::OutOfMemory => "stopped-out-of-memory",
+            StopReason::InvalidData => "stopped-invalid-data",
+        };
+        let name = self.name(&stopped.animation_id);
+        Some(t.t_args(message, &[("name", name.into())]))
     }
 
     /// The translated name of the animation playing, if any.

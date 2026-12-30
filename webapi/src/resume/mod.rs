@@ -34,7 +34,13 @@ pub async fn restore(
     match storage.fetch_playing().await {
         Ok(Some((id, values))) => {
             match animations.resume(&id, values, controller, parameters).await {
-                Ok(()) => info!("Continuing with animation {id}"),
+                Ok(true) => info!("Continuing with animation {id}"),
+                // It would fail at every start.
+                Ok(false) => {
+                    if let Err(e) = storage.save_playing(None).await {
+                        warn!("Cannot forget animation {id}: {e}");
+                    }
+                }
                 Err(e) => warn!("Cannot continue with animation {id}, the lights stay off: {e}"),
             }
         }

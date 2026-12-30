@@ -1,5 +1,4 @@
 use actix_web::{HttpResponse, Scope, get, http::StatusCode, post, web};
-use serde_json::json;
 use webapi_model::{
     GetParametersResponse, PlayingAnimationRequest, SetAnimationParametersRequest,
     state::ChangeResponse,
@@ -14,9 +13,9 @@ use crate::{
 fn logic_error_response(error: &LogicError) -> HttpResponse {
     let status = match error {
         LogicError::InternalError(_) => StatusCode::INTERNAL_SERVER_ERROR,
-        LogicError::NoAnimationSelected | LogicError::OtherAnimation(_) => {
-            StatusCode::PRECONDITION_FAILED
-        }
+        LogicError::NoAnimationSelected
+        | LogicError::OtherAnimation(_)
+        | LogicError::AnimationStopped(_) => StatusCode::PRECONDITION_FAILED,
         LogicError::LightsReserved => StatusCode::CONFLICT,
     };
     // Without the prefix of `InternalError`.
@@ -40,11 +39,14 @@ fn respond<T>(
 
 #[get("/")]
 async fn get(controller: web::Data<AnimationController>) -> HttpResponse {
-    match controller.lock().await.get_parameters().await {
-        Ok(animation) => HttpResponse::Ok().json(GetParametersResponse {
+    // Detached, as a call of the animation which is given up halfway makes it unusable.
+    let read = async move { controller.lock().await.get_parameters().await };
+    match detached(read).await {
+        Ok(Ok(animation)) => HttpResponse::Ok().json(GetParametersResponse {
             animation: Some(animation),
         }),
-        Err(e) => HttpResponse::InternalServerError().json(json!({ "error": e.to_string() })),
+        Ok(Err(e)) => error_response(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(reason) => error_response(StatusCode::INTERNAL_SERVER_ERROR, reason),
     }
 }
 

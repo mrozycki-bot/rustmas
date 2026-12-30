@@ -38,7 +38,7 @@ pub enum GatewayError {
     Conflict { reason: String },
 
     /// The API answered 412: the request was for an animation which isn't playing anymore.
-    #[error("another animation is playing: {reason}")]
+    #[error("the animation isn't playing anymore: {reason}")]
     NotPlaying { reason: String },
 }
 

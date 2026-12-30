@@ -30,6 +30,12 @@ options and its triggers) are English in the code. To translate them, add `local
 files ([Fluent](https://projectfluent.org/)); `locales/pl.ftl` shows the names of the messages.
 `crabwrap` packs them into the `.crab` file, and the WebUI shows them in the language chosen.
 
+The backend stops an animation which fails, and turns the lights off: when it panics, when a
+call takes longer than a second (three for `new`), when it needs more than 64 MB of memory, when its
+schema or its parameters are larger than 1 MB, or when its frame rate is negative or not a number.
+Frame rates above 60 count as 60, and pixels beyond the number of points are ignored. Keep in mind
+that a Raspberry Pi is several times slower than your computer.
+
 In order to build this plugin, you will have to install a `wasm32-wasip2`
 Rust target. This requires Rust version 1.85 or newer.
 

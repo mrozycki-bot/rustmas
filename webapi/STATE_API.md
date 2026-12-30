@@ -16,7 +16,7 @@ parts which changed:
 | Field | Content |
 |---|---|
 | `revision` | Always there. Grows with every change, and starts again when the backend restarts. |
-| `playing` | `animation`: the ID, name, schema and values of the animation playing, `null` with the lights off. `unsaved`: whether the values differ from the saved ones. |
+| `playing` | `animation`: the ID, name, schema and values of the animation playing, `null` with the lights off. `unsaved`: whether the values differ from the saved ones. `stopped`: only there while the lights are off because the backend has [stopped an animation](#animations-which-fail). |
 | `values` | New `values` (all of them) of the animation `animation_id`, with `unsaved`. Never together with `playing`. |
 | `animations` | The registered animations, as in `/animations/list/`. |
 | `event_generators` | The event generators with their schemas and values, as in `/events/schema/`. |
@@ -37,14 +37,30 @@ parts which changed:
 - After connecting again, get everything about captures again, as `captures` may be the same number
   after a restart of the backend.
 
+Animations which fail
+---------------------
+
+An animation which takes too long, crashes, needs too much memory or returns nonsense is stopped at
+once: the lights turn off, and `playing` tells which one it was and why.
+
+```json
+{"revision": 13, "playing": {"animation": null, "unsaved": false, "stopped": {"animation_id": "io.example.broken", "reason": "timed_out"}}}
+```
+
+`reason` is `timed_out`, `out_of_memory`, `invalid_data` or `crashed`; treat one you don't know as
+`crashed`. `stopped` disappears when an animation is started or the lights are turned off. The animation
+stays registered and can be selected again. An animation which fails while it is being selected never
+starts: `/animations/switch/` answers 406, and what played before goes on.
+
 After a restart
 ---------------
 
 The backend keeps `playing` and the parameters of the event generators in its database
 (`webapi/src/resume`), at most a second after they change and when it is stopped, and continues with
 them after a restart, before it accepts requests. Values which weren't saved are still `unsaved`
-then. If the animation cannot be started, the lights are off, and the next start tries again, unless
-something else has been played or the lights have been turned off since.
+then. If the file of the animation is missing, the lights are off, and the next start tries again, unless
+something else has been played or the lights have been turned off since. An animation which
+[fails](#animations-which-fail), then or while it played, isn't started by itself again.
 
 Changing parameters
 -------------------
@@ -52,4 +68,4 @@ Changing parameters
 - `POST /params/` and `POST /events/values/` change only the parameters in `values`; the others
   keep their values. The answer is `{"revision": …}`: the state of that revision contains the change.
 - `POST /params/`, `/params/save/` and `/params/reset/` take an optional `animation_id`, and answer
-  412 if another animation is playing by then.
+  412 if another animation is playing by then, or if the animation fails and is stopped.
