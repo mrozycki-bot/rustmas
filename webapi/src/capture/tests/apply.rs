@@ -13,19 +13,34 @@ pub const PLUGIN_ID: &str = "io.rustmas.test.gray";
 
 /// Installs the plugin of `plugin.wat`.
 pub async fn install_plugin(dir: &TestDir, backend: &Backend) -> std::path::PathBuf {
+    install_variant(dir, backend, PLUGIN_ID, "gray", |source| source).await
+}
+
+/// Installs a changed copy of `plugin.wat` as `<name>.crab`.
+pub async fn install_variant(
+    dir: &TestDir,
+    backend: &Backend,
+    id: &str,
+    name: &str,
+    change: impl FnOnce(String) -> String,
+) -> std::path::PathBuf {
     let plugins = dir.0.join("plugins");
     let wasm = dir.0.join("plugin.wasm");
     let manifest = dir.0.join("manifest.json");
-    fs::write(&wasm, wat::parse_str(include_str!("plugin.wat")).unwrap()).unwrap();
+    fs::write(
+        &wasm,
+        wat::parse_str(change(include_str!("plugin.wat").into())).unwrap(),
+    )
+    .unwrap();
     fs::write(
         &manifest,
         format!(
-            r#"{{"id":"{PLUGIN_ID}","display_name":"Gray","author":"test",
+            r#"{{"id":"{id}","display_name":"Gray","author":"test",
                 "api_version":"0.9","version":"1.0","tags":[]}}"#
         ),
     )
     .unwrap();
-    let path = plugins.join("gray.crab");
+    let path = plugins.join(format!("{name}.crab"));
     wrap_plugin(&path, &wasm, &manifest, None).unwrap();
     backend.act("/animations/discover/").await;
     path

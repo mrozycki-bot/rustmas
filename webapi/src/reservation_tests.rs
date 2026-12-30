@@ -19,9 +19,11 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::{
     AnimationController, animations,
+    clock::SystemClock,
     config::{CaptureConfig, RustmasConfig},
     db::SharedDbConnection,
-    events, parameters,
+    events, parameters, playlists,
+    program::Program,
     state::SharedState,
 };
 
@@ -30,6 +32,7 @@ struct Backend {
     controller: web::Data<AnimationController>,
     animations: web::Data<animations::Logic>,
     parameters: web::Data<parameters::Logic>,
+    program: web::Data<Program>,
     state: web::Data<SharedState>,
 }
 
@@ -57,9 +60,20 @@ impl Backend {
             .with_observer(FeedbackLightClient::new(sender))
             .build_combined();
 
+        let controller =
+            web::Data::new(Mutex::new(Controller::without_event_generators(lights, 1)));
+        let animations = web::Data::new(animations);
+        let program = Program::new(
+            controller.clone(),
+            animations.clone(),
+            web::Data::new(playlists::Logic::new(db.clone())),
+            state.clone(),
+            SystemClock::shared(),
+        );
         Self {
-            controller: web::Data::new(Mutex::new(Controller::without_event_generators(lights, 1))),
-            animations: web::Data::new(animations),
+            controller,
+            animations,
+            program: web::Data::new(program),
             parameters: web::Data::new(parameters::Logic::from(db, state.clone())),
             state: web::Data::new(state),
         }
@@ -77,6 +91,7 @@ macro_rules! service {
                 .service(parameters::service())
                 .app_data($backend.controller.clone())
                 .app_data($backend.animations.clone())
+                .app_data($backend.program.clone())
                 .app_data($backend.parameters.clone())
                 .app_data($backend.state.clone()),
         )

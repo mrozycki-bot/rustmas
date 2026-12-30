@@ -111,6 +111,10 @@ impl Logic {
         self.storage.fetch_all().await
     }
 
+    pub async fn get(&self, id: u64) -> Result<Playlist, PlaylistError> {
+        self.storage.fetch(id).await
+    }
+
     /// The values for new entries, by their place in `entries`; none for the others. May have to
     /// load animations.
     async fn new_values(

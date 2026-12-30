@@ -51,8 +51,9 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
     let on_change = |id: String| {
         let ops = props.ops.clone();
         let current = state.current.clone().unwrap_or_default();
+        let entry = state.entry();
         Callback::from(move |(value, done): (ParameterValue, bool)| {
-            ops.change_param(current.clone(), id.clone(), value, done);
+            ops.change_param(current.clone(), entry, id.clone(), value, done);
         })
     };
 
@@ -105,8 +106,9 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
                     if config.schema.parameters.is_empty() {
                         <p class="note">{ t.t("params-none") }</p>
                     }
+                    // Another entry gets other controls, so that dragging one doesn't go on to change it.
                     { for config.schema.parameters.iter().map(|schema| html! {
-                        <ParameterControl key={schema.id.clone()} schema={schema.clone()}
+                        <ParameterControl key={format!("{:?} {}", state.entry(), schema.id)} schema={schema.clone()}
                             value={state.param(&schema.id).cloned()}
                             on_change={on_change(schema.id.clone())} />
                     }) }
@@ -144,8 +146,8 @@ pub fn parameters_panel(props: &ParametersPanelProps) -> Html {
         };
         let reset = {
             let ops = props.ops.clone();
-            let current = state.current.clone().unwrap_or_default();
-            Callback::from(move |_| ops.reset(current.clone()))
+            let (current, entry) = (state.current.clone().unwrap_or_default(), state.entry());
+            Callback::from(move |_| ops.reset(current.clone(), entry))
         };
         let save = {
             let ops = props.ops.clone();

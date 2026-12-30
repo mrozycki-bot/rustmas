@@ -9,6 +9,7 @@ use webapi_model::{
 
 use crate::{
     AnimationController, animations, parameters,
+    program::Program,
     requests::{detached, error_response},
 };
 
@@ -17,9 +18,13 @@ async fn reload(
     animations: web::Data<animations::Logic>,
     controller: web::Data<AnimationController>,
     parameters: web::Data<parameters::Logic>,
+    program: web::Data<Program>,
 ) -> HttpResponse {
     let change = async move {
         let mut controller = controller.lock().await;
+        if let Some((entry, playlist)) = program.entry().zip(program.playlist_state()) {
+            return animations.reload_entry(entry, playlist, &controller).await;
+        }
         animations.reload(&mut controller, &parameters).await
     };
     let result = match detached(change).await {
@@ -51,18 +56,21 @@ async fn switch(
     animations: web::Data<animations::Logic>,
     controller: web::Data<AnimationController>,
     parameters: web::Data<parameters::Logic>,
+    program: web::Data<Program>,
 ) -> HttpResponse {
     let change = async move {
         let mut controller = controller.lock().await;
         let initial_parameters = form.params.take();
-        animations
+        let animation = animations
             .switch(
                 &form.animation_id,
                 initial_parameters,
                 &mut controller,
                 &parameters,
             )
-            .await
+            .await?;
+        program.changed_by_hand(&controller);
+        Ok(animation)
     };
     let result = match detached(change).await {
         Ok(result) => result,
@@ -92,10 +100,13 @@ async fn switch(
 async fn turn_off(
     animations: web::Data<animations::Logic>,
     controller: web::Data<AnimationController>,
+    program: web::Data<Program>,
 ) -> HttpResponse {
     let change = async move {
-        let mut controller = controller.lock().await;
-        animations.turn_off(&mut controller).await
+        let controller = controller.lock().await;
+        animations.turn_off(&controller).await?;
+        program.changed_by_hand(&controller);
+        Ok(())
     };
     let result = match detached(change).await {
         Ok(result) => result,

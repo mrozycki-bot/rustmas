@@ -27,10 +27,12 @@ use tokio::{
 
 use crate::{
     AnimationController, animations, capture,
+    clock::{SharedClock, SystemClock},
     config::{CaptureConfig, RustmasConfig},
     db::SharedDbConnection,
     events, parameters, playlists,
     points::{PointsSource, PointsStore},
+    program::{self, Program},
     resume, state, visualizer,
 };
 
@@ -227,6 +229,8 @@ pub struct Options {
     pub idle_timeout: Option<Duration>,
     pub points: InitialPoints,
     pub event_generators: EventGenerators,
+    /// The time for playlists, if not the real one.
+    pub clock: Option<SharedClock>,
 }
 
 impl Options {
@@ -251,7 +255,7 @@ pub struct Backend {
     client: reqwest::Client,
     server: ServerHandle,
     saver: resume::Saver,
-    failures: JoinHandle<()>,
+    tasks: [JoinHandle<()>; 2],
     pub state: state::SharedState,
     pub config: RustmasConfig,
 }
@@ -330,6 +334,14 @@ impl Backend {
         state.points_changed(points.in_use());
         let controller = web::Data::new(Mutex::new(controller));
         let failures = animations::publish_failures(controller.clone(), state.clone());
+        let program = web::Data::new(Program::new(
+            controller.clone(),
+            animations.clone(),
+            playlists.clone(),
+            state.clone(),
+            options.clock.unwrap_or_else(SystemClock::shared),
+        ));
+        let ticks = Program::run(program.clone(), Duration::from_millis(10));
 
         let mut capture = capture::Logic::new(
             &config.capture,
@@ -355,6 +367,7 @@ impl Backend {
                 .service(animations::service())
                 .service(parameters::service())
                 .service(playlists::service())
+                .service(program::service())
                 .service(capture::service())
                 .service(state::service())
                 .service(visualizer())
@@ -364,6 +377,7 @@ impl Backend {
                 .app_data(parameters.clone())
                 .app_data(animations.clone())
                 .app_data(playlists.clone())
+                .app_data(program.clone())
                 .app_data(capture_data.clone())
         })
         .workers(2)
@@ -386,7 +400,7 @@ impl Backend {
             client: reqwest::Client::new(),
             server: handle,
             saver,
-            failures,
+            tasks: [failures, ticks],
             state: shared_state,
             config,
         }
@@ -394,7 +408,7 @@ impl Backend {
 
     pub async fn stop(self) {
         self.server.stop(false).await;
-        self.failures.abort();
+        self.tasks.iter().for_each(JoinHandle::abort);
         self.saver.stop().await;
     }
 

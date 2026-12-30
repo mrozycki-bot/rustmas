@@ -53,6 +53,11 @@ impl SharedValues {
         self.values = values;
     }
 
+    /// Forgets the changes made here which the shared values don't contain.
+    pub fn forget_edits(&mut self) {
+        self.edits.clear();
+    }
+
     /// The shared values are those of `revision`.
     pub fn advance(&mut self, revision: u64) {
         self.revision = revision;
@@ -137,14 +142,22 @@ impl SharedValues {
 /// Changes to send for one animation or event source.
 pub struct Batch {
     pub owner: String,
+    /// The entry of a playlist which played when the changes were made.
+    pub entry: Option<u64>,
     pub values: Values,
     pub sent: Sent,
+}
+
+struct Waiting {
+    value: ParameterValue,
+    number: u64,
+    entry: Option<u64>,
 }
 
 #[derive(Default)]
 struct Queue {
     last_number: u64,
-    waiting: HashMap<Key, (ParameterValue, u64)>,
+    waiting: HashMap<Key, Waiting>,
     sending: bool,
 }
 
@@ -160,12 +173,17 @@ impl PartialEq for EditQueue {
 }
 
 impl EditQueue {
-    /// Returns the number of the change.
-    pub fn push(&self, key: Key, value: ParameterValue) -> u64 {
+    /// Returns the number of the change. `entry` is the entry of a playlist which plays.
+    pub fn push(&self, key: Key, value: ParameterValue, entry: Option<u64>) -> u64 {
         let mut queue = self.0.borrow_mut();
         queue.last_number += 1;
         let number = queue.last_number;
-        queue.waiting.insert(key, (value, number));
+        let waiting = Waiting {
+            value,
+            number,
+            entry,
+        };
+        queue.waiting.insert(key, waiting);
         number
     }
 
@@ -177,21 +195,23 @@ impl EditQueue {
     /// The next changes to send; `None` ends the sending.
     pub fn take(&self) -> Option<Batch> {
         let mut queue = self.0.borrow_mut();
-        let Some(owner) = queue.waiting.keys().next().map(|(owner, _)| owner.clone()) else {
+        let first = queue.waiting.iter().next();
+        let Some((owner, entry)) = first.map(|((owner, _), w)| (owner.clone(), w.entry)) else {
             queue.sending = false;
             return None;
         };
         let mut batch = Batch {
             owner,
+            entry,
             values: Values::new(),
             sent: Sent::new(),
         };
-        queue.waiting.retain(|key, (value, number)| {
-            if key.0 != batch.owner {
+        queue.waiting.retain(|key, waiting| {
+            if key.0 != batch.owner || waiting.entry != entry {
                 return true;
             }
-            batch.values.insert(key.1.clone(), value.clone());
-            batch.sent.push((key.clone(), *number));
+            batch.values.insert(key.1.clone(), waiting.value.clone());
+            batch.sent.push((key.clone(), waiting.number));
             false
         });
         Some(batch)
@@ -325,11 +345,11 @@ mod tests {
     #[test]
     fn the_queue_sends_the_last_value_of_each_parameter() {
         let queue = EditQueue::default();
-        queue.push(key("a"), number(1.0));
+        queue.push(key("a"), number(1.0), None);
         assert!(queue.start());
         assert!(!queue.start());
-        queue.push(key("b"), number(1.0));
-        let last = queue.push(key("a"), number(2.0));
+        queue.push(key("b"), number(1.0), None);
+        let last = queue.push(key("a"), number(2.0), None);
 
         let batch = queue.take().unwrap();
         assert_eq!(batch.owner, "animation");
@@ -338,5 +358,15 @@ mod tests {
         assert!(batch.sent.contains(&(key("a"), last)));
         assert!(queue.take().is_none());
         assert!(queue.start());
+    }
+    #[test]
+    fn changes_of_different_entries_are_sent_apart() {
+        let queue = EditQueue::default();
+        queue.push(key("a"), number(1.0), Some(1));
+        queue.push(key("b"), number(2.0), Some(2));
+        let mut batches = [queue.take().unwrap(), queue.take().unwrap()];
+        batches.sort_by_key(|batch| batch.entry);
+        assert_eq!(batches.each_ref().map(|b| b.entry), [Some(1), Some(2)]);
+        assert_eq!(batches.map(|b| b.sent.len()), [1, 1]);
     }
 }

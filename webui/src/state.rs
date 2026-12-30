@@ -9,7 +9,7 @@ use animation_api::event::Event;
 use gloo_timers::future::TimeoutFuture;
 use rustmas_webapi_client::{
     Animation, Configuration, ParameterValue, RustmasApiClient,
-    state::{PointsInUse, StateUpdate, StopReason, StoppedAnimation},
+    state::{PlayingPlaylist, PointsInUse, StateUpdate, StopReason, StoppedAnimation},
 };
 use yew::{Reducible, UseReducerDispatcher};
 
@@ -39,6 +39,8 @@ pub struct AppState {
     pub params: SharedValues,
     /// The shared values differ from the saved ones.
     unsaved: bool,
+    /// The playlist playing. Known only while the shared state is being received.
+    pub playlist: Option<PlayingPlaylist>,
     /// Why the lights are off, if the backend has stopped an animation.
     pub stopped: Option<StoppedAnimation>,
     /// The event sources, `None` until loaded. Their values are in `events`.
@@ -96,7 +98,20 @@ impl AppState {
         self.generators = Some(generators);
     }
 
+    /// The entry of a playlist which plays.
+    pub fn entry(&self) -> Option<u64> {
+        self.playlist.as_ref().map(|p| p.entry_id)
+    }
+
     fn update(&mut self, update: StateUpdate) {
+        if let Some(program) = update.program {
+            let entry = self.entry();
+            self.playlist = program.playlist;
+            if self.entry() != entry {
+                // They were made to the previous entry, maybe one of the same animation.
+                self.params.forget_edits();
+            }
+        }
         if let Some(playing) = update.playing {
             self.play(playing.animation, playing.unsaved);
             self.stopped = playing.stopped;
@@ -255,6 +270,7 @@ impl Reducible for AppState {
             }
             Action::Live(LiveEvent::Disconnected) => {
                 state.live = false;
+                state.playlist = None;
                 state.params.disconnect();
                 state.events.disconnect();
             }
@@ -387,8 +403,15 @@ impl Ops {
     }
 
     /// Changes a parameter of the animation playing. `done` when the user let go of the control.
-    pub fn change_param(&self, animation: String, id: String, value: ParameterValue, done: bool) {
-        self.change(Target::Params, (animation, id), value, done);
+    pub fn change_param(
+        &self,
+        animation: String,
+        entry: Option<u64>,
+        id: String,
+        value: ParameterValue,
+        done: bool,
+    ) {
+        self.change(Target::Params, (animation, id), entry, value, done);
     }
 
     /// Changes a parameter of an event source.
@@ -399,16 +422,23 @@ impl Ops {
         value: ParameterValue,
         done: bool,
     ) {
-        self.change(Target::Events, (generator, id), value, done);
+        self.change(Target::Events, (generator, id), None, value, done);
     }
 
-    fn change(&self, target: Target, key: Key, value: ParameterValue, done: bool) {
+    fn change(
+        &self,
+        target: Target,
+        key: Key,
+        entry: Option<u64>,
+        value: ParameterValue,
+        done: bool,
+    ) {
         let queue = match target {
             Target::Params => &self.param_edits,
             Target::Events => &self.event_edits,
         }
         .clone();
-        let number = queue.push(key.clone(), value.clone());
+        let number = queue.push(key.clone(), value.clone(), entry);
         self.dispatch.dispatch(Action::Changed {
             target,
             key,
@@ -430,11 +460,12 @@ impl Ops {
     async fn send(&self, target: Target, batch: Batch) {
         let Batch {
             owner,
+            entry,
             values,
             sent,
         } = batch;
         let result = match target {
-            Target::Params => self.api.set_params(owner, values).await,
+            Target::Params => self.api.set_params(owner, entry, values).await,
             Target::Events => {
                 self.api
                     .set_events_params(HashMap::from([(owner, values)]))
@@ -455,7 +486,7 @@ impl Ops {
             }
             Err(e) => {
                 self.dispatch.dispatch(Action::Refused { target, sent });
-                // Someone switched the animation while the control was used.
+                // Another animation or entry started while the control was used.
                 if !e.is_not_playing() {
                     let message = match target {
                         Target::Params => "error-change-parameters",
@@ -480,10 +511,10 @@ impl Ops {
         });
     }
 
-    pub fn reset(&self, animation: String) {
+    pub fn reset(&self, animation: String, entry: Option<u64>) {
         self.spawn(async move |ops| {
             ops.param_edits.flushed().await;
-            match ops.api.reset_params(animation).await {
+            match ops.api.reset_params(animation, entry).await {
                 Ok(config) => {
                     ops.dispatch.dispatch(Action::Reloaded(config));
                     ops.notify.info(ops.t.t("done-reset"));

@@ -118,3 +118,12 @@ pub struct EntryValuesRequest {
     /// All values of the animation.
     pub values: HashMap<String, ParameterValue>,
 }
+
+/// Plays a playlist.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PlayRequest {
+    pub playlist_id: u64,
+    /// The entry to begin with; the first one if there is none.
+    #[serde(default)]
+    pub entry_id: Option<u64>,
+}

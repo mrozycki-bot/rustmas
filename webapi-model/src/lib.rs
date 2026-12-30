@@ -74,6 +74,11 @@ pub struct SetAnimationParametersRequest {
     /// with 412.
     #[serde(default)]
     pub animation_id: Option<String>,
+    /// The entry of the playlist which the values are for. As the next one may play the same
+    /// animation, this tells them apart. If another one, or none, plays by now, the request is
+    /// refused with 412.
+    #[serde(default)]
+    pub entry_id: Option<u64>,
     /// The parameters missing here keep their values.
     pub values: HashMap<String, ParameterValue>,
 }
@@ -83,6 +88,9 @@ pub struct SetAnimationParametersRequest {
 pub struct PlayingAnimationRequest {
     /// If another animation plays by now, the request is refused with 412.
     pub animation_id: String,
+    /// As in [`SetAnimationParametersRequest`].
+    #[serde(default)]
+    pub entry_id: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

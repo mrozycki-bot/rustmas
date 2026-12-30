@@ -19,6 +19,9 @@ pub enum LogicError {
     #[error("another animation is playing: {}", .0.as_deref().unwrap_or("none"))]
     OtherAnimation(Option<String>),
 
+    #[error("another entry of the playlist is playing, or none")]
+    OtherEntry,
+
     #[error("the lights are reserved")]
     LightsReserved,
 
@@ -117,10 +120,13 @@ impl Logic {
         }
     }
 
+    /// Saves the values as the ones of the animation. With `in_playlist`, they are compared with
+    /// those of the entry playing instead, so that they don't count as saved.
     pub async fn save(
         &self,
         controller: &rustmas_animator::Controller,
         animation_id: Option<&str>,
+        in_playlist: bool,
     ) -> Result<(), LogicError> {
         ensure_playing(controller, animation_id).await?;
         let parameter_values = controller.get_parameter_values().await?;
@@ -134,14 +140,18 @@ impl Logic {
             .save(&animation_id, &parameter_values)
             .await
             .map_err(|e| LogicError::InternalError(e.to_string()))?;
-        self.state.values_saved();
+        if !in_playlist {
+            self.state.values_saved();
+        }
         Ok(())
     }
 
+    /// Restores the saved values, or those of the entry of a playlist which is playing.
     pub async fn reset(
         &self,
         controller: &mut rustmas_animator::Controller,
         animation_id: Option<&str>,
+        entry: Option<HashMap<String, ParameterValue>>,
     ) -> Result<Configuration, LogicError> {
         if controller.lights_reserved() {
             return Err(LogicError::LightsReserved);
@@ -153,14 +163,24 @@ impl Logic {
             .await
             .ok_or(LogicError::NoAnimationSelected)?;
 
-        let params = self
-            .storage
-            .fetch(&animation_id)
-            .await
-            .map_err(|e| LogicError::InternalError(e.to_string()))?
-            .ok_or_else(|| {
-                LogicError::InternalError("No parameters stored for this animation".to_string())
-            })?;
+        let params = match entry {
+            Some(values) => {
+                let Configuration {
+                    schema,
+                    values: current,
+                    ..
+                } = controller.get_parameters().await?;
+                reconcile_parameters(current, values, &schema)
+            }
+            None => self
+                .storage
+                .fetch(&animation_id)
+                .await
+                .map_err(|e| LogicError::InternalError(e.to_string()))?
+                .ok_or_else(|| {
+                    LogicError::InternalError("No parameters stored for this animation".to_string())
+                })?,
+        };
         let configuration = controller.set_parameters(&params).await?;
         self.state.values_changed(configuration.clone());
         self.state.values_saved();

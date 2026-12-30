@@ -133,6 +133,10 @@ impl Storage {
         Ok(playlists)
     }
 
+    pub async fn fetch(&self, id: u64) -> Result<Playlist, PlaylistError> {
+        fetch(&mut *self.conn.lock().await, id).await
+    }
+
     pub async fn create(
         &self,
         name: &str,

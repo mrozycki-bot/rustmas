@@ -5,8 +5,13 @@ use rustmas_animator::Controller;
 use tokio::sync::watch;
 use webapi_model::{
     Animation, Configuration, ParameterValue,
-    state::{Playing, PlayingValues, PointsInUse, StateUpdate, StoppedAnimation},
+    state::{
+        Playing, PlayingPlaylist, PlayingValues, PointsInUse, Program, StateUpdate,
+        StoppedAnimation,
+    },
 };
+
+use crate::program::PlaylistState;
 
 type Values = HashMap<String, ParameterValue>;
 
@@ -30,6 +35,22 @@ pub struct State {
     points_revision: u64,
     points: PointsInUse,
     captures_revision: u64,
+    program_revision: u64,
+    playlist: Option<PlaylistState>,
+    playlists_revision: u64,
+}
+
+fn playing_playlist(state: &PlaylistState) -> PlayingPlaylist {
+    PlayingPlaylist {
+        playlist_id: state.playlist_id,
+        name: state.playlist_name.clone(),
+        entry_id: state.entry_id,
+        position: state.position,
+        entry_count: state.entry_count,
+        seconds_left: state.countdown.left().as_secs_f64().ceil() as u32,
+        paused: state.paused,
+        waiting: state.waiting,
+    }
 }
 
 impl State {
@@ -69,6 +90,10 @@ impl State {
                 .then(|| self.event_generators.clone()),
             points: changed(self.points_revision).then(|| self.points.clone()),
             captures: changed(self.captures_revision).then_some(self.captures_revision),
+            program: changed(self.program_revision).then(|| Program {
+                playlist: self.playlist.as_ref().map(playing_playlist),
+            }),
+            playlists: changed(self.playlists_revision).then_some(self.playlists_revision),
         }
     }
 }
@@ -95,9 +120,15 @@ impl SharedState {
         revision
     }
 
-    /// Another animation plays, or the same one was started anew. The values it has now count as
-    /// saved, unless `saved` says which ones are.
-    pub async fn animation_started(&self, controller: &Controller, saved: Option<Values>) {
+    /// Another animation plays, or the same one was started anew, or the lights were turned off. The
+    /// values it has now count as saved, unless `saved` says which ones are. `playlist` is `None` if
+    /// it isn't an entry of a playlist.
+    pub async fn animation_started(
+        &self,
+        controller: &Controller,
+        saved: Option<Values>,
+        playlist: Option<PlaylistState>,
+    ) {
         let animation = current_animation(controller).await;
         self.change(|state, revision| {
             state.saved = saved
@@ -106,12 +137,44 @@ impl SharedState {
             state.animation = animation;
             state.stopped = None;
             state.playing_revision = revision;
+            if state.playlist.is_some() || playlist.is_some() {
+                state.playlist = playlist;
+                state.program_revision = revision;
+            }
+        });
+    }
+
+    /// The entry which plays, its time or the playlist has changed, but not the animation. `None` if
+    /// the playlist has ended.
+    pub fn playlist_state_changed(&self, playlist: Option<PlaylistState>) {
+        self.change(|state, revision| {
+            state.playlist = playlist;
+            state.program_revision = revision;
+        });
+    }
+
+    /// A playlist was created, changed or deleted.
+    pub fn playlists_changed(&self) {
+        self.change(|state, revision| state.playlists_revision = revision);
+    }
+
+    /// Other values than before count as saved.
+    pub fn saved_values_changed(&self, saved: Values) {
+        self.change(|state, revision| {
+            state.saved = saved;
+            state.values_revision = revision;
         });
     }
 
     /// The controller has stopped an animation, or it could not continue after a restart, so the
     /// lights are off.
     pub fn animation_stopped(&self, stopped: StoppedAnimation) {
+        {
+            let state = self.0.borrow();
+            if state.animation.is_none() && state.stopped.as_ref() == Some(&stopped) {
+                return;
+            }
+        }
         self.change(|state, revision| {
             state.animation = None;
             state.saved = Values::new();
@@ -162,6 +225,8 @@ impl SharedState {
         self.change(|state, revision| {
             state.animations = animations;
             state.animations_revision = revision;
+            // They say which entries can be played.
+            state.playlists_revision = revision;
         });
     }
 

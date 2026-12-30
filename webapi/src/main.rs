@@ -1,5 +1,6 @@
 mod animations;
 mod capture;
+mod clock;
 mod config;
 mod db;
 mod events;
@@ -9,6 +10,8 @@ mod hostile_tests;
 mod parameters;
 mod playlists;
 mod points;
+mod program;
+mod random;
 mod requests;
 #[cfg(test)]
 mod reservation_tests;
@@ -73,6 +76,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
     state.points_changed(points.in_use());
     let controller = web::Data::new(Mutex::new(controller));
     animations::publish_failures(controller.clone(), state.clone());
+    let program = web::Data::new(program::Program::new(
+        controller.clone(),
+        animations.clone(),
+        playlists.clone(),
+        state.clone(),
+        clock::SystemClock::shared(),
+    ));
+    program::Program::run(program.clone(), program::TICK);
 
     let capture = web::Data::new(capture::Logic::new(
         &config.capture,
@@ -95,6 +106,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .service(animations::service())
             .service(parameters::service())
             .service(playlists::service())
+            .service(program::service())
             .service(capture::service())
             .service(state::service())
             .service(visualizer_service())
@@ -102,6 +114,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(parameters.clone())
             .app_data(animations.clone())
             .app_data(playlists.clone())
+            .app_data(program.clone())
             .app_data(points.clone())
             .app_data(capture.clone())
             .app_data(state.clone())

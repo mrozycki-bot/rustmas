@@ -7,4 +7,4 @@ mod storage;
 mod tests;
 
 pub use logic::{Logic, PlaylistError};
-pub use service::service;
+pub use service::{service, status};

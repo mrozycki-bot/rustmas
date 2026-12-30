@@ -31,6 +31,37 @@ pub struct StateUpdate {
     /// The revision in which the list of captures, or what it says about one, last changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub captures: Option<u64>,
+    /// What the backend plays by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub program: Option<Program>,
+    /// The revision in which a playlist, or whether its animations are registered, last changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playlists: Option<u64>,
+}
+
+/// What the backend plays by itself.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Program {
+    /// `None` when no playlist plays.
+    pub playlist: Option<PlayingPlaylist>,
+}
+
+/// The playlist which plays, and its entry. The animation of the entry is in [`Playing`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PlayingPlaylist {
+    pub playlist_id: u64,
+    pub name: String,
+    pub entry_id: u64,
+    /// The place of the entry in the playlist, from 1. 0 if it was just removed from it.
+    pub position: usize,
+    pub entry_count: usize,
+    /// Until the next entry, at the time of this message. Clients count down themselves, unless it is
+    /// `paused` or `waiting`.
+    pub seconds_left: u32,
+    /// Stays on this entry until told to continue.
+    pub paused: bool,
+    /// Goes on once a capture session gives the lights back.
+    pub waiting: bool,
 }
 
 /// Which positions of the lights are in use.

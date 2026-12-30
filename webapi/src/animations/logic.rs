@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use log::warn;
 use rustmas_animator::{
@@ -7,13 +8,14 @@ use rustmas_animator::{
 };
 use webapi_model::{
     Animation, AnimationTranslation, AnimationTranslationsResponse, Configuration,
-    ListAnimationsResponse, ParameterValue, capture::AnimationReload,
+    ListAnimationsResponse, ParameterValue, capture::AnimationReload, playlists::PlaylistEntry,
 };
 
 use crate::animations;
 use crate::config::RustmasConfig;
 use crate::db::SharedDbConnection;
 use crate::parameters::{self, reconcile_parameters};
+use crate::program::PlaylistState;
 use crate::state::SharedState;
 
 /// The animation as the API lists it.
@@ -74,6 +76,15 @@ fn ensure_lights_free(controller: &rustmas_animator::Controller) -> Result<(), L
     }
 }
 
+/// An animation which is ready to be started with its values.
+pub struct Prepared {
+    plugin: AnimationPlugin,
+    /// As far as they fit its schema.
+    values: HashMap<String, ParameterValue>,
+    /// The positions of the lights when it was loaded.
+    points: Arc<[(f64, f64, f64)]>,
+}
+
 pub struct Logic {
     storage: animations::Storage,
     animation_factory: AnimationFactory,
@@ -109,6 +120,18 @@ impl Logic {
             .await
     }
 
+    /// As [`Self::reload`], for an entry of a playlist, which gets back the values it has there.
+    pub async fn reload_entry(
+        &self,
+        entry: PlaylistEntry,
+        playlist: PlaylistState,
+        controller: &rustmas_animator::Controller,
+    ) -> Result<Configuration, LogicError> {
+        ensure_lights_free(controller)?;
+        let prepared = self.prepare(&entry.animation_id, entry.values).await?;
+        self.start_entry(prepared, controller, playlist).await
+    }
+
     /// Starts an animation. If that fails, what played before goes on.
     pub async fn switch(
         &self,
@@ -140,11 +163,56 @@ impl Logic {
                 .map_err(AnimationFactoryError::from)?;
         }
         let configuration = controller.switch_animation(plugin).await?;
-        self.state.animation_started(controller, saved).await;
+        self.state.animation_started(controller, saved, None).await;
         Ok(Configuration {
             values: values.unwrap_or(configuration.values),
             ..configuration
         })
+    }
+
+    /// Loads the animation of an entry of a playlist, with the values given as far as they fit its
+    /// schema, without starting it. May take a while, so the controller shouldn't be locked.
+    pub async fn prepare(
+        &self,
+        animation_id: &str,
+        values: HashMap<String, ParameterValue>,
+    ) -> Result<Prepared, LogicError> {
+        // Before loading: at worst they are taken for old ones.
+        let points = self.animation_factory.points();
+        let mut plugin = self.load(animation_id).await?;
+        let configuration = plugin
+            .configuration()
+            .await
+            .map_err(AnimationFactoryError::from)?;
+        let values = reconcile_parameters(configuration.values, values, &configuration.schema);
+        plugin
+            .set_parameters(&values)
+            .await
+            .map_err(AnimationFactoryError::from)?;
+        Ok(Prepared {
+            plugin,
+            values,
+            points,
+        })
+    }
+
+    /// Whether the animation knows where the lights are now.
+    pub fn is_current(&self, prepared: &Prepared) -> bool {
+        Arc::ptr_eq(&prepared.points, &self.animation_factory.points())
+    }
+
+    /// Starts an animation as an entry of a playlist. If that fails, what played before goes on.
+    pub async fn start_entry(
+        &self,
+        prepared: Prepared,
+        controller: &rustmas_animator::Controller,
+        playlist: PlaylistState,
+    ) -> Result<Configuration, LogicError> {
+        let configuration = controller.switch_animation(prepared.plugin).await?;
+        self.state
+            .animation_started(controller, Some(prepared.values), Some(playlist))
+            .await;
+        Ok(configuration)
     }
 
     async fn load(&self, animation_id: &str) -> Result<AnimationPlugin, LogicError> {
@@ -243,16 +311,16 @@ impl Logic {
             .await
             .map_err(AnimationFactoryError::from)?;
         controller.switch_animation(plugin).await?;
-        self.state.animation_started(controller, saved).await;
+        self.state.animation_started(controller, saved, None).await;
         Ok(())
     }
 
     pub async fn turn_off(
         &self,
-        controller: &mut rustmas_animator::Controller,
+        controller: &rustmas_animator::Controller,
     ) -> Result<(), LogicError> {
         controller.turn_off().await?;
-        self.state.animation_started(controller, None).await;
+        self.state.animation_started(controller, None, None).await;
         Ok(())
     }
 

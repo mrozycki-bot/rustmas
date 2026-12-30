@@ -21,7 +21,7 @@ use webapi_model::{
     SetEventGeneratorParametersRequest, SwitchAnimationResponse,
     playlists::{
         AppendEntryRequest, CreatePlaylistRequest, EntryValuesRequest, ListPlaylistsResponse,
-        Playlist, ReplacePlaylistRequest,
+        PlayRequest, Playlist, ReplacePlaylistRequest,
     },
     state::ChangeResponse,
 };
@@ -266,11 +266,13 @@ impl RustmasApiClient {
             .animation)
     }
 
-    /// Changes the parameters given, if the animation is still playing; the others keep their
+    /// Changes the parameters given, if the animation is still playing, as the entry of a playlist
+    /// given if there is one; the others keep their
     /// values. Returns the revision of the shared state which contains the change.
     pub async fn set_params(
         &self,
         animation_id: String,
+        entry_id: Option<u64>,
         values: HashMap<String, ParameterValue>,
     ) -> Result<u64> {
         Ok(self
@@ -278,6 +280,7 @@ impl RustmasApiClient {
                 "params/",
                 &SetAnimationParametersRequest {
                     animation_id: Some(animation_id),
+                    entry_id,
                     values,
                 },
             )
@@ -287,16 +290,29 @@ impl RustmasApiClient {
 
     /// Saves the parameters, if the animation is still playing.
     pub async fn save_params(&self, animation_id: String) -> Result<()> {
-        self.post("params/save/", &PlayingAnimationRequest { animation_id })
-            .await
+        self.post(
+            "params/save/",
+            &PlayingAnimationRequest {
+                animation_id,
+                entry_id: None,
+            },
+        )
+        .await
     }
 
-    /// Restores the saved parameters, if the animation is still playing.
-    pub async fn reset_params(&self, animation_id: String) -> Result<Configuration> {
+    /// Restores the saved parameters, or those of the entry of a playlist, if it is still playing.
+    pub async fn reset_params(
+        &self,
+        animation_id: String,
+        entry_id: Option<u64>,
+    ) -> Result<Configuration> {
         Ok(self
             .post::<SwitchAnimationResponse>(
                 "params/reset/",
-                &PlayingAnimationRequest { animation_id },
+                &PlayingAnimationRequest {
+                    animation_id,
+                    entry_id,
+                },
             )
             .await?
             .animation)
@@ -346,6 +362,33 @@ impl RustmasApiClient {
             &EntryValuesRequest { values },
         )
         .await
+    }
+
+    /// Plays a playlist, from the given entry or the first one.
+    pub async fn play_playlist(&self, playlist_id: u64, entry_id: Option<u64>) -> Result<()> {
+        let request = PlayRequest {
+            playlist_id,
+            entry_id,
+        };
+        self.post("program/play/", &request).await
+    }
+
+    pub async fn next_entry(&self) -> Result<()> {
+        self.post("program/next/", &()).await
+    }
+
+    pub async fn previous_entry(&self) -> Result<()> {
+        self.post("program/previous/", &()).await
+    }
+
+    /// Stays on the entry which plays, or goes on with the playlist.
+    pub async fn pause_playlist(&self, paused: bool) -> Result<()> {
+        let path = if paused {
+            "program/pause/"
+        } else {
+            "program/continue/"
+        };
+        self.post(path, &()).await
     }
 
     pub async fn reload_animation(&self) -> Result<Configuration> {
