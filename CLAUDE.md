@@ -28,10 +28,10 @@ at least 1.88.
 | `i18n` | `rustmas-i18n` | Fluent messages: choosing a language, `Translator` with fallback to English, the message names of animation translations (`plugin`), and checks of `.ftl` files (feature `check`; its tests check every `.ftl` of the WebUI and the animations). The phone app has its own copy in `configurator-app/bridge`. |
 | `light-client` | `rustmas-light-client` | HTTP/TCP/UDP/USB-serial output, byte order, gamma correction, reconnect backoff. |
 | `light-detection` | `rustmas-light-detection` | Picture detection, position math and their CSV files, as pure functions: a native port of the former OpenCV configurator code, except finding the light in the pictures (`detect.rs`) and 3D positions (`tree.rs`), which find wrong detections by themselves, and the camera of every view (`cameras.rs`), which also puts views taken in the wrong order right. Used by `webapi`. |
-| `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files) and `src/points` (the active points, kept in the database). |
+| `webapi` | `rustmas-webapi` | actix-web backend on `0.0.0.0:8081` by default (`server` in the config), SQLite via sqlx. `src/capture` (light capture sessions, stored as files), `src/points` (the active points, kept in the database), `src/playlists`, `src/schedule` (rules, `rules.rs` is pure) and `src/program` (what plays by itself: follows both). |
 | `webapi-model` | `webapi-model` | Request/response types shared by backend and clients (capture API in `capture`). |
 | `webapi-client` | `rustmas-webapi-client` | Rust client used by WebUI and visualizer; feature `capture` is the capture API client of the configurator. |
-| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`: the design of `docs/webui-redesign-plan.md` with the "BeOS pixel" look of its section 9, one page (`home.rs`) with the scene behind grey windows with yellow title tabs (`window.rs`), a bottom sheet at 900 px wide or less. Styles in `style.css`; pixel fonts bundled in `webui/fonts/`. Every text is a message of `webui/locales/<language>.ftl` (English and Polish; `build.rs` bundles them all), the language follows the browser or Settings → Language (`i18n.rs`). Settings → Captures is `src/capture_settings/` (not `captures`: that name is ignored by git and Docker). |
+| `webui` | `rustmas-webui` | Yew (CSR) frontend built with `trunk`: the design of `docs/webui-redesign-plan.md` with the "BeOS pixel" look of its section 9, one page (`home.rs`) with the scene behind grey windows with yellow title tabs (`window.rs`), a bottom sheet at 900 px wide or less. Styles in `style.css`; pixel fonts bundled in `webui/fonts/`. Every text is a message of `webui/locales/<language>.ftl` (English and Polish; `build.rs` bundles them all), the language follows the browser or Settings → Language (`i18n.rs`). Playlists are `playlists.rs` and `playlist_edits.rs`, Settings → Schedule is `src/schedule/`. Settings → Captures is `src/capture_settings/` (not `captures`: that name is ignored by git and Docker). |
 | `visualizer` | `rustmas-visualizer` | WebGL2 view of the lights, embedded in WebUI (feature `visualizer`), drawn as pixel art at half the CSS size: a spruce grown around the lights (`tree.rs`), orbit camera (`camera.rs`), sky, snow. A library only, no binary. |
 | `capture-driver` | `rustmas-capture-driver` | The capture protocol driven from a client (retries, outages, resuming, questions to the user), without terminal or camera library: a frontend implements `Rig` and receives `Event`s. Its `types` need only serde (feature `runtime` off), for WASM UIs. |
 | `capture-review` | `rustmas-capture-review` | Yew: a picture to pan and zoom with marks over it, and which light a tap hits. Shared by the WebUI and the phone app, which bring their own texts and styles. |
@@ -102,11 +102,27 @@ the owner's private pictures: never commit or upload anything from it.
   websocket at `/state/`. Whatever changes one of these must publish it to `SharedState` before it
   unlocks the controller, in a `requests::detached` task. The WebUI (`live.rs`, `edits.rs`) shows
   this state, and uses the answers of its own requests only while the websocket is down.
+- **Playlists** (`webapi/src/playlists`, `webapi/STATE_API.md`): entries with an animation, their own values
+  and a length, in SQLite. `webapi/src/program` is the task which goes to the next entry: it loads the next
+  animation while the old one keeps rendering, then replaces it under the controller's lock. An entry
+  which fails or isn't installed is skipped. Changed parameters last until the entry ends, unless they are
+  saved to it. Picking another animation ends the playlist (its `generation` tells a prepared start
+  that it is late), a light capture only stops its clock. Tests set the time through `Clock`.
+- **Schedule** (`webapi/src/schedule`, followed by `webapi/src/program/schedule.rs`): rules in order, the first
+  one which applies wins, the lights are off outside them; a rule on specific dates replaces the weekly
+  ones of the days it starts on, unless it keeps them. It only does something if it is followed and a
+  rule is on. What is picked by hand is *held* until the next change. Random times come from a seed in the
+  database and the date, so they stay the same after a restart, and rules which meet with the same
+  range stay joined. Times are in `schedule.time_zone`, by default the computer's. What is due is compared
+  with what plays all the time, so a clock set late does no harm. The WebUI never computes rules: it asks
+  `POST /schedule/preview/`, also to check one being edited.
 - **Continuing after a restart** (`webapi/src/resume`): a task follows `SharedState` and stores the
   animation playing with its values (`playing_animation`, no row with the lights off) and changed event
   generator parameters (`event_generator_parameters`), at most once a second and on a clean shutdown.
-  They are restored before the server listens. An animation which hangs the backend therefore comes back:
-  stop the backend and run `sqlite3 db.sqlite 'DELETE FROM playing_animation'`.
+  The playlist with the time its entry has left (`playing_playlist`) and a manual change (`schedule_hold`)
+  are stored too. They are restored before the server listens. An animation which hangs the backend
+  therefore comes back, also from a playlist or the schedule: stop the backend and run
+  `sqlite3 db.sqlite 'DELETE FROM playing_animation; DELETE FROM playing_playlist; UPDATE schedule SET followed = 0'`.
 - **Light capture**: a session reserves the lights (`Controller::reserve_lights`; the render task
   stays the only writer, nothing is rendered and events are dropped), accepts pictures from a
   client, detects with `light-detection` and computes positions on request. A mark on the trunk in
@@ -131,10 +147,12 @@ the owner's private pictures: never commit or upload anything from it.
   use Settings → Animations → Refresh list (`POST /animations/discover/`).
 - **HTTP API** (trailing slashes matter): `/animations/{list,switch,reload,turn_off,discover,install,remove,translations}/`,
   `/params/`, `/params/{save,reset}/`, `/events/{schema,values,send,restart}/`,
+  `/playlists/` (`{id}/`, `{id}/entries/`, `{id}/entries/{entry}/values/`), `/program/{play,next,previous,pause}/`,
+  `/schedule/`, `/schedule/{follow,return,preview}/` (playlists and schedule: `webapi/STATE_API.md`),
   `/state/`, `/visualizer/{frames,points}/`, `/capture/sessions/...` (described in
   `webapi/CAPTURE_API.md`). While a capture session holds the lights,
-  `/animations/{switch,reload,turn_off}/`, `POST /params/` and `/params/reset/`
-  answer 409. No authentication; CORS is permissive.
+  `/animations/{switch,reload,turn_off}/`, `/program/{play,next,previous}/`, `POST /params/` and
+  `/params/reset/` answer 409; so does deleting a playlist which the schedule uses, always. No authentication; CORS is permissive.
 
 ## Running locally
 
@@ -256,6 +274,12 @@ As of 2026-12-04.
   default or the range is wrong is the owner's call.
 - A plugin that rejects parameters does so silently; the WIT interface cannot report it.
 - Capture sessions and earlier rows of `applied_points` are never removed automatically.
+- Playlists and the schedule were tried on the Mac only (2026-12-30: the release backend with all bundled
+  animations and `lights: []`; going to another entry took about 50 ms, at most 147, with the old animation
+  rendering meanwhile). On a Pi, with a playlist playing, measure it with
+  `curl -s -o /dev/null -w '%{time_total}\n' -X POST -d '' http://localhost:8081/program/next/`. The schedule
+  hasn't run for days, over a real change of the clocks, or with the Nix or Docker time zone setting.
+- Stopping the backend cleanly takes up to 30 s while a browser has its websockets open (the default of actix).
 - Rejecting detections: the phone app and the WebUI have it; the configurator never will. Captures are
   managed in the WebUI only (names, archive, offset, deleting pictures, recalculating), and made with the
   phone app only.
