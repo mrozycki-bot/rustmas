@@ -1,4 +1,4 @@
-//! Settings: event sources, installing and removing animations, captures (in
+//! Settings: the schedule (in [`schedule`](crate::schedule)), event sources, installing and removing animations, captures (in
 //! [`capture_settings`](crate::capture_settings)), and the language.
 
 use rustmas_webapi_client::{ParameterValue, RustmasApiClient};
@@ -14,12 +14,14 @@ use crate::{
     i18n::{self, use_language_choice, use_t},
     icons,
     notify::use_notifier,
+    schedule::ScheduleSettings,
     state::{Action, AppState, Ops},
     window,
 };
 
 /// The sections: route and message of the name.
-pub const SECTIONS: [(&str, &str); 4] = [
+pub const SECTIONS: [(&str, &str); 5] = [
+    ("schedule", "settings-schedule"),
     ("events", "settings-events"),
     ("animations", "settings-animations"),
     ("captures", "settings-captures"),
@@ -134,8 +136,11 @@ pub fn settings(props: &SettingsProps) -> Html {
             "animations" => html! { <AnimationsSettings state={props.state.clone()} /> },
             "captures" => html! { <CaptureList state={props.state.clone()} /> },
             "language" => html! { <LanguageSettings /> },
-            _ => html! {
+            "events" => html! {
                 <EventsSettings state={props.state.clone()} ops={props.ops.clone()} />
+            },
+            _ => html! {
+                <ScheduleSettings state={props.state.clone()} ops={props.ops.clone()} />
             },
         },
     };

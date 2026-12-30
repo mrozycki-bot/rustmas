@@ -1744,6 +1744,295 @@ textarea.field {
 }
 
 /* Between the brand and the buttons there isn't room for everything. */
+
+/* The schedule. */
+
+.now-playing .sub {
+    font-size: 14px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.now-playing.held,
+.held-bar {
+    background: #fff7cc;
+}
+
+.now-playing .btn.gold {
+    flex: none;
+    min-height: 40px;
+}
+
+.narrow-only {
+    display: none;
+}
+
+.grow {
+    flex: 1;
+    min-width: 0;
+}
+
+.lbl {
+    display: block;
+    margin: 0 0 6px;
+    padding: 0;
+    font-size: inherit;
+    font-weight: 700;
+}
+
+.schedule,
+.editor {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.times-head {
+    margin-bottom: 8px;
+}
+
+.times-head .lbl {
+    margin: 0;
+}
+
+.info {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 12px 14px;
+    background: #e4ebfa;
+    border: 1px solid var(--select-text);
+    color: var(--select-text);
+}
+
+.info .grow {
+    flex-basis: 200px;
+}
+
+.info.warn {
+    background: #fff7cc;
+    border-color: #b38f00;
+    color: var(--text);
+}
+
+/* On a desktop, the top bar says it, with the same button. */
+.info.held-info {
+    display: none;
+}
+
+.info.bad {
+    background: #ffe1e4;
+    border-color: var(--danger-text);
+    color: var(--danger-text);
+}
+
+.info p {
+    flex-basis: 100%;
+    margin: 0;
+}
+
+.summary {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 76px;
+}
+
+.week {
+    display: grid;
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 4px 10px;
+    align-items: center;
+    font-size: 14px;
+}
+
+.week .day {
+    white-space: nowrap;
+}
+
+.week .day.today {
+    font-weight: 700;
+    color: var(--select-text);
+}
+
+.lane {
+    position: relative;
+    height: 30px;
+    overflow: hidden;
+    background: #10183c;
+    border: 1px solid #6b6b6b;
+    box-shadow: var(--sunken);
+}
+
+.lane i {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    border-left: 1px solid #2b3768;
+}
+
+.blk {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    padding: 0 5px;
+    overflow: hidden;
+    border: 1px solid #111;
+    border-radius: 0;
+    color: #111;
+    font-size: 13px;
+    line-height: 20px;
+    white-space: nowrap;
+    text-align: left;
+    cursor: pointer;
+}
+
+.blk:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: -4px;
+}
+
+.nowline {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: #ff5252;
+    pointer-events: none;
+}
+
+.axis {
+    position: relative;
+    height: 18px;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.axis span {
+    position: absolute;
+    transform: translateX(-50%);
+}
+
+.axis span:first-child {
+    transform: none;
+}
+
+.axis span:last-child {
+    transform: translateX(-100%);
+}
+
+.rules {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.rule {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px 8px 6px;
+    background: #ececec;
+    border: 1px solid #b5b5b5;
+}
+
+.rule.now {
+    background: #fff7cc;
+    border-color: #b38f00;
+}
+
+.rule.off .what {
+    opacity: .7;
+}
+
+.rule .what {
+    flex: 1;
+    min-width: 0;
+}
+
+.rule .what > .small {
+    display: block;
+}
+
+.rule .ttl {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    font-size: 17px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+
+.rule .key {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 1px solid #111;
+}
+
+.rule .move {
+    display: flex;
+    flex-direction: column;
+}
+
+.rule .move .btn {
+    width: 44px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+}
+
+.rule .acts {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.days {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.days .chip {
+    min-width: 46px;
+    min-height: 44px;
+}
+
+.editor .segmented {
+    max-width: 420px;
+}
+
+.editor .segmented .item {
+    flex: 1;
+}
+
+.when {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+}
+
+.when fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.when .pair {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 8px;
+}
+
 @container (max-width: 1180px) {
     .now-playing {
         max-width: 440px;
@@ -1756,6 +2045,23 @@ textarea.field {
 
     .now-playing .line > * {
         max-width: 100%;
+    }
+
+    /* Until when is what matters then; the parameters window tells which playlist it is. */
+    .now-playing.held .line .label {
+        display: none;
+    }
+
+    .now-playing.held .sub {
+        white-space: normal;
+    }
+
+    .wide-only {
+        display: none;
+    }
+
+    .narrow-only {
+        display: inline;
     }
 }
 
@@ -1994,5 +2300,62 @@ textarea.field {
 
     .toasts {
         top: 72px;
+    }
+
+    .held-bar {
+        position: absolute;
+        left: 16px;
+        right: 16px;
+        bottom: 82px;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 6px 6px 14px;
+    }
+
+    .info.held-info {
+        display: flex;
+    }
+
+    .held-bar > span {
+        flex: 1;
+        min-width: 0;
+        line-height: 1.2;
+    }
+
+    .when {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rule {
+        flex-wrap: wrap;
+    }
+
+    .rule .what {
+        flex-basis: calc(100% - 64px);
+    }
+
+    .rule .acts {
+        width: 100%;
+        padding-left: 54px;
+        justify-content: space-between;
+    }
+
+    .blk span {
+        display: none;
+    }
+
+    .week {
+        grid-template-columns: 58px minmax(0, 1fr);
+    }
+
+    .days {
+        flex-wrap: nowrap;
+        gap: 4px;
+    }
+
+    .days .chip {
+        flex: 1;
+        min-width: 0;
+        padding: 0;
     }
 }

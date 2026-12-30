@@ -406,3 +406,102 @@ language-title = Language
 language-intro = The language of this page. Animations are shown in it where they have been translated.
 # $language is the name of the browser's language that is used.
 language-automatic = Automatic ({ $language })
+
+## Schedule. Days, dates and times come from the page's language.
+
+settings-schedule = Schedule
+schedule = Schedule
+schedule-intro = Turns the lights on and off by itself. Outside these times they are off.
+schedule-loading = Loading the schedule…
+# Shown when the browser is in another time zone than the backend.
+schedule-zone = All times are in the time zone of the lights: { $zone }.
+schedule-follow = Follow the schedule
+schedule-empty = Nothing is scheduled
+schedule-empty-about = The lights play whatever you pick until you turn them off.
+schedule-add = Add a time
+schedule-paused = The schedule is paused. The lights stay as they are until you change them.
+schedule-all-off = All times are switched off, so the schedule does nothing. The lights stay as they are until you change them.
+schedule-week = The next seven days
+schedule-today = Today
+schedule-from = from { $time }
+schedule-to = to { $time }
+schedule-times = Times
+schedule-times-about = Where two overlap, the higher one wins.
+schedule-now = Now
+schedule-on = On
+schedule-edit = Edit
+schedule-up = Higher priority
+schedule-down = Lower priority
+
+# A time of the schedule in words: “Weekends, 15:00 ±30 min to 23:30 ±15 min”.
+schedule-range = { $from } to { $to }
+schedule-every-day = Every day
+schedule-weekdays = Weekdays
+schedule-weekends = Weekends
+schedule-with-weekly = with the weekly times
+schedule-without-weekly = instead of the weekly times
+
+# What the schedule does now. $time is “22:51”, “tomorrow 16:12”, “Sat 15:20” or “12 Dec 16:00”.
+schedule-playing = { $name } is playing.
+schedule-dark = The lights are off.
+schedule-until = On schedule until { $time }
+schedule-as-planned = On schedule
+schedule-starts = { $name } starts { $time }
+schedule-nothing-else = Nothing else is scheduled
+schedule-held = Changed by hand, until { $time }
+schedule-held-forever = Changed by hand
+schedule-tomorrow = tomorrow { $time }
+schedule-until-tomorrow = tomorrow { $time }
+schedule-return = Return to schedule
+schedule-return-short = Return
+
+# The editor of one time.
+schedule-edit-title = Edit time
+schedule-back = Back to the schedule
+schedule-what = What plays
+schedule-one-animation = One animation, with its saved settings
+schedule-repeats = Repeats
+schedule-weekly = Every week
+schedule-on-dates = On specific dates
+schedule-days = Days
+schedule-date = Date
+schedule-first-date = First date
+schedule-last-date = Last date
+schedule-last-date-about = The same date for a single day.
+schedule-keep-day = Also keep the weekly times on this day
+schedule-keep-days = Also keep the weekly times on these days
+schedule-between = Only between these dates
+schedule-start = Start
+schedule-start-time = Start time
+schedule-end = End
+schedule-end-time = End time
+schedule-random = Random range
+schedule-exactly = Exactly
+schedule-starts-at = Starts at { $time }
+schedule-starts-between = Starts between { $from } and { $to }
+schedule-ends-at = ends at { $time }
+schedule-ends-between = ends between { $from } and { $to }
+schedule-next-day = the next day
+schedule-is-random = The exact time is random.
+schedule-is-random-daily = The exact time is random, and different every day.
+schedule-passed = These dates have passed.
+schedule-save = Save
+schedule-cancel = Cancel
+schedule-delete = Delete
+
+schedule-invalid = Fill in all dates and times.
+schedule-no-days = Pick at least one day.
+schedule-last-before-first = The last date is before the first.
+schedule-too-short = This is { $length } long, not longer than its two random ranges together ({ $ranges }), so it could end before it starts.
+schedule-no-playlist = This playlist no longer exists. Pick something else.
+schedule-not-installed = This animation is not installed, so the lights stay off then.
+schedule-meets = This meets “{ $name }” at { $time }, but with another random range, so there may be a gap or an overlap. The same range keeps them joined.
+
+done-schedule-save = Schedule saved
+done-schedule-delete = Deleted from the schedule
+error-schedule-load = Couldn't load the schedule
+error-schedule-check = Couldn't check these times
+error-schedule-change = Couldn't change the schedule
+error-schedule-stale = Someone else has just changed the schedule. It is shown as it is now, and your change was not made.
+error-schedule-return = Couldn't return to the schedule
+error-playlist-scheduled = { $name } is used in the schedule. Change that first.

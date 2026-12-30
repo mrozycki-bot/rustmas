@@ -17,6 +17,7 @@ use crate::{
     playlist_edits::PlaylistEdits,
     playlists::PlaylistsPanel,
     scene::{Focus, Scene, SceneHandle, prefers_reduced_motion, use_view_shortcuts},
+    schedule::ScheduleStatus,
     settings::{Page, Settings},
     state::{Action, AppState, Ops, Pick},
     transport::{PlaylistStatus, Transport},
@@ -277,6 +278,11 @@ pub fn home(props: &HomeProps) -> Html {
         let ops = ops.clone();
         Callback::from(move |_| ops.step(true))
     };
+    let held = state.following.held;
+    let go_back = {
+        let ops = ops.clone();
+        Callback::from(move |_: yew::MouseEvent| ops.return_to_schedule())
+    };
     let toggle_settings = {
         let navigator = navigator.clone();
         Callback::from(move |_| {
@@ -284,7 +290,7 @@ pub fn home(props: &HomeProps) -> Html {
                 navigator.push(&Route::Home);
             } else {
                 navigator.push(&Route::Settings {
-                    section: "events".into(),
+                    section: "schedule".into(),
                 });
             }
         })
@@ -325,9 +331,11 @@ pub fn home(props: &HomeProps) -> Html {
                     { icons::star() }
                     <h1 class="wordmark">{ "Rustmas" }</h1>
                 </div>
-                <div class="now-playing window desktop-only">
+                <div class={if held { "now-playing window desktop-only held" } else {
+                        "now-playing window desktop-only"
+                    }}>
                     <span class={status_dot} aria-hidden="true"></span>
-                    if state.playlist.is_none() && lights_on {
+                    if state.playlist.is_none() && lights_on && !state.following.scheduled {
                         <span class="label">{ t.t("now-playing") }</span>
                     }
                     <div class="lines">
@@ -343,9 +351,19 @@ pub fn home(props: &HomeProps) -> Html {
                                 </span>
                             }
                         </div>
+                        if state.following.scheduled {
+                            <div class="sub"><ScheduleStatus state={state.clone()} /></div>
+                        }
                     </div>
                     if let Some(playlist) = &state.playlist {
                         <Transport ops={ops.clone()} paused={playlist.paused} />
+                    }
+                    if held {
+                        <button type="button" class="btn gold" onclick={go_back.clone()}
+                            aria-label={t.t("schedule-return")}>
+                            <span class="wide-only">{ t.t("schedule-return") }</span>
+                            <span class="narrow-only">{ t.t("schedule-return-short") }</span>
+                        </button>
                     }
                 </div>
                 <div class="top-actions">
@@ -366,6 +384,15 @@ pub fn home(props: &HomeProps) -> Html {
                 <Settings page={page.clone()} state={state.clone()} ops={ops.clone()} />
             } else {
                 if !*sheet_open {
+                    if held {
+                        <div class="held-bar window phone-only">
+                            <span><ScheduleStatus state={state.clone()} /></span>
+                            <button type="button" class="btn" onclick={go_back}
+                                aria-label={t.t("schedule-return")}>
+                                { t.t("schedule-return-short") }
+                            </button>
+                        </div>
+                    }
                     <div class="controls-bar">
                         <div class="current window">
                             <span class={status_dot} aria-hidden="true"></span>
@@ -376,6 +403,8 @@ pub fn home(props: &HomeProps) -> Html {
                                         <PlaylistStatus playlist={playlist.clone()} short=true
                                             received={state.playlist_received} />
                                     </span>
+                                } else if state.following.scheduled && !held {
+                                    <span class="sub"><ScheduleStatus state={state.clone()} /></span>
                                 }
                             </span>
                             if state.playlist.is_some() {

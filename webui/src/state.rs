@@ -13,6 +13,7 @@ use rustmas_webapi_client::{
         AppendEntryRequest, CreatePlaylistRequest, DEFAULT_DURATION_SECONDS, Playlist,
         ReplacePlaylistRequest,
     },
+    schedule::NextChange,
     state::{PlayingPlaylist, PointsInUse, StateUpdate, StopReason, StoppedAnimation},
 };
 use yew::{Callback, Reducible, UseReducerDispatcher};
@@ -48,6 +49,16 @@ pub struct ToSave {
     values: Values,
 }
 
+/// How what plays relates to the schedule.
+#[derive(Clone, Default, PartialEq)]
+pub struct Following {
+    /// The schedule decides what plays.
+    pub scheduled: bool,
+    /// Someone changed it by hand, until `next_change`.
+    pub held: bool,
+    pub next_change: Option<NextChange>,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub struct AppState {
     /// Sorted by name; `None` until loaded.
@@ -68,6 +79,10 @@ pub struct AppState {
     pub playlists: Option<Vec<Playlist>>,
     /// Another one when the playlists have to be loaded again.
     pub playlists_revision: Option<u64>,
+    /// What the schedule does. Known only while the shared state is being received.
+    pub following: Following,
+    /// Another one when the schedule has changed.
+    pub schedule_revision: Option<u64>,
     /// Why the lights are off, if the backend has stopped an animation.
     pub stopped: Option<StoppedAnimation>,
     /// The event sources, `None` until loaded. Their values are in `events`.
@@ -144,6 +159,11 @@ impl AppState {
         if let Some(program) = update.program {
             let entry = self.entry();
             self.playlist = program.playlist;
+            self.following = Following {
+                scheduled: program.scheduled,
+                held: program.held,
+                next_change: program.next_change,
+            };
             self.playlist_received = js_sys::Date::now();
             if self.entry() != entry {
                 // They were made to the previous entry, maybe one of the same animation.
@@ -170,6 +190,9 @@ impl AppState {
         }
         if let Some(playlists) = update.playlists {
             self.playlists_revision = Some(playlists);
+        }
+        if let Some(schedule) = update.schedule {
+            self.schedule_revision = Some(schedule);
         }
         if let Some(captures) = update.captures {
             self.captures = Some(captures);
@@ -342,6 +365,7 @@ impl Reducible for AppState {
             Action::Live(LiveEvent::Disconnected) => {
                 state.live = false;
                 state.playlist = None;
+                state.following = Following::default();
                 state.params.disconnect();
                 state.events.disconnect();
             }
@@ -505,6 +529,15 @@ impl Ops {
         });
     }
 
+    /// Undoes what was changed by hand.
+    pub fn return_to_schedule(&self) {
+        self.spawn(async |ops| {
+            if let Err(e) = ops.api.return_to_schedule().await {
+                ops.notify.failure(&ops.t.t("error-schedule-return"), &e);
+            }
+        });
+    }
+
     fn report_playlist(&self, message: &str, result: Result<(), GatewayError>) {
         if let Err(e) = result {
             // The playlist may have ended a moment ago, which the page is about to show.
@@ -559,6 +592,12 @@ impl Ops {
                     .t
                     .t_args("done-playlist-delete", &[("name", name.into())]);
                 ops.notify.info(text);
+            }
+            Err(e) if e.is_conflict() => {
+                let message = ops
+                    .t
+                    .t_args("error-playlist-scheduled", &[("name", name.into())]);
+                ops.notify.error(message);
             }
             Err(e) => {
                 let message = ops

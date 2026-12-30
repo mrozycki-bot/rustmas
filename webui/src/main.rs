@@ -12,6 +12,7 @@ mod parameters;
 mod playlist_edits;
 mod playlists;
 mod scene;
+mod schedule;
 mod settings;
 mod state;
 mod transport;
@@ -110,7 +111,7 @@ fn view_page(id: String, view: &str, trunk: bool) -> Html {
 fn switch(route: Route) -> Html {
     match route {
         Route::Home => html! { <Home settings={None::<Page>} /> },
-        Route::SettingsMain => html! { <Home settings={Some(Page::section("events"))} /> },
+        Route::SettingsMain => html! { <Home settings={Some(Page::section("schedule"))} /> },
         Route::Settings { section } if settings::SECTIONS.iter().any(|(id, _)| *id == section) => {
             html! { <Home settings={Some(Page::Section(section))} /> }
         }
