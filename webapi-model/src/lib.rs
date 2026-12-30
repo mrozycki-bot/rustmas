@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 pub mod capture;
 pub mod playlists;
+pub mod schedule;
 pub mod state;
 
 pub use animation_api::event::Event;

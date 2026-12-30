@@ -16,6 +16,7 @@ mod requests;
 #[cfg(test)]
 mod reservation_tests;
 mod resume;
+mod schedule;
 mod state;
 mod visualizer;
 
