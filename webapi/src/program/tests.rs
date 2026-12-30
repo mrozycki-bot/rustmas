@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use webapi_model::state::{PlayingPlaylist, StateUpdate, StopReason};
 
@@ -56,8 +56,12 @@ pub fn with_entries(playlist: &Value, entries: &[Value]) -> Value {
 
 impl Test {
     pub async fn new() -> Self {
+        Self::at(DateTime::UNIX_EPOCH).await
+    }
+
+    pub async fn at(now: DateTime<Utc>) -> Self {
         let dir = TestDir::new();
-        let clock = TestClock::at(DateTime::UNIX_EPOCH);
+        let clock = TestClock::at(now);
         let backend = Self::start(&dir, &clock).await;
         install_plugin(&dir, &backend).await;
         install_variant(&dir, &backend, OTHER, "other", |source| source).await;
@@ -80,6 +84,16 @@ impl Test {
             ..Options::default()
         };
         Backend::start_with(dir, options).await
+    }
+
+    /// Starts on the directory of a backend which was stopped.
+    pub async fn start_again(dir: TestDir, clock: Arc<TestClock>) -> Self {
+        let backend = Self::start(&dir, &clock).await;
+        Self {
+            dir,
+            backend,
+            clock,
+        }
     }
 
     pub async fn restart(self) -> Self {
@@ -135,7 +149,7 @@ impl Test {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 
-    async fn switch(&self, animation: &str) {
+    pub async fn switch(&self, animation: &str) {
         let body = json!({ "animation_id": animation, "params": null });
         let path = "/animations/switch/";
         ok("switch", self.backend.post_json(path, body).await);

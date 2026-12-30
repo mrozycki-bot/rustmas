@@ -53,6 +53,7 @@ async fn import(dir: &TestDir, path: &Path) -> anyhow::Result<PointsStore> {
             ..CaptureConfig::default()
         },
         server: Default::default(),
+        schedule: Default::default(),
     };
     let store = PointsStore::load(SharedDbConnection::in_memory().await).await?;
     import_points(&config, &store).await?;

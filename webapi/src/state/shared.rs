@@ -11,7 +11,7 @@ use webapi_model::{
     },
 };
 
-use crate::program::PlaylistState;
+use crate::program::{PlaylistState, ScheduleState};
 
 type Values = HashMap<String, ParameterValue>;
 
@@ -37,7 +37,9 @@ pub struct State {
     captures_revision: u64,
     program_revision: u64,
     playlist: Option<PlaylistState>,
+    schedule: ScheduleState,
     playlists_revision: u64,
+    schedule_revision: u64,
 }
 
 fn playing_playlist(state: &PlaylistState) -> PlayingPlaylist {
@@ -72,6 +74,10 @@ impl State {
         self.playlist.as_ref()
     }
 
+    pub fn schedule(&self) -> &ScheduleState {
+        &self.schedule
+    }
+
     /// What changed after the revision `seen`; everything if there is none.
     pub fn since(&self, seen: Option<u64>) -> StateUpdate {
         let changed = |revision: u64| seen.is_none_or(|seen| revision > seen);
@@ -100,8 +106,12 @@ impl State {
             captures: changed(self.captures_revision).then_some(self.captures_revision),
             program: changed(self.program_revision).then(|| Program {
                 playlist: self.playlist.as_ref().map(playing_playlist),
+                scheduled: self.schedule.active,
+                held: self.schedule.hold.is_some(),
+                next_change: self.schedule.next_change.clone(),
             }),
             playlists: changed(self.playlists_revision).then_some(self.playlists_revision),
+            schedule: changed(self.schedule_revision).then_some(self.schedule_revision),
         }
     }
 }
@@ -164,6 +174,22 @@ impl SharedState {
     /// A playlist was created, changed or deleted.
     pub fn playlists_changed(&self) {
         self.change(|state, revision| state.playlists_revision = revision);
+    }
+
+    /// The rules of the schedule have changed, or whether they are followed.
+    pub fn schedule_changed(&self) {
+        self.change(|state, revision| state.schedule_revision = revision);
+    }
+
+    /// Following the schedule has changed, if it has.
+    pub fn schedule_state_changed(&self, schedule: ScheduleState) {
+        if self.0.borrow().schedule == schedule {
+            return;
+        }
+        self.change(|state, revision| {
+            state.schedule = schedule;
+            state.program_revision = revision;
+        });
     }
 
     /// Other values than before count as saved.

@@ -18,7 +18,7 @@ pub fn mix(number: u64) -> u64 {
 pub struct SplitMix64(u64);
 
 impl SplitMix64 {
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new(seed: u64) -> Self {
         Self(seed)
     }

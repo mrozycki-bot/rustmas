@@ -93,6 +93,16 @@ in
       '';
     };
 
+    timeZone = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = config.time.timeZone;
+      defaultText = lib.literalExpression "config.time.timeZone";
+      example = "Europe/Warsaw";
+      description = ''
+        Time zone of the times in the schedule. UTC if it is `null`.
+      '';
+    };
+
     settings = lib.mkOption {
       type = settingsFormat.type;
       default = { };
@@ -162,6 +172,7 @@ in
         path = lib.mkDefault "${cfg.stateDir}/captures";
         idle_timeout_seconds = lib.mkDefault cfg.captureIdleTimeout;
       };
+      schedule.time_zone = lib.mkDefault (if cfg.timeZone == null then "UTC" else cfg.timeZone);
     };
 
     users.users = lib.mkIf (cfg.user == "rustmas") {

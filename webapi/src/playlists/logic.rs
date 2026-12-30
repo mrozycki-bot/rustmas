@@ -27,6 +27,9 @@ pub enum PlaylistError {
     #[error("the playlist has been changed by someone else")]
     Stale,
 
+    #[error("the playlist is used in the schedule")]
+    Scheduled,
+
     #[error("a playlist can't have more than {MAX_ENTRIES} entries")]
     TooManyEntries,
 

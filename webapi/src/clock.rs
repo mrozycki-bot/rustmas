@@ -9,7 +9,6 @@ use chrono::{DateTime, Utc};
 
 pub trait Clock: Send + Sync {
     /// The date and time, which may jump when the computer's clock is set.
-    #[allow(dead_code)]
     fn now(&self) -> DateTime<Utc>;
 
     /// Time which passes steadily, since an arbitrary moment.

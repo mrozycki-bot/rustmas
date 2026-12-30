@@ -17,6 +17,7 @@ fn respond(result: Result<Result<(), ProgramError>, String>) -> HttpResponse {
         ProgramError::NotPlaying | ProgramError::Superseded => StatusCode::PRECONDITION_FAILED,
         ProgramError::LightsReserved => StatusCode::CONFLICT,
         ProgramError::NothingPlayable => StatusCode::NOT_ACCEPTABLE,
+        ProgramError::Animation(_) => StatusCode::NOT_ACCEPTABLE,
         ProgramError::Playlist(e) => playlists::status(e),
         ProgramError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     };

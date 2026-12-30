@@ -129,7 +129,7 @@ impl Logic {
     ) -> Result<Configuration, LogicError> {
         ensure_lights_free(controller)?;
         let prepared = self.prepare(&entry.animation_id, entry.values).await?;
-        self.start_entry(prepared, controller, playlist).await
+        self.start(prepared, controller, Some(playlist)).await
     }
 
     /// Starts an animation. If that fails, what played before goes on.
@@ -170,7 +170,7 @@ impl Logic {
         })
     }
 
-    /// Loads the animation of an entry of a playlist, with the values given as far as they fit its
+    /// Loads an animation for a playlist or the schedule, with the values given as far as they fit its
     /// schema, without starting it. May take a while, so the controller shouldn't be locked.
     pub async fn prepare(
         &self,
@@ -201,16 +201,17 @@ impl Logic {
         Arc::ptr_eq(&prepared.points, &self.animation_factory.points())
     }
 
-    /// Starts an animation as an entry of a playlist. If that fails, what played before goes on.
-    pub async fn start_entry(
+    /// Starts an animation, as an entry of a playlist if there is one. If that fails, what played
+    /// before goes on.
+    pub async fn start(
         &self,
         prepared: Prepared,
         controller: &rustmas_animator::Controller,
-        playlist: PlaylistState,
+        playlist: Option<PlaylistState>,
     ) -> Result<Configuration, LogicError> {
         let configuration = controller.switch_animation(prepared.plugin).await?;
         self.state
-            .animation_started(controller, Some(prepared.values), Some(playlist))
+            .animation_started(controller, Some(prepared.values), playlist)
             .await;
         Ok(configuration)
     }

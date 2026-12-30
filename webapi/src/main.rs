@@ -58,6 +58,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
         points.current().to_vec(),
     ));
     let playlists = web::Data::new(playlists::Logic::new(shared_db.clone()));
+    let clock = clock::SystemClock::shared();
+    let schedule = web::Data::new(
+        schedule::Logic::load(shared_db.clone(), config.schedule.zone()?, clock.clone()).await?,
+    );
     let resume_storage = resume::Storage::new(shared_db);
 
     let (sender, receiver) = mpsc::channel::<lightfx::Frame>(1);
@@ -74,10 +78,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let controller = web::Data::new(Mutex::new(controller));
     let program = web::Data::new(program::Program::new(
         controller.clone(),
-        animations.clone(),
+        (animations.clone(), parameters.clone()),
         playlists.clone(),
+        schedule.clone(),
         state.clone(),
-        clock::SystemClock::shared(),
+        clock,
     ));
     {
         let controller = controller.lock().await;
@@ -119,6 +124,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .service(parameters::service())
             .service(playlists::service())
             .service(program::service())
+            .service(schedule::service())
             .service(capture::service())
             .service(state::service())
             .service(visualizer_service())
@@ -126,6 +132,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .app_data(parameters.clone())
             .app_data(animations.clone())
             .app_data(playlists.clone())
+            .app_data(schedule.clone())
             .app_data(program.clone())
             .app_data(points.clone())
             .app_data(capture.clone())

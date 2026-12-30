@@ -28,12 +28,12 @@ use tokio::{
 use crate::{
     AnimationController, animations, capture,
     clock::{SharedClock, SystemClock},
-    config::{CaptureConfig, RustmasConfig},
+    config::{CaptureConfig, RustmasConfig, ScheduleConfig},
     db::SharedDbConnection,
     events, parameters, playlists,
     points::{PointsSource, PointsStore},
     program::{self, Program},
-    resume, state, visualizer,
+    resume, schedule, state, visualizer,
 };
 
 /// A fresh directory which is removed when dropped.
@@ -282,6 +282,9 @@ impl Backend {
                 ..CaptureConfig::default()
             },
             server: Default::default(),
+            schedule: ScheduleConfig {
+                time_zone: Some("Europe/Warsaw".into()),
+            },
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
         let points = PointsStore::load(db.clone()).await.unwrap();
@@ -309,6 +312,12 @@ impl Backend {
         ));
 
         let playlists = web::Data::new(playlists::Logic::new(db.clone()));
+        let clock = options.clock.unwrap_or_else(SystemClock::shared);
+        let schedule = web::Data::new(
+            schedule::Logic::load(db.clone(), config.schedule.zone().unwrap(), clock.clone())
+                .await
+                .unwrap(),
+        );
 
         let observer = Observer::default();
         let lights = CombinedLightClient::builder()
@@ -331,10 +340,11 @@ impl Backend {
         let controller = web::Data::new(Mutex::new(controller));
         let program = web::Data::new(Program::new(
             controller.clone(),
-            animations.clone(),
+            (animations.clone(), parameters.clone()),
             playlists.clone(),
+            schedule.clone(),
             state.clone(),
-            options.clock.unwrap_or_else(SystemClock::shared),
+            clock,
         ));
         {
             let controller = controller.lock().await;
@@ -379,6 +389,7 @@ impl Backend {
                 .service(parameters::service())
                 .service(playlists::service())
                 .service(program::service())
+                .service(schedule::service())
                 .service(capture::service())
                 .service(state::service())
                 .service(visualizer())
@@ -388,6 +399,7 @@ impl Backend {
                 .app_data(parameters.clone())
                 .app_data(animations.clone())
                 .app_data(playlists.clone())
+                .app_data(schedule.clone())
                 .app_data(program.clone())
                 .app_data(capture_data.clone())
         })

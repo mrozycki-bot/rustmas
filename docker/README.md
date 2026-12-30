@@ -12,6 +12,9 @@ the root directory and tweak the example settings.
     cp Rustmas.example.yaml Rustmas.yaml
     ```
 
+    If you want to use the schedule, set `schedule.time_zone` there, for example to `Europe/Warsaw`:
+    in the container the time is in UTC.
+
 2. An empty sqlite database file. The Web API runs appropriate migrations 
 at startup, so there is no need to run any migrations manually. You can simply
 copy the provided [`db.sqlite.example`](../db.sqlite.example) file in the root 

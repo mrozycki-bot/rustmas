@@ -1,10 +1,14 @@
 use std::collections::HashMap;
 
+use chrono::DateTime;
 use log::warn;
 use sqlx::{Connection, Executor, Row};
 use webapi_model::ParameterValue;
 
-use crate::{db::SharedDbConnection, program::StoredPlaylist};
+use crate::{
+    db::SharedDbConnection,
+    program::{Hold, StoredPlaylist},
+};
 
 type Values = HashMap<String, ParameterValue>;
 
@@ -18,12 +22,13 @@ impl Storage {
         Self { conn }
     }
 
-    /// Stores the animation playing with its values, or that the lights are off, and the playlist it
-    /// belongs to.
+    /// Stores the animation playing with its values, or that the lights are off, the playlist it
+    /// belongs to, and whether it goes on instead of the schedule.
     pub async fn save_playing(
         &self,
         playing: Option<(&str, &Values)>,
         playlist: Option<&StoredPlaylist>,
+        hold: Option<Hold>,
     ) -> anyhow::Result<()> {
         let query = match playing {
             Some((animation_id, values)) => sqlx::query(
@@ -53,12 +58,33 @@ impl Storage {
             .bind(serde_json::to_string(&playlist.failed)?),
             None => sqlx::query("DELETE FROM playing_playlist;"),
         };
+        let hold_query = match hold {
+            Some(Hold { until }) => sqlx::query(
+                "INSERT INTO schedule_hold(id, until) VALUES (0, ?) \
+                 ON CONFLICT(id) DO UPDATE SET until = excluded.until;",
+            )
+            .bind(until.map(|until| until.timestamp())),
+            None => sqlx::query("DELETE FROM schedule_hold;"),
+        };
         let mut conn = self.conn.lock().await;
         let mut transaction = conn.begin().await?;
         transaction.execute(query).await?;
         transaction.execute(playlist_query).await?;
+        transaction.execute(hold_query).await?;
         transaction.commit().await?;
         Ok(())
+    }
+
+    /// Whether something changed by hand went on instead of the schedule.
+    pub async fn fetch_hold(&self) -> anyhow::Result<Option<Hold>> {
+        let query = sqlx::query("SELECT until FROM schedule_hold;");
+        let Some(row) = self.conn.lock().await.fetch_optional(query).await? else {
+            return Ok(None);
+        };
+        let until: Option<i64> = row.try_get("until")?;
+        Ok(Some(Hold {
+            until: until.and_then(|until| DateTime::from_timestamp(until, 0)),
+        }))
     }
 
     /// The playlist which played last. It counts only together with the animation: removing that

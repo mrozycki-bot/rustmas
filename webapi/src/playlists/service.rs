@@ -12,6 +12,7 @@ use crate::{
     parameters,
     program::Program,
     requests::{detached, error_response, json_config},
+    schedule,
     state::SharedState,
 };
 
@@ -19,6 +20,7 @@ use crate::{
 pub fn status(error: &PlaylistError) -> StatusCode {
     match error {
         PlaylistError::NoSuchPlaylist | PlaylistError::NoSuchEntry => StatusCode::NOT_FOUND,
+        PlaylistError::Scheduled => StatusCode::CONFLICT,
         PlaylistError::Stale => StatusCode::PRECONDITION_FAILED,
         PlaylistError::TooManyEntries | PlaylistError::Invalid(_) => StatusCode::BAD_REQUEST,
         PlaylistError::Animation(AnimationError::NoSuchAnimation(_)) => StatusCode::NOT_FOUND,
@@ -103,12 +105,16 @@ async fn replace(
 async fn delete(
     id: web::Path<u64>,
     playlists: web::Data<Logic>,
+    schedule: web::Data<schedule::Logic>,
     controller: web::Data<AnimationController>,
     program: web::Data<Program>,
     state: web::Data<SharedState>,
 ) -> HttpResponse {
     let delete = async move {
         let controller = controller.lock().await;
+        if schedule.uses_playlist(*id) {
+            return Err(PlaylistError::Scheduled);
+        }
         playlists.delete(*id).await?;
         state.playlists_changed();
         program.playlist_deleted(&controller, *id);

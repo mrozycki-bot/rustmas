@@ -94,6 +94,16 @@ you are upgrading and have a `lights.csv`, see
 > In previous versions of Rustmas we suggested providing the configuration in a TOML file,
 rather than a YAML file. These should still work, but the use-case is no longer actively supported.
 
+The schedule (Settings → Schedule in the web UI) uses the time zone of the computer, which the log names
+at the start. `timedatectl` shows it, and whether the clock is synchronized: a Raspberry Pi has no
+clock which runs while it is off, so it needs the network for the right time. To change the time zone,
+run `sudo timedatectl set-timezone Europe/Warsaw`, or set only that of Rustmas in `Rustmas.yaml`:
+
+```yaml
+schedule:
+  time_zone: Europe/Warsaw
+```
+
 Before running the service, you will need to build the WebAPI:
 
 ```

@@ -90,6 +90,7 @@ All options are under `services.rustmas`.
 | `address` | `"127.0.0.1"` | Address the web API listens on. Only nginx reaches it by default; another address, such as `"0.0.0.0"`, also lets other computers in, once you open the port in the firewall. |
 | `port` | `54034` | Port the web API listens on. It is not opened in the firewall. |
 | `captureIdleTimeout` | `600` | Seconds after which an idle capture session gives the lights back. |
+| `timeZone` | `config.time.timeZone` | Time zone of the schedule, such as `"Europe/Warsaw"`. If both are `null`, UTC. |
 | `settings` | | The whole `Rustmas.yaml` as Nix values. The options above fill it in; values set here win. |
 | `nginx.enable` | `true` | Serve the web UI and `/api/` with nginx. |
 | `nginx.hostName` | `"rustmas"` | Name of the virtual host. |

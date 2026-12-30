@@ -10,6 +10,7 @@ use actix_web::{
     test::{TestRequest, call_service, init_service, read_body_json},
     web,
 };
+use chrono_tz::Tz;
 use rustmas_animator::{
     Controller, ControllerConfig,
     light_client::{combined::CombinedLightClient, feedback::FeedbackLightClient},
@@ -24,6 +25,7 @@ use crate::{
     db::SharedDbConnection,
     events, parameters, playlists,
     program::Program,
+    schedule,
     state::SharedState,
 };
 
@@ -47,6 +49,7 @@ impl Backend {
             },
             capture: CaptureConfig::default(),
             server: Default::default(),
+            schedule: Default::default(),
         };
         let db = SharedDbConnection::from_config(&config).await.unwrap();
         let state = SharedState::default();
@@ -63,18 +66,24 @@ impl Backend {
         let controller =
             web::Data::new(Mutex::new(Controller::without_event_generators(lights, 1)));
         let animations = web::Data::new(animations);
+        let parameters = web::Data::new(parameters::Logic::from(db.clone(), state.clone()));
+        let clock = SystemClock::shared();
+        let schedule = schedule::Logic::load(db.clone(), Tz::UTC, clock.clone())
+            .await
+            .unwrap();
         let program = Program::new(
             controller.clone(),
-            animations.clone(),
-            web::Data::new(playlists::Logic::new(db.clone())),
+            (animations.clone(), parameters.clone()),
+            web::Data::new(playlists::Logic::new(db)),
+            web::Data::new(schedule),
             state.clone(),
-            SystemClock::shared(),
+            clock,
         );
         Self {
             controller,
             animations,
             program: web::Data::new(program),
-            parameters: web::Data::new(parameters::Logic::from(db, state.clone())),
+            parameters,
             state: web::Data::new(state),
         }
     }

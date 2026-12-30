@@ -7,15 +7,20 @@ use actix_web::web;
 use log::{info, warn};
 use rustmas_animator::Controller;
 use tokio::{sync::Notify, task::JoinHandle, time::sleep};
-use webapi_model::playlists::{Playlist, PlaylistEntry};
+use webapi_model::{
+    playlists::{Playlist, PlaylistEntry},
+    schedule::Scheduled,
+};
 
-use super::cursor::Cursor;
+use super::{cursor::Cursor, schedule::Following};
 use crate::{
     AnimationController,
     animations::{self, LogicError as AnimationError},
     clock::{Countdown, SharedClock},
+    parameters,
     playlists::{self, PlaylistError},
     random::SplitMix64,
+    schedule,
     state::SharedState,
 };
 
@@ -23,7 +28,7 @@ use crate::{
 pub const TICK: Duration = Duration::from_millis(250);
 
 /// How long it waits after an error which isn't the fault of an animation, such as of the database.
-const RETRY_AFTER: Duration = Duration::from_secs(30);
+pub(super) const RETRY_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProgramError {
@@ -41,6 +46,9 @@ pub enum ProgramError {
 
     #[error(transparent)]
     Playlist(#[from] PlaylistError),
+
+    #[error(transparent)]
+    Animation(AnimationError),
 
     #[error("{0}")]
     Internal(String),
@@ -71,8 +79,8 @@ impl PlaylistState {
     }
 }
 
-struct Playing {
-    playlist: Playlist,
+pub(super) struct Playing {
+    pub(super) playlist: Playlist,
     cursor: Cursor,
     /// The entry which plays, which may have been removed from the playlist.
     entry: PlaylistEntry,
@@ -126,18 +134,19 @@ impl Playing {
     }
 }
 
-struct Inner {
+pub(super) struct Inner {
     /// Grows whenever something decides what plays. What was being loaded before is out of date.
-    generation: u64,
-    playing: Option<Playing>,
-    random: SplitMix64,
+    pub(super) generation: u64,
+    pub(super) playing: Option<Playing>,
+    pub(super) random: SplitMix64,
+    pub(super) following: Following,
     /// Nothing is started by itself before this time.
     retry_at: Duration,
 }
 
 /// Which entry to start.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Step {
+pub(super) enum Step {
     Here,
     Next,
     Previous,
@@ -168,46 +177,54 @@ impl From<&PlaylistState> for StoredPlaylist {
 }
 
 /// An entry to look for and start.
-struct Plan {
+pub(super) struct Plan {
     /// The generation the plan was made in.
-    generation: u64,
-    playlist: Playlist,
-    cursor: Cursor,
-    step: Step,
+    pub(super) generation: u64,
+    pub(super) playlist: Playlist,
+    pub(super) cursor: Cursor,
+    pub(super) step: Step,
+    /// Someone picked the playlist, which goes on instead of the schedule.
+    pub(super) by_hand: bool,
 }
 
 pub struct Program {
-    controller: web::Data<AnimationController>,
-    animations: web::Data<animations::Logic>,
-    playlists: web::Data<playlists::Logic>,
-    state: SharedState,
-    clock: SharedClock,
+    pub(super) controller: web::Data<AnimationController>,
+    pub(super) animations: web::Data<animations::Logic>,
+    pub(super) parameters: web::Data<parameters::Logic>,
+    pub(super) playlists: web::Data<playlists::Logic>,
+    pub(super) schedule: web::Data<schedule::Logic>,
+    pub(super) state: SharedState,
+    pub(super) clock: SharedClock,
     /// Changed only while the controller is locked, and never locked for long.
     inner: Mutex<Inner>,
     /// Held while entries are loaded and started, so that two requests make two steps. Locked before
     /// the controller.
-    starting: tokio::sync::Mutex<()>,
-    wake: Notify,
+    pub(super) starting: tokio::sync::Mutex<()>,
+    pub(super) wake: Notify,
 }
 
 impl Program {
     pub fn new(
         controller: web::Data<AnimationController>,
-        animations: web::Data<animations::Logic>,
+        (animations, parameters): (web::Data<animations::Logic>, web::Data<parameters::Logic>),
         playlists: web::Data<playlists::Logic>,
+        schedule: web::Data<schedule::Logic>,
         state: SharedState,
         clock: SharedClock,
     ) -> Self {
         Self {
             controller,
             animations,
+            parameters,
             playlists,
+            schedule,
             state,
             clock,
             inner: Mutex::new(Inner {
                 generation: 0,
                 playing: None,
                 random: SplitMix64::from_entropy(),
+                following: Following::default(),
                 retry_at: Duration::ZERO,
             }),
             starting: tokio::sync::Mutex::default(),
@@ -215,7 +232,7 @@ impl Program {
         }
     }
 
-    fn inner(&self) -> MutexGuard<'_, Inner> {
+    pub(super) fn inner(&self) -> MutexGuard<'_, Inner> {
         // Nothing panics while holding the lock and leaves it inconsistent.
         self.inner
             .lock()
@@ -290,12 +307,14 @@ impl Program {
         self.inner().playing.as_ref().map(Playing::state)
     }
 
-    /// Someone picked an animation or turned the lights off, which ends the playlist. Has to be
-    /// called before the controller is unlocked.
-    pub fn changed_by_hand(&self, _controller: &Controller) {
+    /// Someone picked an animation, or turned the lights off (`None`), which ends the playlist. Has to
+    /// be called before the controller is unlocked.
+    pub fn changed_by_hand(&self, _controller: &Controller, animation: Option<String>) {
         let mut inner = self.inner();
         inner.generation += 1;
         inner.playing = None;
+        let choice = animation.map(|animation_id| Scheduled::Animation { animation_id });
+        self.hold(&mut inner, choice);
     }
 
     /// Plays a playlist, from the given entry or the first one. If none of its entries can be played,
@@ -321,6 +340,7 @@ impl Program {
                 cursor: Cursor::new(&playlist, entry, &mut inner.random),
                 playlist,
                 step: Step::Here,
+                by_hand: true,
             }
         };
         self.start(plan).await
@@ -348,6 +368,7 @@ impl Program {
                 playlist: playing.playlist.clone(),
                 cursor: playing.cursor.clone(),
                 step: if playing.removed { Step::Here } else { step },
+                by_hand: false,
             }
         };
         self.start(plan).await
@@ -424,6 +445,7 @@ impl Program {
 
     /// Does what is due.
     pub async fn tick(&self) {
+        self.follow_schedule().await;
         let Some(plan) = self.due().await else {
             return;
         };
@@ -486,17 +508,19 @@ impl Program {
             playlist: playing.playlist.clone(),
             cursor: playing.cursor.clone(),
             step,
+            by_hand: false,
         })
     }
 
     /// Starts the entry of the plan, or the first one after it which can be played. The caller holds
     /// the lock `starting`.
-    async fn start(&self, plan: Plan) -> Result<(), ProgramError> {
+    pub(super) async fn start(&self, plan: Plan) -> Result<(), ProgramError> {
         let Plan {
             generation,
             mut playlist,
             mut cursor,
             mut step,
+            by_hand,
         } = plan;
         loop {
             let entry = {
@@ -554,7 +578,7 @@ impl Program {
                         &self.clock,
                     );
                     self.animations
-                        .start_entry(prepared, &controller, playing.state())
+                        .start(prepared, &controller, Some(playing.state()))
                         .await
                         .map(|_| playing)
                 }
@@ -565,6 +589,10 @@ impl Program {
                     let mut inner = self.inner();
                     inner.generation += 1;
                     inner.playing = Some(playing);
+                    if by_hand {
+                        let playlist_id = playlist.id;
+                        self.hold(&mut inner, Some(Scheduled::Playlist { playlist_id }));
+                    }
                     return Ok(());
                 }
                 Err(AnimationError::LightsReserved) => return Err(ProgramError::LightsReserved),

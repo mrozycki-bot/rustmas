@@ -110,13 +110,14 @@ impl Writer {
 
     /// Stores what has changed, and the time left of the entry of a playlist if `time_left`.
     async fn write(&mut self, time_left: bool) -> anyhow::Result<()> {
-        let (revision, update, animation, playlist) = {
+        let (revision, update, animation, playlist, hold) = {
             let state = self.state.borrow_and_update();
             (
                 state.revision(),
                 state.since(Some(self.seen)),
                 state.animation().cloned(),
                 state.playlist().map(StoredPlaylist::from),
+                state.schedule().hold,
             )
         };
         let changed =
@@ -129,6 +130,7 @@ impl Writer {
                 .save_playing(
                     animation.as_ref().map(|a| (a.id.as_str(), &a.values)),
                     playlist.as_ref(),
+                    hold,
                 )
                 .await?;
         }

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use log::{info, warn};
 use rustmas_animator::Controller;
-use webapi_model::playlists::PlaylistEntry;
+use webapi_model::{playlists::PlaylistEntry, schedule::Scheduled};
 
 use crate::{
     animations,
@@ -36,7 +36,16 @@ pub async fn restore(
 ) {
     restore_generators(storage, controller).await;
 
-    match storage.fetch_playing().await {
+    let played = storage.fetch_playing().await;
+    let id = played.as_ref().ok().and_then(|p| Some(&p.as_ref()?.0));
+    if !may_continue(storage, id, program).await {
+        info!("The schedule plays something else now than before the restart");
+        if let Err(e) = storage.save_playing(None, None, None).await {
+            warn!("Cannot forget what played before the restart: {e}");
+        }
+        return;
+    }
+    match played {
         Ok(Some((id, values))) => {
             let entry = restore_playlist(storage, &id, program).await;
             let playlist = entry.as_ref().map(|(playlist, _)| playlist.clone());
@@ -51,7 +60,7 @@ pub async fn restore(
                 Ok(true) => info!("Continuing with animation {id}"),
                 // It would fail at every start.
                 Ok(false) => {
-                    if let Err(e) = storage.save_playing(None, None).await {
+                    if let Err(e) = storage.save_playing(None, None, None).await {
                         warn!("Cannot forget animation {id}: {e}");
                     }
                 }
@@ -61,6 +70,26 @@ pub async fn restore(
         Ok(None) => {}
         Err(e) => warn!("Cannot read which animation played last: {e}"),
     }
+}
+
+/// Whether the schedule lets go on what played before the restart: because it is due, or was chosen by
+/// hand and the next change hasn't come yet.
+async fn may_continue(storage: &Storage, animation: Option<&String>, program: &Program) -> bool {
+    let hold = storage.fetch_hold().await.unwrap_or_else(|e| {
+        warn!("Cannot read whether something was changed by hand: {e}");
+        None
+    });
+    // Reported when it is restored.
+    let playlist = storage.fetch_playlist().await.ok().flatten();
+    let played = animation.map(|id| match playlist {
+        Some(playlist) => Scheduled::Playlist {
+            playlist_id: playlist.playlist_id,
+        },
+        None => Scheduled::Animation {
+            animation_id: id.clone(),
+        },
+    });
+    program.restore_schedule(hold, played.as_ref())
 }
 
 /// The playlist which played with the animation given, and its entry.

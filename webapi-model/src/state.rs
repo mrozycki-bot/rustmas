@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Animation, Configuration, ParameterValue};
+use crate::{Animation, Configuration, ParameterValue, schedule::NextChange};
 
 /// How often `/state/` sends a message at least: an empty update if nothing changes. A client
 /// which hears nothing for much longer has lost its connection.
@@ -37,6 +37,9 @@ pub struct StateUpdate {
     /// The revision in which a playlist, or whether its animations are registered, last changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlists: Option<u64>,
+    /// The revision in which the rules of the schedule, or whether it is followed, last changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<u64>,
 }
 
 /// What the backend plays by itself.
@@ -44,6 +47,16 @@ pub struct StateUpdate {
 pub struct Program {
     /// `None` when no playlist plays.
     pub playlist: Option<PlayingPlaylist>,
+    /// The schedule decides what plays: it is followed, and at least one of its rules is enabled.
+    #[serde(default)]
+    pub scheduled: bool,
+    /// Something was changed by hand, which goes on until the next change of the schedule.
+    #[serde(default)]
+    pub held: bool,
+    /// When the schedule starts something else. `None` if it doesn't decide what plays, or if nothing
+    /// changes within a year.
+    #[serde(default)]
+    pub next_change: Option<NextChange>,
 }
 
 /// The playlist which plays, and its entry. The animation of the entry is in [`Playing`].

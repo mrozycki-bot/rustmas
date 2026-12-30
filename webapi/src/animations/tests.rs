@@ -58,6 +58,7 @@ async fn translations_come_in_the_closest_language() {
         },
         capture: CaptureConfig::default(),
         server: Default::default(),
+        schedule: Default::default(),
     };
     let db = SharedDbConnection::from_config(&config).await.unwrap();
     let storage = animations::Storage::new(db.clone());

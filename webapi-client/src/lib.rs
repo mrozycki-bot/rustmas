@@ -13,7 +13,7 @@ use web_sys::FormData;
 pub use webapi_model::{
     Animation, AnimationTranslation, AnimationTranslationsResponse, Configuration,
     GetEventGeneratorSchemaResponse, GetParametersResponse, GetPointsResponse,
-    ListAnimationsResponse, ParameterValue, SwitchAnimationRequest, playlists, state,
+    ListAnimationsResponse, ParameterValue, SwitchAnimationRequest, playlists, schedule, state,
 };
 use webapi_model::{
     AnimationTranslationsQuery, ApiResponse, Event, PlayingAnimationRequest,
@@ -22,6 +22,10 @@ use webapi_model::{
     playlists::{
         AppendEntryRequest, CreatePlaylistRequest, EntryValuesRequest, ListPlaylistsResponse,
         PlayRequest, Playlist, ReplacePlaylistRequest,
+    },
+    schedule::{
+        FollowScheduleRequest, PreviewScheduleRequest, ReplaceScheduleRequest, Schedule,
+        SchedulePreview,
     },
     state::ChangeResponse,
 };
@@ -38,7 +42,7 @@ pub enum GatewayError {
     ApiError { reason: String },
 
     /// The API answered 409: while a capture session holds the lights, the requests that would
-    /// change them are refused.
+    /// change them are refused. Also when deleting a playlist which the schedule uses.
     #[error("the lights are in use: {reason}")]
     Conflict { reason: String },
 
@@ -340,6 +344,7 @@ impl RustmasApiClient {
             .map_err(GatewayError::or_stale)
     }
 
+    /// Fails with [`GatewayError::Conflict`] if the schedule uses the playlist.
     pub async fn delete_playlist(&self, id: u64) -> Result<()> {
         Self::send_request(self.client.delete(self.url(&format!("playlists/{id}/")))).await
     }
@@ -389,6 +394,35 @@ impl RustmasApiClient {
             "program/continue/"
         };
         self.post(path, &()).await
+    }
+
+    pub async fn get_schedule(&self) -> Result<Schedule> {
+        self.get("schedule/").await
+    }
+
+    /// Fails with [`GatewayError::Stale`] if the schedule has a newer revision.
+    pub async fn replace_schedule(&self, request: &ReplaceScheduleRequest) -> Result<Schedule> {
+        self.put("schedule/", request)
+            .await
+            .map_err(GatewayError::or_stale)
+    }
+
+    pub async fn follow_schedule(&self, followed: bool) -> Result<()> {
+        self.post("schedule/follow/", &FollowScheduleRequest { followed })
+            .await
+    }
+
+    /// Ends what was changed by hand.
+    pub async fn return_to_schedule(&self) -> Result<()> {
+        self.post("schedule/return/", &()).await
+    }
+
+    /// When the rules given, or the stored ones, play in the next days, and what is wrong with them.
+    pub async fn preview_schedule(
+        &self,
+        request: &PreviewScheduleRequest,
+    ) -> Result<SchedulePreview> {
+        self.post("schedule/preview/", request).await
     }
 
     pub async fn reload_animation(&self) -> Result<Configuration> {

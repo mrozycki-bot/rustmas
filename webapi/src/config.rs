@@ -1,5 +1,7 @@
 use std::{num::NonZeroU64, path::PathBuf};
 
+use chrono_tz::Tz;
+use log::{info, warn};
 use rustmas_animator::ControllerConfig;
 use serde::{Deserialize, Deserializer};
 
@@ -11,6 +13,8 @@ pub struct RustmasConfig {
     pub capture: CaptureConfig,
     #[serde(default, deserialize_with = "default_if_empty")]
     pub server: ServerConfig,
+    #[serde(default, deserialize_with = "default_if_empty")]
+    pub schedule: ScheduleConfig,
 }
 
 /// Accepts a section without any settings, like one whose lines are all commented out.
@@ -37,6 +41,43 @@ impl Default for ServerConfig {
             address: "0.0.0.0".into(),
             port: 8081,
         }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ScheduleConfig {
+    /// The time zone of the times in the schedule, such as `Europe/Warsaw`. The one of the computer if
+    /// there is none.
+    pub time_zone: Option<String>,
+}
+
+impl ScheduleConfig {
+    pub fn zone(&self) -> anyhow::Result<Tz> {
+        if let Some(name) = &self.time_zone {
+            return name.parse().map_err(|_| {
+                anyhow::anyhow!(
+                    "unknown time zone {name:?} in schedule.time_zone of the configuration: it has \
+                     to be a name such as \"Europe/Warsaw\" or \"UTC\""
+                )
+            });
+        }
+        let zone = iana_time_zone::get_timezone()
+            .ok()
+            .and_then(|name| name.parse().ok());
+        Ok(match zone {
+            Some(zone) => {
+                info!("The schedule uses the time zone of the computer, {zone}");
+                zone
+            }
+            None => {
+                warn!(
+                    "Cannot find out the time zone of the computer, so the schedule uses UTC. Set \
+                     schedule.time_zone in the configuration"
+                );
+                Tz::UTC
+            }
+        })
     }
 }
 
@@ -106,6 +147,20 @@ mod tests {
             assert_eq!(config.server.address, "0.0.0.0");
             assert_eq!(config.server.port, 8081);
         }
+    }
+
+    #[test]
+    fn the_time_zone_is_optional_and_has_to_be_known() {
+        for yaml in ["", "schedule:\n"] {
+            assert_eq!(parse(yaml).unwrap().schedule.time_zone, None);
+        }
+
+        let config = parse("schedule:\n  time_zone: Europe/Warsaw\n").unwrap();
+        assert_eq!(config.schedule.zone().unwrap(), Tz::Europe__Warsaw);
+
+        let config = parse("schedule:\n  time_zone: Warsaw\n").unwrap();
+        let error = config.schedule.zone().unwrap_err().to_string();
+        assert!(error.contains("\"Warsaw\""), "{error}");
     }
 
     #[test]

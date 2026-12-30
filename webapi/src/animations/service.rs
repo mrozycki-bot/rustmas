@@ -69,7 +69,7 @@ async fn switch(
                 &parameters,
             )
             .await?;
-        program.changed_by_hand(&controller);
+        program.changed_by_hand(&controller, Some(form.animation_id.clone()));
         Ok(animation)
     };
     let result = match detached(change).await {
@@ -105,7 +105,7 @@ async fn turn_off(
     let change = async move {
         let controller = controller.lock().await;
         animations.turn_off(&controller).await?;
-        program.changed_by_hand(&controller);
+        program.changed_by_hand(&controller, None);
         Ok(())
     };
     let result = match detached(change).await {

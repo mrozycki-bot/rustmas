@@ -128,6 +128,7 @@ mod tests {
             },
             capture: CaptureConfig::default(),
             server: Default::default(),
+            schedule: Default::default(),
         };
         let storage = Storage::new(SharedDbConnection::from_config(&config).await.unwrap());
 
@@ -151,6 +152,7 @@ mod tests {
             },
             capture: CaptureConfig::default(),
             server: Default::default(),
+            schedule: Default::default(),
         };
         let storage = Storage::new(SharedDbConnection::from_config(&config).await.unwrap());
         storage.install(&plugin("Draw", "draw.crab")).await.unwrap();

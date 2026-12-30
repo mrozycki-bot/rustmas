@@ -291,6 +291,10 @@ impl Rules {
         self.at(time).and_then(|rule| self.plays(rule))
     }
 
+    pub fn any_enabled(&self) -> bool {
+        self.enabled().next().is_some()
+    }
+
     pub fn plays(&self, index: usize) -> Option<&Scheduled> {
         self.rule(index).map(|rule| &rule.plays)
     }
