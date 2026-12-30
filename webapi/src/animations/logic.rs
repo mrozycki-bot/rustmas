@@ -160,6 +160,34 @@ impl Logic {
             .await?)
     }
 
+    /// The values a new entry of a playlist gets: the given ones, otherwise the saved ones of the
+    /// animation, otherwise its defaults, which it has to be loaded for.
+    pub async fn values_for_entry(
+        &self,
+        animation_id: &str,
+        given: Option<HashMap<String, ParameterValue>>,
+        parameters: &parameters::Logic,
+    ) -> Result<HashMap<String, ParameterValue>, LogicError> {
+        self.storage
+            .fetch_by_id(animation_id)
+            .await
+            .map_err(|e| LogicError::InternalError(e.to_string()))?
+            .ok_or_else(|| LogicError::NoSuchAnimation(animation_id.to_owned()))?;
+        if let Some(values) = given {
+            return Ok(values);
+        }
+        if let Some(saved) = parameters.saved(animation_id).await {
+            return Ok(saved);
+        }
+        let configuration = self
+            .load(animation_id)
+            .await?
+            .configuration()
+            .await
+            .map_err(AnimationFactoryError::from)?;
+        Ok(configuration.values)
+    }
+
     /// Starts the animation which played before a restart with the values it had, as far as they
     /// fit its schema, which may have changed since. They may differ from the saved ones.
     ///

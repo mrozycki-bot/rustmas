@@ -7,6 +7,7 @@ mod files;
 #[cfg(test)]
 mod hostile_tests;
 mod parameters;
+mod playlists;
 mod points;
 mod requests;
 #[cfg(test)]
@@ -52,6 +53,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         state.clone(),
         points.current().to_vec(),
     ));
+    let playlists = web::Data::new(playlists::Logic::new(shared_db.clone()));
     let resume_storage = resume::Storage::new(shared_db);
 
     let (sender, receiver) = mpsc::channel::<lightfx::Frame>(1);
@@ -92,12 +94,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             .service(events::service())
             .service(animations::service())
             .service(parameters::service())
+            .service(playlists::service())
             .service(capture::service())
             .service(state::service())
             .service(visualizer_service())
             .app_data(controller.clone())
             .app_data(parameters.clone())
             .app_data(animations.clone())
+            .app_data(playlists.clone())
             .app_data(points.clone())
             .app_data(capture.clone())
             .app_data(state.clone())

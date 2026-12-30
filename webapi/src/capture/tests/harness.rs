@@ -29,7 +29,7 @@ use crate::{
     AnimationController, animations, capture,
     config::{CaptureConfig, RustmasConfig},
     db::SharedDbConnection,
-    events, parameters,
+    events, parameters, playlists,
     points::{PointsSource, PointsStore},
     resume, state, visualizer,
 };
@@ -304,6 +304,8 @@ impl Backend {
             points.current().to_vec(),
         ));
 
+        let playlists = web::Data::new(playlists::Logic::new(db.clone()));
+
         let observer = Observer::default();
         let lights = CombinedLightClient::builder()
             .with_observer(observer.clone())
@@ -352,6 +354,7 @@ impl Backend {
                 .service(events::service())
                 .service(animations::service())
                 .service(parameters::service())
+                .service(playlists::service())
                 .service(capture::service())
                 .service(state::service())
                 .service(visualizer())
@@ -360,6 +363,7 @@ impl Backend {
                 .app_data(app_data.2.clone())
                 .app_data(parameters.clone())
                 .app_data(animations.clone())
+                .app_data(playlists.clone())
                 .app_data(capture_data.clone())
         })
         .workers(2)
@@ -426,6 +430,14 @@ impl Backend {
 
     pub async fn post_json(&self, path: &str, body: Value) -> (u16, Value) {
         Self::json(self.client.post(self.url(path)).json(&body)).await
+    }
+
+    pub async fn put_json(&self, path: &str, body: Value) -> (u16, Value) {
+        Self::json(self.client.put(self.url(path)).json(&body)).await
+    }
+
+    pub async fn delete(&self, path: &str) -> (u16, Value) {
+        Self::json(self.client.delete(self.url(path))).await
     }
 
     pub async fn upload(&self, path: &str, picture: Vec<u8>) -> (u16, Value) {

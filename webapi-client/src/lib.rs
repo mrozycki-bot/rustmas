@@ -13,12 +13,17 @@ use web_sys::FormData;
 pub use webapi_model::{
     Animation, AnimationTranslation, AnimationTranslationsResponse, Configuration,
     GetEventGeneratorSchemaResponse, GetParametersResponse, GetPointsResponse,
-    ListAnimationsResponse, ParameterValue, SwitchAnimationRequest, state,
+    ListAnimationsResponse, ParameterValue, SwitchAnimationRequest, playlists, state,
 };
 use webapi_model::{
     AnimationTranslationsQuery, ApiResponse, Event, PlayingAnimationRequest,
     RemoveAnimationRequest, SendEventRequest, SetAnimationParametersRequest,
-    SetEventGeneratorParametersRequest, SwitchAnimationResponse, state::ChangeResponse,
+    SetEventGeneratorParametersRequest, SwitchAnimationResponse,
+    playlists::{
+        AppendEntryRequest, CreatePlaylistRequest, EntryValuesRequest, ListPlaylistsResponse,
+        Playlist, ReplacePlaylistRequest,
+    },
+    state::ChangeResponse,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -40,6 +45,10 @@ pub enum GatewayError {
     /// The API answered 412: the request was for an animation which isn't playing anymore.
     #[error("the animation isn't playing anymore: {reason}")]
     NotPlaying { reason: String },
+
+    /// The API answered 412: someone else has changed what the request wanted to replace.
+    #[error("it has been changed by someone else: {reason}")]
+    Stale { reason: String },
 }
 
 impl GatewayError {
@@ -51,6 +60,19 @@ impl GatewayError {
     /// Whether the request was refused because its animation isn't playing anymore.
     pub fn is_not_playing(&self) -> bool {
         matches!(self, GatewayError::NotPlaying { .. })
+    }
+
+    /// Whether someone else has changed what the request wanted to replace.
+    pub fn is_stale(&self) -> bool {
+        matches!(self, GatewayError::Stale { .. })
+    }
+
+    /// For requests which replace something with a revision.
+    fn or_stale(self) -> Self {
+        match self {
+            GatewayError::NotPlaying { reason } => GatewayError::Stale { reason },
+            error => error,
+        }
     }
 }
 
@@ -104,6 +126,10 @@ impl RustmasApiClient {
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         Self::send_request::<T>(self.client.get(self.url(path))).await
+    }
+
+    async fn put<T: DeserializeOwned>(&self, path: &str, req: &impl Serialize) -> Result<T> {
+        Self::send_request::<T>(self.client.put(self.url(path)).json(req)).await
     }
 
     fn websocket_url(&self, path: &str) -> Url {
@@ -276,6 +302,52 @@ impl RustmasApiClient {
             .animation)
     }
 
+    pub async fn list_playlists(&self) -> Result<Vec<Playlist>> {
+        Ok(self
+            .get::<ListPlaylistsResponse>("playlists/")
+            .await?
+            .playlists)
+    }
+
+    pub async fn create_playlist(&self, request: &CreatePlaylistRequest) -> Result<Playlist> {
+        self.post("playlists/", request).await
+    }
+
+    /// Fails with [`GatewayError::Stale`] if the playlist has a newer revision.
+    pub async fn replace_playlist(
+        &self,
+        id: u64,
+        request: &ReplacePlaylistRequest,
+    ) -> Result<Playlist> {
+        self.put(&format!("playlists/{id}/"), request)
+            .await
+            .map_err(GatewayError::or_stale)
+    }
+
+    pub async fn delete_playlist(&self, id: u64) -> Result<()> {
+        Self::send_request(self.client.delete(self.url(&format!("playlists/{id}/")))).await
+    }
+
+    /// Appends an entry to a playlist, whatever its revision is.
+    pub async fn append_entry(&self, id: u64, request: &AppendEntryRequest) -> Result<Playlist> {
+        self.post(&format!("playlists/{id}/entries/"), request)
+            .await
+    }
+
+    /// Replaces the values of an entry, whatever the revision of the playlist is.
+    pub async fn set_entry_values(
+        &self,
+        id: u64,
+        entry: u64,
+        values: HashMap<String, ParameterValue>,
+    ) -> Result<Playlist> {
+        self.put(
+            &format!("playlists/{id}/entries/{entry}/values/"),
+            &EntryValuesRequest { values },
+        )
+        .await
+    }
+
     pub async fn reload_animation(&self) -> Result<Configuration> {
         Ok(self
             .post::<SwitchAnimationResponse>("animations/reload/", &())
@@ -343,6 +415,22 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.is_not_playing(), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn a_stale_playlist_is_told_apart() {
+        let url = answer_once("412 Precondition Failed", r#"{"error": "changed"}"#).await;
+        let request = ReplacePlaylistRequest {
+            revision: 1,
+            name: "Evening".into(),
+            shuffle: false,
+            entries: vec![],
+        };
+        let error = RustmasApiClient::new(url)
+            .replace_playlist(1, &request)
+            .await
+            .unwrap_err();
+        assert!(error.is_stale(), "{error:?}");
     }
 
     #[test]
